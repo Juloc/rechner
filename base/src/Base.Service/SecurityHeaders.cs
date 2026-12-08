@@ -1,0 +1,57 @@
+using Microsoft.AspNetCore.Http;
+
+namespace Base.Service;
+
+/// <summary>
+/// The security headers of every answer (SEC-01), for the 0.x API and for the pages and files of 1.0 alike (it lives here so both layers reach it). The content policy allows only what the app itself serves: no inline script, no inline style,
+/// no foreign origin, no framing except by the connected hub when the app allows it, and no frames in a page except the windows of a desktop, which frame exactly the origins its host knows (SEC-02). That is why the look has no build step and no CDN: everything comes from this server.
+/// </summary>
+public static class SecurityHeaders
+{
+    public const string Csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; "
+                            + "manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+
+    /// <summary>The policy when the app may be shown in a window of the connected hub: only that origin may frame it (an origin from <c>HubUrl.Normalize</c> in Base.Web, so it holds no space or semicolon).</summary>
+    public static string CspFramedBy(string origin) => Csp.Replace("frame-ancestors 'none'", "frame-ancestors " + origin, StringComparison.Ordinal);
+
+    /// <summary>Where a page that shows windows of other apps (a Desktop workspace, SEC-02) leaves the <c>frame-src</c> list for the rest of the request: a value only the server's own code writes, never a request.</summary>
+    public const string FrameSrcKey = "base.frame-src";
+
+    /// <summary>The policy of a Desktop page: the origins its host knows, and no others, may be framed (none: nothing). Every origin was checked by <c>DeskFrames.Normalize</c>, so it holds no space or semicolon.</summary>
+    public static string CspFraming(string csp, IReadOnlyList<string> origins, bool self = false) =>
+        csp + "; frame-src " + (self ? "'self'" + (origins.Count == 0 ? "" : " ") : origins.Count == 0 ? "'none'" : "") + string.Join(' ', origins);
+
+    /// <summary>Set by server code only (decision 402), never from a request: a Desktop page that frames a widget of its own server gets <c>frame-src 'self'</c>.</summary>
+    public const string FrameSelfKey = "base.frame-self";
+
+    /// <summary>Marks the answer of a widget page (server code only): its own origin may frame it (<c>frame-ancestors 'self'</c>, next to the hub's when the app allows it), nobody else.</summary>
+    public const string WidgetPageKey = "base.widget-page";
+
+    public const string Permissions = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
+
+    /// <summary>Where the middleware keeps the allowed frame ancestor for the rest of the request, so the pages and files that apply the headers again keep it (they know nothing of the hub).</summary>
+    public const string FrameKey = "base.frame-ancestor";
+
+    /// <param name="frameAncestor">The origin of the connected hub when the app may be shown in its window (<see cref="BaseAppOptions.Embeddable"/>), else null: no framing at all. When a middleware gave one earlier in this request, a later call without one keeps it.</param>
+    public static void Apply(HttpContext ctx, string? frameAncestor = null)
+    {
+        if (frameAncestor is not null) ctx.Items[FrameKey] = frameAncestor;
+        else frameAncestor = ctx.Items.TryGetValue(FrameKey, out var kept) ? kept as string : null;
+        var h = ctx.Response.Headers;
+        h["X-Content-Type-Options"] = "nosniff";
+        h["Referrer-Policy"] = "no-referrer";
+        var widget = ctx.Items.ContainsKey(WidgetPageKey);
+        if (frameAncestor is null) h["X-Frame-Options"] = widget ? "SAMEORIGIN" : "DENY";       // with an allowed ancestor only frame-ancestors speaks (X-Frame-Options cannot name one)
+        var csp = frameAncestor is null ? Csp : CspFramedBy(frameAncestor);
+        // a widget page may be framed by this origin too (the desk of an app that shows its own widgets)
+        if (widget) csp = csp.Replace("frame-ancestors 'none'", "frame-ancestors 'self'", StringComparison.Ordinal).Replace("frame-ancestors " + frameAncestor, "frame-ancestors 'self' " + frameAncestor, StringComparison.Ordinal);
+        if (ctx.Items.TryGetValue(FrameSrcKey, out var frames) && frames is IReadOnlyList<string> origins) csp = CspFraming(csp, origins, ctx.Items.ContainsKey(FrameSelfKey));
+        h["Content-Security-Policy"] = csp;
+        h["Permissions-Policy"] = Permissions;
+        h["Cross-Origin-Opener-Policy"] = "same-origin";
+        h["Cross-Origin-Resource-Policy"] = "same-origin";
+        if (ctx.Request.IsHttps) h["Strict-Transport-Security"] = "max-age=31536000";
+        // answers of the API are never kept by a browser or a proxy
+        if (ctx.Request.Path.StartsWithSegments("/api")) h["Cache-Control"] = "no-store";
+    }
+}
