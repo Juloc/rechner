@@ -1,0 +1,240 @@
+using Rechner.Hosts;
+
+namespace Rechner;
+
+/// <summary>
+/// Four made-up machines with the numbers of the agreed mockup, used in development, in the tests, in the walkthrough and until the link to JulOS exists. The values move a little with the time, but only from one
+/// minute to the next and only by a function of the minute, so the same minute always gives the same numbers and a test is stable. Nothing here is a real machine (SEC-06).
+/// </summary>
+public sealed class FakeHosts(TimeProvider time) : IHostSource
+{
+    public const string Heim = "heim", Cubi = "cubi", Pve = "pve", Win = "win";
+    private const int Points = 60;
+
+    private long Minute => time.GetUtcNow().ToUnixTimeSeconds() / 60;
+
+    /// <summary>A value between -1 and 1 that depends only on the seed and the step (a small integer hash).</summary>
+    internal static double Noise(int seed, long step)
+    {
+        var x = unchecked((ulong)(step * 2654435761L + seed * 40503L) + 0x9E3779B97F4A7C15UL);
+        x ^= x >> 29; x *= 0xBF58476D1CE4E5B9UL; x ^= x >> 32;
+        return (x % 20001) / 10000.0 - 1;
+    }
+
+    /// <summary>The last <see cref="Points"/> values around <paramref name="level"/>, ending with this minute; the same minute gives the same list.</summary>
+    internal static double[] Series(int seed, long minute, double level, double swing, double lo = 1, double hi = 100)
+    {
+        var v = new double[Points];
+        for (var i = 0; i < Points; i++) v[i] = Math.Round(Math.Clamp(level + swing * Noise(seed, minute - Points + 1 + i), lo, hi), 1);
+        return v;
+    }
+
+    private double Level(int seed, double level, double swing, double lo = 1, double hi = 100) => Math.Round(Math.Clamp(level + swing * Noise(seed, Minute), lo, hi), 1);
+
+    // ---- the machines ---------------------------------------------------------------------------------------------------------------------------
+
+    public ValueTask<IReadOnlyList<HostSummary>> Hosts() => new(Summaries());
+
+    private IReadOnlyList<HostSummary> Summaries()
+    {
+        var m = Minute;
+        double Cpu(int s, double l, double w) => Level(s, l, w);
+        return
+        [
+            new(Heim, "Heimserver", HostState.On, "Debian 13", "6.12.5", 8, 32, 9.1, 480, 268, 41, Cpu(1, 23, 4), 14, 2, true, Series(11, m, 23, 8), Series(12, m, 28, 2)),
+            new(Cubi, "Cubi", HostState.On, "Debian 12", "6.1.115", 4, 4, 3.4, 240, 94, 12, Cpu(2, 6, 2), 5, 2, false, Series(21, m, 6, 3), Series(22, m, 85, 3)),
+            new(Pve, "Proxmox", HostState.Warn, "Proxmox VE", "6.8.12", 16, 64, 51, 2000, 1260, 88, Cpu(3, 92, 3), 0, 0, false, Series(31, m, 92, 4), Series(32, m, 80, 3)),
+            new(Win, "Windows-PC", HostState.Down, "Windows 11", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, false, [], []),
+        ];
+    }
+
+    public async ValueTask<PerformanceData?> Performance(string hostId)
+    {
+        var host = (await Hosts()).FirstOrDefault(h => h.Id == hostId);
+        if (host is null) return null;
+        if (!host.Online) return new(host, [], [], [], new Dictionary<string, IReadOnlyList<Fact>>());
+        var m = Minute;
+        var seed = HostSeed(hostId);
+        // per machine: the disk that fills, the network and the temperature (the first machine is the one of the mockup)
+        var (diskDev, diskLoad, diskPct, bakDev, bakPct, net, temp) = hostId switch
+        {
+            Heim => ("nvme0 (/)", 14.0, 44.0, "sdb (/backup)", 93.0, 2.1, 54.0),
+            Cubi => ("sda (/)", 3.0, 61.0, "", 0.0, 0.4, 47.0),
+            _ => ("nvme0 (/)", 31.0, 37.0, "sdb (/tank)", 64.0, 6.3, 78.0),
+        };
+        List<PerfTile> tiles =
+        [
+            new("cpu", Metric.Cpu, null, host.Cpu, 3.4, 0, host.Cpu >= 90, host.CpuSeries),
+            new("mem", Metric.Memory, null, host.MemUsedGb, host.MemTotalGb, 0, host.MemPercent >= 85, host.MemSeries),
+            new("disk0", Metric.Disk, diskDev, diskLoad, diskPct, 0, false, Series(seed + 1, m, diskLoad, diskLoad * 0.6, 0.2, 400)),
+        ];
+        if (bakDev.Length > 0) tiles.Add(new("disk1", Metric.Disk, bakDev, 2, bakPct, 0, bakPct >= 90, Series(seed + 2, m, 2, 1.2, 0.1, 50)));
+        tiles.Add(new("net", Metric.Network, "eth0", net, net * 0.66, net * 0.34, false, Series(seed + 3, m, net, net * 0.5, 0.1, 100)));
+        tiles.Add(new("temp", Metric.Temperature, null, temp, 1240, 0, temp >= 75, Series(seed + 4, m, temp, 2, 20, 100)));
+
+        var cores = Enumerable.Range(0, host.Cores).Select(i =>
+        {
+            var level = Math.Clamp(host.Cpu * (0.4 + 1.2 * ((i * 5 + seed) % 9) / 8.0), 2, 98);
+            return new CoreLoad(i + 1, Math.Round(level + 3 * Noise(seed + i, m), 0), Series(seed + 10 + i, m, level, 10));
+        }).ToList();
+        var procs = await Processes(hostId);
+        var top = procs.OrderByDescending(p => p.Cpu).ThenBy(p => p.Name).Take(5).Select(p => new Consumer(p.Name, p.Pid, p.Cpu)).ToList();
+        var cpu = host.Cpu;
+        var facts = new Dictionary<string, IReadOnlyList<Fact>>
+        {
+            ["cpu"] = [new("fact.load", FactKind.Percent, cpu, Big: true), new("fact.clock", FactKind.Ghz, 3.4, Big: true), new("fact.processes", FactKind.Count, procs.Count), new("fact.threads", FactKind.Count, procs.Sum(p => p.Threads)),
+                new("fact.loadavg", FactKind.Triple, 0.8, 0.9, 0.7), new("fact.iowait", FactKind.Percent, 0.4), new("fact.cores", FactKind.Count, host.Cores), new("fact.uptime", FactKind.Days, host.UptimeDays)],
+            ["mem"] = [new("fact.used", FactKind.MemPair, host.MemUsedGb, host.MemTotalGb, Big: true), new("fact.share", FactKind.Percent, host.MemPercent, Big: true), new("fact.cache", FactKind.Gb, host.MemTotalGb * 0.18), new("fact.free", FactKind.Gb, host.MemTotalGb - host.MemUsedGb)],
+            ["disk0"] = [new("fact.rate", FactKind.Mbs, diskLoad, Big: true), new("fact.filled", FactKind.Percent, diskPct, Big: true), new("fact.free", FactKind.Gb, host.DiskFreeGb), new("fact.size", FactKind.Gb, host.DiskTotalGb)],
+            ["disk1"] = [new("fact.rate", FactKind.Mbs, 2, Big: true), new("fact.filled", FactKind.Percent, bakPct, Big: true)],
+            ["net"] = [new("fact.rate", FactKind.Mbs, net, Big: true), new("fact.down", FactKind.Mbs, net * 0.66), new("fact.up", FactKind.Mbs, net * 0.34)],
+            ["temp"] = [new("fact.temp", FactKind.Celsius, temp, Big: true), new("fact.fan", FactKind.Rpm, 1240, Big: true)],
+        };
+        return new(host, tiles, cores, top, facts);
+    }
+
+    private static int HostSeed(string id) => id switch { Heim => 100, Cubi => 200, Pve => 300, _ => 400 };
+
+    // ---- processes ------------------------------------------------------------------------------------------------------------------------------
+
+    private const int Day = 1440;
+
+    public ValueTask<IReadOnlyList<ProcessInfo>> Processes(string hostId)
+    {
+        var m = Minute;
+        var seed = HostSeed(hostId);
+        var rows = new List<ProcessInfo>();
+        var stack = new List<int>();
+        void P(int depth, string name, int pid, string user, ProcState state, OriginKind kind, string origin, double cpu, int ram, double r, double w, int threads, int? up, string? cmd = null)
+        {
+            while (stack.Count > depth) stack.RemoveAt(stack.Count - 1);
+            var parent = depth == 0 ? 0 : stack[depth - 1];
+            stack.Add(pid);
+            var live = cpu > 0 ? Math.Round(Math.Max(0.1, cpu + cpu * 0.15 * Noise(seed + pid, m)), 1) : 0;
+            rows.Add(new(pid, parent, depth, name, user, state, new(kind, origin), live, ram, r, w, threads, up, pid % 400 + 3, 0, cmd ?? name,
+                Series(seed + pid, m, Math.Max(live, 0.5), Math.Max(live * 0.4, 0.3), 0, 100)));
+        }
+        switch (hostId)
+        {
+            case Heim:
+                P(0, "systemd", 1, "root", ProcState.Run, OriginKind.System, "", 0.0, 12, 0, 0, 1, 41 * Day, "/sbin/init");
+                P(1, "dockerd", 3302, "root", ProcState.Run, OriginKind.Service, "docker.service", 2.0, 240, 2, 9, 24, 41 * Day, "/usr/bin/dockerd -H fd://");
+                P(2, "containerd-shim (julos)", 3410, "root", ProcState.Run, OriginKind.Container, "julos", 0.0, 14, 0, 0, 11, 3 * Day);
+                P(3, "dotnet JulOS", 2210, "julos", ProcState.Run, OriginKind.Container, "julos", 8.4, 612, 12, 40, 38, 3 * Day, "dotnet JulOS.dll --urls http://+:8080");
+                P(2, "containerd-shim (db)", 3412, "root", ProcState.Run, OriginKind.Container, "postgres", 0.0, 13, 0, 0, 10, 14 * Day);
+                P(3, "postgres", 1840, "postgres", ProcState.Run, OriginKind.Container, "postgres", 5.1, 1229, 3072, 900, 12, 14 * Day, "postgres -c config_file=/etc/postgresql/postgresql.conf");
+                P(1, "sshd", 801, "root", ProcState.Sleep, OriginKind.Service, "ssh.service", 0.1, 9, 0, 0, 1, 41 * Day, "sshd: /usr/sbin/sshd -D");
+                P(2, "bash", 4100, "juloc", ProcState.Sleep, OriginKind.User, "juloc", 0.0, 6, 0, 0, 1, 120, "-bash");
+                P(3, "node (dev)", 4122, "juloc", ProcState.Run, OriginKind.User, "juloc", 1.4, 310, 80, 4, 11, 120, "node dev-server.js");
+                P(1, "caddy", 912, "caddy", ProcState.Run, OriginKind.Container, "proxy", 0.9, 88, 1, 30, 9, 14 * Day, "caddy run --config /etc/caddy/Caddyfile");
+                P(1, "rsyslogd", 702, "syslog", ProcState.Zombie, OriginKind.Service, "rsyslog.service", 0.0, 0, 0, 0, 0, null);
+                P(1, "cron", 655, "root", ProcState.Sleep, OriginKind.Service, "cron.service", 0.0, 3, 0, 0, 1, 41 * Day, "/usr/sbin/cron -f");
+                P(2, "backup-job", 9981, "root", ProcState.Hang, OriginKind.Schedule, "cron", 0.0, 54, 0, 0, 2, 3 * Day, "/usr/local/bin/backup-job --to /backup");
+                P(1, "systemd-journald", 410, "root", ProcState.Sleep, OriginKind.Service, "systemd-journald", 0.0, 46, 0, 120, 1, 41 * Day);
+                P(1, "Xorg", 1204, "root", ProcState.Sleep, OriginKind.Service, "gdm.service", 0.7, 142, 0, 0, 6, 41 * Day);
+                break;
+            case Cubi:
+                P(0, "systemd", 1, "root", ProcState.Run, OriginKind.System, "", 0.0, 9, 0, 0, 1, 12 * Day, "/sbin/init");
+                P(1, "sshd", 640, "root", ProcState.Sleep, OriginKind.Service, "ssh.service", 0.1, 7, 0, 0, 1, 12 * Day);
+                P(1, "nginx", 702, "www-data", ProcState.Run, OriginKind.Service, "nginx.service", 1.2, 64, 1, 4, 5, 12 * Day, "nginx: master process /usr/sbin/nginx");
+                P(1, "php-fpm", 733, "www-data", ProcState.Run, OriginKind.Service, "php8.2-fpm.service", 2.8, 312, 2, 1, 8, 12 * Day);
+                P(1, "mariadbd", 811, "mysql", ProcState.Run, OriginKind.Service, "mariadb.service", 1.6, 540, 40, 22, 14, 12 * Day);
+                P(1, "cron", 590, "root", ProcState.Sleep, OriginKind.Service, "cron.service", 0.0, 3, 0, 0, 1, 12 * Day);
+                P(1, "systemd-timesyncd", 402, "systemd-timesync", ProcState.Sleep, OriginKind.Service, "systemd-timesyncd.service", 0.0, 2, 0, 0, 2, 12 * Day);
+                break;
+            case Pve:
+                P(0, "systemd", 1, "root", ProcState.Run, OriginKind.System, "", 0.0, 14, 0, 0, 1, 88 * Day, "/sbin/init");
+                P(1, "pve-cluster", 1120, "root", ProcState.Run, OriginKind.Service, "pve-cluster.service", 0.4, 62, 0, 4, 9, 88 * Day);
+                P(1, "pvedaemon", 1210, "root", ProcState.Run, OriginKind.Service, "pvedaemon.service", 0.3, 118, 0, 0, 1, 88 * Day);
+                P(1, "pveproxy", 1260, "www-data", ProcState.Run, OriginKind.Service, "pveproxy.service", 0.2, 130, 0, 0, 1, 88 * Day);
+                P(1, "kvm 104", 5104, "root", ProcState.Run, OriginKind.Service, "104.scope", 71.0, 8192, 120, 80, 14, 40, "/usr/bin/kvm -id 104 -name windows-test");
+                P(1, "kvm 101", 5101, "root", ProcState.Run, OriginKind.Service, "101.scope", 9.2, 4096, 20, 18, 9, 30 * Day, "/usr/bin/kvm -id 101 -name web-vm");
+                P(1, "kvm 102", 5102, "root", ProcState.Run, OriginKind.Service, "102.scope", 6.1, 6144, 14, 10, 11, 30 * Day, "/usr/bin/kvm -id 102 -name db-vm");
+                P(1, "sshd", 800, "root", ProcState.Sleep, OriginKind.Service, "ssh.service", 0.0, 9, 0, 0, 1, 88 * Day);
+                P(1, "cron", 650, "root", ProcState.Sleep, OriginKind.Service, "cron.service", 0.0, 3, 0, 0, 1, 88 * Day);
+                break;
+        }
+        return new(rows);
+    }
+
+    // ---- services -------------------------------------------------------------------------------------------------------------------------------
+
+    public ValueTask<IReadOnlyList<MachineService>> Services(string hostId)
+    {
+        MachineService S(string n, ServiceState st, bool boot, int? up, int? ram) => new(n, st, boot, up, ram, "svc.desc." + n);
+        IReadOnlyList<MachineService> list = hostId switch
+        {
+            Heim =>
+            [
+                S("docker", ServiceState.Run, true, 41 * Day, 240), S("ssh", ServiceState.Run, true, 41 * Day, 9), S("rsyslog", ServiceState.Fail, true, null, null), S("cron", ServiceState.Run, true, 41 * Day, 3),
+                S("containerd", ServiceState.Run, true, 41 * Day, 96), S("gdm", ServiceState.Run, true, 41 * Day, 142), S("smartd", ServiceState.Run, true, 41 * Day, 4),
+                S("unattended-upgrades", ServiceState.Off, false, null, null), S("nfs-server", ServiceState.Off, false, null, null), S("systemd-timesyncd", ServiceState.Run, true, 41 * Day, 2),
+                S("bluetooth", ServiceState.Off, false, null, null), S("wpa_supplicant", ServiceState.Start, true, 0, 5),
+            ],
+            Cubi =>
+            [
+                S("ssh", ServiceState.Run, true, 12 * Day, 7), S("nginx", ServiceState.Run, true, 12 * Day, 64), S("php8.2-fpm", ServiceState.Run, true, 12 * Day, 312), S("mariadb", ServiceState.Run, true, 12 * Day, 540),
+                S("cron", ServiceState.Run, true, 12 * Day, 3), S("systemd-timesyncd", ServiceState.Run, true, 12 * Day, 2), S("bluetooth", ServiceState.Off, false, null, null),
+            ],
+            Pve =>
+            [
+                S("pve-cluster", ServiceState.Run, true, 88 * Day, 62), S("pvedaemon", ServiceState.Run, true, 88 * Day, 118), S("pveproxy", ServiceState.Run, true, 88 * Day, 130), S("ssh", ServiceState.Run, true, 88 * Day, 9),
+                S("cron", ServiceState.Run, true, 88 * Day, 3), S("smartd", ServiceState.Run, true, 88 * Day, 4), S("nfs-server", ServiceState.Off, false, null, null),
+            ],
+            _ => [],
+        };
+        return new(list);
+    }
+
+    // ---- updates --------------------------------------------------------------------------------------------------------------------------------
+
+    public ValueTask<IReadOnlyList<HostUpdates>> Updates()
+    {
+        const string Sec = "debian-security", Deb = "debian";
+        PackageUpdate U(string n, string a, string b, PackageKind k, int kb, string src) => new(n, a, b, k, kb, src);
+        List<PackageUpdate> heim =
+        [
+            U("openssl", "3.5.1-1", "3.5.1-1+deb13u1", PackageKind.Security, 2100, Sec), U("libc6", "2.41-12", "2.41-12+deb13u1", PackageKind.Security, 3400, Sec),
+            U("linux-image-amd64", "6.12.5-1", "6.12.6-1", PackageKind.Kernel, 98000, Deb), U("curl", "8.14.1-2", "8.14.1-2+deb13u1", PackageKind.Normal, 310, Deb),
+            U("docker-ce", "29.4.1", "29.4.2", PackageKind.Normal, 24000, "download.docker.com"), U("git", "2.47.2-1", "2.47.3-1", PackageKind.Normal, 8900, Deb),
+            U("python3", "3.13.2-1", "3.13.3-1", PackageKind.Normal, 580, Deb), U("vim", "9.1.1230-1", "9.1.1250-1", PackageKind.Normal, 1700, Deb), U("tzdata", "2025a-3", "2025b-1", PackageKind.Normal, 260, Deb),
+            U("ca-certificates", "20241223", "20250419", PackageKind.Normal, 160, Deb), U("systemd", "257.5-2", "257.6-1", PackageKind.Normal, 4300, Deb), U("bash", "5.2.37-2", "5.2.37-2+b1", PackageKind.Normal, 1500, Deb),
+            U("nano", "8.4-1", "8.4-2", PackageKind.Normal, 700, Deb), U("tar", "1.35+dfsg-3", "1.35+dfsg-3.1", PackageKind.Normal, 820, Deb),
+        ];
+        List<PackageUpdate> cubi =
+        [
+            U("openssl", "3.0.15-1", "3.0.15-1~deb12u2", PackageKind.Security, 2000, Sec), U("libssl3", "3.0.15-1", "3.0.15-1~deb12u2", PackageKind.Security, 2000, Sec),
+            U("tzdata", "2025a", "2025b", PackageKind.Normal, 260, Deb), U("ca-certificates", "20230311", "20240203~deb12u1", PackageKind.Normal, 160, Deb), U("nginx", "1.22.1-9", "1.22.1-9+deb12u2", PackageKind.Normal, 540, Deb),
+        ];
+        IReadOnlyList<HostUpdates> list =
+        [
+            new(Heim, "Heimserver", HostState.On, CopyKind.Btrfs, heim.Count, 2, true, heim),
+            new(Cubi, "Cubi", HostState.On, CopyKind.ListOnly, cubi.Count, 2, false, cubi),
+            new(Pve, "Proxmox", HostState.Warn, CopyKind.Zfs, 0, 0, false, []),
+            new(Win, "Windows-PC", HostState.Down, CopyKind.Unknown, 0, 0, false, []),
+        ];
+        return new(list);
+    }
+
+    // ---- what needs a look ----------------------------------------------------------------------------------------------------------------------
+
+    public async ValueTask<OverviewData> Overview()
+    {
+        var hosts = await Hosts();
+        List<AttentionItem> must =
+        [
+            new("cpu", true, "flame", "Proxmox", "kvm 104", 40, 90, "/prozesse?host=" + Pve, "attn.see_processes"),
+            new("disk", true, "disk", "Heimserver", "/backup", 93, 6, "/leistung?host=" + Heim + "&tile=disk1", "attn.see_disks"),
+            new("security", false, "shield", "", "", hosts.Sum(h => h.UpdatesSecurity), 0, "/updates", "attn.see_updates"),
+            new("reboot", false, "refresh", "Heimserver", "6.12.6", 0, 0, "/updates", "attn.restart"),
+        ];
+        List<AttentionItem> risky =
+        [
+            new("hang", false, "clock", "Heimserver", "backup-job", 3, 0, "/prozesse?host=" + Heim, "attn.see"),
+            new("failed", false, "x-circle", "Heimserver", "rsyslog", 0, 0, "/dienste?host=" + Heim, "attn.see_services"),
+            new("off", false, "power", "Windows-PC", "", 2, 0, "/leistung?host=" + Win, "attn.see"),
+            new("memory", false, "memory", "Cubi", "", 6, 0, "/leistung?host=" + Cubi + "&tile=mem", "attn.see_performance"),
+        ];
+        return new(hosts, must, risky, 3);
+    }
+}

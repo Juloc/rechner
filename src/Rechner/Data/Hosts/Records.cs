@@ -1,0 +1,67 @@
+namespace Rechner.Hosts;
+
+/// <summary>How a machine is doing as a whole: answering, answering but worth a look, or off.</summary>
+public enum HostState { On, Warn, Down }
+
+/// <summary>The state of a process as the machine tells it.</summary>
+public enum ProcState { Run, Sleep, Hang, Zombie }
+
+/// <summary>Where a process belongs to: the system itself, a service, a container, a person's session or a schedule. <c>Name</c> of <see cref="ProcessInfo.Origin"/> is the data (the service's name).</summary>
+public enum OriginKind { System, Service, Container, User, Schedule }
+
+public sealed record Origin(OriginKind Kind, string Name);
+
+/// <summary>What the machine bar and the overview know of one machine. Sizes in gigabytes, shares in per cent; the two series are the last values of the live minute (oldest first).</summary>
+public sealed record HostSummary(
+    string Id, string Name, HostState State, string Os, string Kernel, int Cores,
+    double MemTotalGb, double MemUsedGb, double DiskTotalGb, double DiskFreeGb, int UptimeDays,
+    double Cpu, int UpdatesOpen, int UpdatesSecurity, bool NeedsReboot,
+    IReadOnlyList<double> CpuSeries, IReadOnlyList<double> MemSeries)
+{
+    public bool Online => State != HostState.Down;
+    public double MemPercent => MemTotalGb > 0 ? 100 * MemUsedGb / MemTotalGb : 0;
+    public double DiskPercent => DiskTotalGb > 0 ? 100 * (DiskTotalGb - DiskFreeGb) / DiskTotalGb : 0;
+}
+
+/// <summary>What a tile of the performance page measures.</summary>
+public enum Metric { Cpu, Memory, Disk, Network, Temperature }
+
+/// <summary>One tile of the performance page: what, which device (data), the value now, a second and third value for the line under it, and the last values.</summary>
+public sealed record PerfTile(string Id, Metric Metric, string? Device, double Value, double A, double B, bool Warn, IReadOnlyList<double> Series);
+
+/// <summary>How the value of a <see cref="Fact"/> is said.</summary>
+public enum FactKind { Percent, Ghz, Count, Gb, Mbs, Celsius, Rpm, Triple, Days, MemPair }
+
+/// <summary>One fact of the big view of a tile: the key of its label, its number(s) and how they are said.</summary>
+public sealed record Fact(string Key, FactKind Kind, double A, double B = 0, double C = 0, bool Big = false);
+
+public sealed record CoreLoad(int Index, double Percent, IReadOnlyList<double> Series);
+
+public sealed record Consumer(string Name, int Pid, double Cpu);
+
+/// <summary>Everything the performance page shows of one machine.</summary>
+public sealed record PerformanceData(HostSummary Host, IReadOnlyList<PerfTile> Tiles, IReadOnlyList<CoreLoad> Cores, IReadOnlyList<Consumer> Top, IReadOnlyDictionary<string, IReadOnlyList<Fact>> Facts);
+
+public sealed record ProcessInfo(
+    int Pid, int ParentPid, int Depth, string Name, string User, ProcState State, Origin Origin,
+    double Cpu, int RamMb, double DiskReadMb, double DiskWriteMb, int Threads, int? UptimeMinutes,
+    int OpenFiles, int Nice, string Command, IReadOnlyList<double> CpuSeries);
+
+public enum ServiceState { Run, Fail, Off, Start }
+
+/// <summary>A service of the machine. <c>DescriptionKey</c> is a text of the app (the made-up machines); a real machine will tell its own description as <c>Description</c> (data).</summary>
+public sealed record MachineService(string Name, ServiceState State, bool OnBoot, int? UptimeMinutes, int? RamMb, string? DescriptionKey, string? Description = null);
+
+public enum PackageKind { Normal, Security, Kernel }
+
+public sealed record PackageUpdate(string Name, string Installed, string New, PackageKind Kind, int SizeKb, string Source);
+
+/// <summary>How a copy before an update is made on a machine: a snapshot of the file system, none possible (the list of packages is saved instead), or not known (the machine is off).</summary>
+public enum CopyKind { Btrfs, Zfs, ListOnly, Unknown }
+
+public sealed record HostUpdates(string HostId, string Name, HostState State, CopyKind Copy, int Open, int Security, bool Kernel, IReadOnlyList<PackageUpdate> Packages);
+
+/// <summary>Something that needs a look: its kind (the key of its texts), how bad, the machine, the thing it is about (data), two numbers for its words and where "look" leads.</summary>
+public sealed record AttentionItem(string Kind, bool Danger, string Icon, string Host, string Subject, int N, int M, string Href, string ActionKey);
+
+public sealed record OverviewData(IReadOnlyList<HostSummary> Hosts, IReadOnlyList<AttentionItem> Must, IReadOnlyList<AttentionItem> Risky, int LastCopyHour);

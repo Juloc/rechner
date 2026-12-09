@@ -1,0 +1,49 @@
+using Base.Core;
+using Base.Service;
+
+namespace Rechner.Hosts;
+
+/// <summary>The processes of one machine: the list or the tree, filtered, searched and in the asked order. The key of the order and of the filter are whitelisted here again (the page's words are not trusted).</summary>
+[NoTool("the processes page's list; no tool in V1")]
+public sealed class ReadProcesses(IHostSource source) : Service<ProcessQuery, ProcessList>
+{
+    public override ServiceInfo Info => new(Op.Read, RechnerPermissions.Read);
+
+    protected override Error? Validate(ProcessQuery input)
+    {
+        var v = new Validator();
+        v.OptionalText("host", input.Host, 40);
+        v.OptionalText("q", input.Search, 100);
+        return v.Error;
+    }
+
+    protected override async ValueTask<Result<ProcessList>> Run(Call<ProcessQuery> c)
+    {
+        var hosts = await source.Hosts();
+        var host = MachineChoice.Pick(hosts, c.In.Host);
+        var all = await source.Processes(host.Id);
+        var filter = ProcessRules.FilterKey(c.In.Filter);
+        var search = (c.In.Search ?? "").Trim();
+        IReadOnlyList<ProcessInfo> rows = c.In.Tree ? ProcessRules.Tree(all, filter, search) : ProcessRules.Flat(all, filter, search, ProcessRules.SortKey(c.In.Sort), c.In.Descending);
+        var panel = c.In.Panel > 0 ? all.FirstOrDefault(p => p.Pid == c.In.Panel) : null;
+        var parent = panel is null ? null : all.FirstOrDefault(p => p.Pid == panel.ParentPid)?.Name;
+        return new ProcessList(new(hosts, host), rows, ProcessRules.Count(all), panel, parent);
+    }
+}
+
+/// <summary>One process for its side panel, which the table fetches by the process's GUID (<see cref="ProcessRef"/>).</summary>
+[NoTool("a panel of the processes page; no tool in V1")]
+public sealed class ReadProcess(IHostSource source) : Service<Guid, ProcessDetail>
+{
+    public override ServiceInfo Info => new(Op.Read, RechnerPermissions.Read);
+
+    protected override async ValueTask<Result<ProcessDetail>> Run(Call<Guid> c)
+    {
+        var hosts = await source.Hosts();
+        if (!ProcessRef.TryParse(c.In, out var index, out var pid) || index >= hosts.Count) return Error.NotFound();
+        var all = await source.Processes(hosts[index].Id);
+        var p = all.FirstOrDefault(x => x.Pid == pid);
+        if (p is null) return Error.NotFound();
+        return new ProcessDetail(hosts[index], p, all.FirstOrDefault(x => x.Pid == p.ParentPid)?.Name);
+    }
+}

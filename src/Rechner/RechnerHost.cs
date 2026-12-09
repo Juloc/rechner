@@ -5,55 +5,43 @@ using Base.Service;
 using Base.Ui;
 using Base.Web;
 using Base.Web.Settings;
+using Rechner.Hosts;
 
 namespace Rechner;
 
 /// <summary>
-/// The start app's own part of an app on 1.0: its definition (id, name, roles with their permissions, migrations) and the four calls of the base. Everything else (the data sources,
-/// the accounts, the door, the guard, the headers, the texts and files) is the base's.
+/// The app's definition (id, name, roles with their permissions) and the four calls of the base. Everything else (the accounts, the door, the guard, the headers, the texts and files) is the base's.
+/// The app keeps no data of its own in slice 1 (no tables, so no migrations): the machines come from an <see cref="IHostSource"/>.
 /// </summary>
 public static class RechnerHost
 {
     public const string AppIdValue = "rechner";
 
-    public static MigrationSet Migrations => MigrationSet.FromAssembly(typeof(RechnerHost).Assembly, "rechner");
-
     /// <summary>The app's definition. The roles and their permissions are the one table of SEC-03; the role "admin" holds every permission and names none.</summary>
     public static BaseAppOptions Options => new(AppIdValue, "Rechner", typeof(RechnerHost).Assembly)
     {
-        Migrations = [Migrations],
-        Description = new Localized("A small list of things to remember.", "Eine kleine Liste von Dingen, die man nicht vergessen will."),
-        Icon = "bookmark",
-        // the file part (decision 407): a person keeps files, attaches them to an entry and shares one by link; the page /files is in the menu
-        Files = new FilesOptions(),
-        // the one setting of the list: the person's own filter, which is also the default of the "open only" choice
-        Settings = [SettingRule.Bool("items.hideDone", SettingScope.Person)],
-        // the menu: the list, and the settings at the foot (and in the person menu)
+        Description = new Localized("How your machines are doing: load, processes, services and system updates.", "Wie es deinen Rechnern geht: Auslastung, Prozesse, Dienste und Systemupdates."),
+        Icon = "cpu",
+        AccentHue = 0,                         // graphite has no hue: the colour is --accent-color in Assets/app.css (COLOR-01), the same as AccentColor (CONTRACT-02)
+        AccentColor = "#1f1f1f",
+        // this app has no use for the AI of the centre: its pages and cards stay out
+        BaseApp = BasePageSet.All & ~BasePageSet.Ai,
+        // the menu in the order of the agreed mockup; the settings at the foot (and in the person menu)
         Places =
         [
-            new("/overview", "nav.overview", "activity", "items.read"),
-            new("/", "nav.items", "list", "items.read"),
-            new("/timeline", "nav.timeline", "calendar", "items.read"),
-            new("/ask", "nav.ask", "spark", "items.read"),
-            new(FilePaths.List, "nav.files", "folder", Permissions.Session),
+            new("/", "nav.overview", "home", RechnerPermissions.Read),
+            new("/leistung", "nav.performance", "activity", RechnerPermissions.Read),
+            new("/prozesse", "nav.processes", "list", RechnerPermissions.Read),
+            new("/dienste", "nav.services", "grid", RechnerPermissions.Read),
+            new("/updates", "nav.updates", "upload", RechnerPermissions.Read),
             new("/settings", "settings.title", "sliders", Permissions.Session, Foot: true),
         ],
         Roles =
         [
             new(Roles.Admin, new Localized("Administrator", "Administration")),
-            new("member", new Localized("Member", "Mitglied"), ["items.read", "items.write"]),
-            new("viewer", new Localized("Viewer", "Leser"), ["items.read"]),
+            new("owner", new Localized("Owner", "Eigentümer"), [RechnerPermissions.Read]),
         ],
     };
-
-    /// <summary>The one demo right the start app may grant to a connected app (CONTRACT-03), behind the flag <see cref="ConnectDemoFlag"/>: it shows how an app declares its scopes; nothing in the start app reads what it allows.</summary>
-    public static ConnectOptions ConnectDemo => new() { Scopes = [new("demo.read", "connect.scope.demo")] };
-
-    /// <summary>The command-line flag that makes the start app offer connect with <see cref="ConnectDemo"/>. Off by default: without it <c>/connect</c> and <c>/api/connect/…</c> are not there.</summary>
-    public const string ConnectDemoFlag = "--connect-demo";
-
-    /// <summary>The flag that gives the start app a desk with three made-up apps (decision 398): the search of the desktop at <c>/desk/search</c>, shown in the catalogue's demo desk. It needs connect, so it turns that on too.</summary>
-    public const string DeskDemoFlag = "--desk-demo";
 
     /// <summary>
     /// Makes the app. The connection string comes from the setting BASE_DB. <paramref name="configure"/> lets a test change the host (for example the test server); <paramref name="options"/> lets it
@@ -63,25 +51,12 @@ public static class RechnerHost
     {
         var builder = WebApplication.CreateSlimBuilder(args);
         configure?.Invoke(builder);
-        var definition = options is null ? Options : options(Options);
-        if (args.Contains(ConnectDemoFlag) || args.Contains(DeskDemoFlag)) definition = definition with { Connect = ConnectDemo };
-        if (args.Contains(DeskDemoFlag))
-            definition = definition with { Desk = new Base.Web.Desk.DeskOptions { Apps = _ => [new("todo", "Todo", "/icon.svg", "/"), new("calendar", "Calendar", "/icon.svg", "https://calendar.example.com/", "dates"), new("notes", "Notes", "/icon.svg", "https://notes.example.com/")] } };
-        builder.AddBase(definition);
+        // the machines: made-up ones until the link to JulOS exists (docs/DESIGN.md, slice 3)
+        builder.Services.AddSingleton<IHostSource>(_ => new FakeHosts(TimeProvider.System));
+        builder.AddBase(options is null ? Options : options(Options));
         var app = builder.Build();
         app.UseBase();
         app.MapBase();
-        // the live channel as an app uses it: a stream of "the list changed" for the person who asks, and a write that publishes it (the notification after a committed write, in this process)
-        app.MapLiveStream("/api/live/items", "items.read", caller => "items:" + caller.UserId);
-        var live = app.Services.GetRequiredService<LiveHub>();
-        app.Services.GetRequiredService<WriteNotifier>().Subscribe(done =>
-        {
-            if (done.UserId is { } user && done.Service.Namespace == typeof(RechnerHost).Namespace + ".Items" && done.Service.Name is "CreateItem" or "UpdateItem" or "DeleteItem" or "SetItemDone" or "DeleteItems" or "ApiCreateItem")
-            {
-                live.Publish("items:" + user, "changed");
-                live.PublishRegion("items:" + user, "counts");
-            }
-        });
         return app;
     }
 

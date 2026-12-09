@@ -1,0 +1,46 @@
+namespace Rechner.Hosts;
+
+/// <summary>What the machine bar needs on every page: the machines, and the one the page is about (null on the pages of all machines).</summary>
+public sealed record Machines(IReadOnlyList<HostSummary> All, HostSummary? Selected);
+
+/// <param name="Host">The id of a machine; an unknown or missing one is the first machine that is on.</param>
+/// <param name="Filter">One of <see cref="ProcessRules.Filters"/>.</param>
+/// <param name="Sort">One of <see cref="ProcessRules.SortKeys"/>.</param>
+/// <param name="Panel">The pid whose panel the address asks for (without script); 0 for none.</param>
+public sealed record ProcessQuery(string? Host, string? Filter, string? Search, string? Sort, bool Descending, bool Tree, int Panel = 0);
+
+public sealed record ProcessCounts(int All, int Mine, int System, int Container, int Attention);
+
+/// <summary>The rows are the flat list in the asked order, or (a tree) the matching rows with the rows above them in depth-first order. <c>Panel</c> is the process the address asked for and the name of its parent.</summary>
+public sealed record ProcessList(Machines Machines, IReadOnlyList<ProcessInfo> Rows, ProcessCounts Counts, ProcessInfo? Panel, string? PanelParent);
+
+/// <param name="Id">A process of a machine as the address says it: <see cref="ProcessRef"/>.</param>
+public sealed record ProcessDetail(HostSummary Host, ProcessInfo Process, string? Parent);
+
+public sealed record ServiceQuery(string? Host, string? Filter, string? Search);
+
+public sealed record ServiceCounts(int All, int Running, int Failed, int Off);
+
+public sealed record ServiceList(Machines Machines, IReadOnlyList<MachineService> Rows, ServiceCounts Counts);
+
+public sealed record UpdateQuery(string? Filter, string? Search);
+
+public sealed record UpdateCounts(int All, int Security, int Kernel, int Normal);
+
+/// <summary>Every machine with the packages that match the filter and the search; the counts are of all packages.</summary>
+public sealed record UpdateList(Machines Machines, IReadOnlyList<HostUpdates> Hosts, UpdateCounts Counts);
+
+/// <summary>A process of a machine in an address: the position of the machine in the list and the pid, packed in one GUID because the table's side panel names its rows by GUID.</summary>
+public static class ProcessRef
+{
+    public static Guid Of(int hostIndex, int pid) => new(pid, (short)hostIndex, 0x7000, 0x80, 0, 0, 0, 0, 0, 0, 1);
+
+    public static bool TryParse(Guid id, out int hostIndex, out int pid)
+    {
+        Span<byte> b = stackalloc byte[16];
+        id.TryWriteBytes(b);
+        pid = BitConverter.ToInt32(b[..4]);
+        hostIndex = BitConverter.ToInt16(b.Slice(4, 2));
+        return b[15] == 1 && pid > 0 && hostIndex >= 0;
+    }
+}
