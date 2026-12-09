@@ -31,6 +31,8 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
 
     private double Level(int seed, double level, double swing, double lo = 1, double hi = 100) => Math.Round(Math.Clamp(level + swing * Noise(seed, Minute), lo, hi), 1);
 
+    public int UpdatesOpen => Summaries().Sum(h => h.UpdatesOpen);
+
     // ---- the machines ---------------------------------------------------------------------------------------------------------------------------
 
     public ValueTask<IReadOnlyList<HostSummary>> Hosts() => new(Summaries());
@@ -161,7 +163,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
 
     public ValueTask<IReadOnlyList<MachineService>> Services(string hostId)
     {
-        MachineService S(string n, ServiceState st, bool boot, int? up, int? ram) => new(n, st, boot, up, ram, "svc.desc." + n);
+        MachineService S(string n, ServiceState st, bool boot, int? up, int? ram) => new(n, st, boot, up, ram, "svc.desc." + n.Replace('.', '_'));
         IReadOnlyList<MachineService> list = hostId switch
         {
             Heim =>

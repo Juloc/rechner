@@ -1,3 +1,92 @@
-/* The app's own styles. The look comes from the base (tokens.css, base.css, pages.css); here stands only what is special to this app.
- * The colour of the app is ONE variable (COLOR-01): --accent-hue (an angle on the colour wheel, 0 to 360) or --accent-color (any colour, e.g. #00e5ff). */
-:root { --accent-hue: 190; }
+/* The app's own styles. The look comes from the base (tokens.css, kit.css); here stands only what is special to this app.
+ * The colour of the app is ONE variable (COLOR-01): --accent-color, the same as AccentColor in RechnerHost.cs (graphite: the surfaces turn neutral grey, like Docker and Caddy, the owner's choice of 2026-12-08). No other colour value stands here: tokens of the kit only. */
+:root { --accent-color: #1f1f1f; }
+/* graphite on light, near white on dark, set per scheme because a relative colour cannot read through light-dark() */
+@media (prefers-color-scheme: dark) { :root { --accent-color: #e8e8e8; } }
+:root[data-scheme="dark"] { --accent-color: #e8e8e8; }
+:root[data-scheme="light"] { --accent-color: #1f1f1f; }
+
+/* ============================================================================================
+ * STOPGAPS for the base (CODE-07): the parts of the machine pages that the catalogue does not have yet. Spacing 4/8/12/16/24/32 (the --s tokens); no line, no colour value.
+ * ============================================================================================ */
+
+.sec { margin: var(--s4) 0 var(--s2); font-size: var(--text-m); font-weight: 600; }
+.rm { color: var(--text-2); }
+.cut { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* the machine bar over the pages of one machine (Components/MachineBar.cs) */
+.mbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); margin-bottom: var(--s3); font-size: var(--text-s); color: var(--text-2); }
+.mbar .chips { flex: 0 1 auto; }
+.mbar .mb-facts { display: contents; }
+.mbar .mb-i { white-space: nowrap; }
+.mbar .mb-name { display: inline-flex; align-items: center; gap: var(--s1); color: var(--text); font-weight: 600; }
+.mbar .mb-name .icon { width: 16px; height: 16px; }
+.mbar .mb-live { display: inline-flex; align-items: center; gap: var(--s1); color: var(--ok); font-weight: 600; }
+.mbar .mb-live i { width: 8px; height: 8px; border-radius: var(--r-full); background: var(--ok); }
+.mbar .mb-ic { display: inline-flex; gap: 2px; }
+.mbar .grow { flex: 1 1 0; }
+@media (max-width: 899px) { .mbar .mb-i { display: none; } .mbar .mb-name + .mb-i { display: inline; } }
+
+/* the tiles of the first page */
+.stat-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s2); }
+.stat-tile { display: grid; gap: 2px; padding: var(--s3); border-radius: var(--r-m); background: var(--surface-1); color: inherit; text-decoration: none; min-width: 0; }
+a.stat-tile:hover { background: var(--surface-2); }
+.stat-tile .k { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: var(--text-xs); }
+.stat-tile b { font-size: var(--text-xl); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.stat-tile.d b { color: var(--danger); } .stat-tile.w b { color: var(--warn); }
+@media (max-width: 899px) { .stat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stat-tile:last-child { grid-column: 1 / -1; } }
+
+/* two cards side by side on a wide screen, one under the other on a phone */
+.ov-two, .rk-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); align-items: start; margin-top: var(--s3); }
+.rk-two { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+@media (max-width: 899px) { .ov-two, .rk-two { grid-template-columns: minmax(0, 1fr); } }
+
+/* the tiles of the performance page */
+.rk-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s2); margin-bottom: var(--s3); }
+.rk-tile { display: grid; gap: 2px; padding: var(--s2) var(--s3); border-radius: var(--r-m); background: var(--surface-1); color: inherit; text-decoration: none; min-width: 0; }
+a.rk-tile:hover { background: var(--surface-2); }
+.rk-tile .rm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); }
+.rk-tile b { font-size: var(--text-l); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rk-tile.on { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.rk-tile.w b { color: var(--warn); }
+.rk-tile .spark { height: 28px; margin-top: var(--s1); }
+
+.rk-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); }
+.rk-head .ct { margin: 0; }
+.rk-big { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: var(--s4); align-items: start; }
+.rk-later { padding: var(--s6) 0; text-align: center; }
+.rk-facts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2) var(--s3); align-content: start; margin: 0; }
+.rk-facts > div { display: grid; gap: 2px; min-width: 0; }
+.rk-facts dt { font-size: var(--text-xs); color: var(--text-2); }
+.rk-facts dd { margin: 0; font-size: var(--text-m); font-weight: 600; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rk-facts .big dd { font-size: var(--text-xl); }
+.rk-cores { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: var(--s2); }
+.rk-core { padding: var(--s2); border-radius: var(--r-s); background: var(--surface-1); min-width: 0; }
+.rk-core > span { display: flex; justify-content: space-between; gap: var(--s1); font-size: var(--text-xs); color: var(--text-2); }
+.rk-core > span b { color: var(--text); font-variant-numeric: tabular-nums; }
+.rk-core .spark { height: 30px; }
+@media (max-width: 899px) { .rk-big { grid-template-columns: minmax(0, 1fr); } .rk-facts .big dd { font-size: var(--text-l); } }
+
+/* the biggest consumers: name, bar, value */
+.ov-top { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); }
+.ov-top li { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr) 4.5rem; align-items: center; gap: var(--s2); font-size: var(--text-s); }
+.ov-top a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; text-decoration: none; }
+.ov-top a:hover { text-decoration: underline; }
+.ov-top b { text-align: right; font-variant-numeric: tabular-nums; }
+.ov-top .meter-label { display: none; }
+
+/* the panel of a process */
+.pan-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s3); font-size: var(--text-s); }
+.pan-sec { display: grid; gap: var(--s1); margin-bottom: var(--s4); }
+.pan-sec h3 { margin: 0 0 var(--s1); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--text-2); }
+.pan-sec .spark { height: 72px; }
+.pan-sec .facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.pan-sec .facts dt { display: none; }
+.pan-acts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
+.pan-acts .btn { justify-content: center; }
+.side-panel .facts { display: block; }
+.side-panel .facts dt { float: left; clear: left; margin: 0; padding: 3px 0; }
+.side-panel .facts dd { margin: 0 0 0 40%; padding: 3px 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* a bar and its number in a cell: the bar is the kit's Meter, bare */
+.t-explorer td .meter { display: inline-block; width: 36px; margin-right: var(--s1); vertical-align: middle; }

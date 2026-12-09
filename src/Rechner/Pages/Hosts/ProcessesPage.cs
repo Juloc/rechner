@@ -1,0 +1,138 @@
+using System.Globalization;
+using Base.Core;
+using Base.Ui;
+
+namespace Rechner.Hosts;
+
+/// <summary>
+/// The processes of one machine as the agreed explorer: search and filter chips with their counts, the switch between the flat list (by load, the default) and the tree, a dense table with a fixed column of icons for priority, force and end, a click that opens
+/// the side panel, a right click that opens the row's menu. Read only in V1: every action leads to the page that says it comes with V1.1. The page works without script (PAGE-01): sorting, filter, search, tree and the panel (<c>?panel=</c>) are addresses.
+/// </summary>
+[Page("/prozesse", RechnerPermissions.Read)]
+public sealed class ProcessesPage(ReadProcesses read) : Page
+{
+    private ProcessList _list = null!;
+    private string _search = "", _filter = "all", _hostId = "";
+    private TableSort _sort;
+    private bool _tree;
+    private Guid? _panelId;
+
+    public override async ValueTask Load(PageContext c)
+    {
+        _search = (c.Query("q") ?? "").Trim();
+        if (_search.Length > 100) _search = _search[..100];
+        _filter = ProcessRules.FilterKey(c.Query("f"));
+        var (key, desc) = TableSort.Parse(c.Query("sort"), c.Query("dir"), ProcessRules.SortKeys, ProcessRules.DefaultSort, true);
+        _tree = c.Query("view") == "tree";
+        _panelId = c.QueryGuid(TablePanel<ProcessInfo>.Query);
+        var result = await c.Run(read, new ProcessQuery(c.Query("host"), _filter, _search, key, desc, _tree, _panelId));
+        if (!result.Ok) { c.Fail(result.Error!); return; }
+        _list = result.Value;
+        _hostId = _list.Machines.Selected!.Id;
+        _sort = new TableSort(key, desc, Address(sort: false));
+    }
+
+    /// <summary>The address of this page with what the person chose; each part left out is the one a link changes.</summary>
+    private string Address(bool filter = true, bool search = true, bool view = true, bool sort = true)
+    {
+        var parts = new List<string> { "host=" + _hostId };
+        if (filter && _filter != "all") parts.Add("f=" + _filter);
+        if (search && _search.Length > 0) parts.Add("q=" + Uri.EscapeDataString(_search));
+        if (view && _tree) parts.Add("view=tree");
+        if (sort && !_tree && _sort.Base is not null && !_sort.IsDefault(ProcessRules.DefaultSort, true)) parts.Add("sort=" + _sort.Key + "&dir=" + (_sort.Descending ? "desc" : "asc"));
+        return "/prozesse?" + string.Join('&', parts);
+    }
+
+    private string With(string filter) => Address(filter: false) + (filter == "all" ? "" : "&f=" + filter);
+
+    private IComponent Bar()
+    {
+        var keep = new List<(string, string)> { ("host", _hostId) };
+        if (_filter != "all") keep.Add(("f", _filter));
+        if (_tree) keep.Add(("view", "tree"));
+        var counts = _list.Counts;
+        return new El(Tag.Div,
+            new Toolbar("proc.search", "/prozesse") { SearchValue = _search, SearchPlaceholderKey = "proc.search_ph", Keep = keep },
+            new FilterChips("proc.filter",
+                new CountChip(With("all"), "proc.f_all", counts.All, _filter == "all"),
+                new CountChip(With("mine"), "proc.f_mine", counts.Mine, _filter == "mine"),
+                new CountChip(With("system"), "proc.f_system", counts.System, _filter == "system"),
+                new CountChip(With("container"), "proc.f_container", counts.Container, _filter == "container"),
+                new CountChip(With("attention"), "proc.f_attention", counts.Attention, _filter == "attention")),
+            new Capsule("proc.view",
+                new NavLink(Address(view: false), "proc.v_list", Current: !_tree),
+                new NavLink(Address(view: false, sort: false) + "&view=tree", "proc.v_tree", Current: _tree))).Class("table-bar-head");
+    }
+
+    private static void Origin(ref Html h, ProcessInfo p)
+    {
+        if (p.Origin.Kind == OriginKind.System) h.T("origin.system");
+        else h.T("origin." + p.Origin.Kind.ToString().ToLowerInvariant(), "name", p.Origin.Name);
+    }
+
+    private Column<ProcessInfo>[] Columns(HostSummary host)
+    {
+        var hostId = host.Id;
+        var panel = new Func<ProcessInfo, string>(p => ProcessRef.Of(HostIndex(host), p.Pid).ToString());
+        var ramTotalMb = Math.Max(1, host.MemTotalGb * 1024);
+        return
+        [
+            new("proc.col.name", (ref Html h, ProcessInfo p) => h.Text(p.Name)) { SortKey = "name", Width = ColumnWidth.Medium, Link = (ref Html h, ProcessInfo p) => h.Set(Attr.Href, "/prozesse?host=" + hostId + "&panel=" + panel(p)) },
+            new("proc.col.state", static (ref Html h, ProcessInfo p) => Tags.Process(ref h, p.State)) { SortKey = "state", State = true },
+            new("proc.col.origin", static (ref Html h, ProcessInfo p) => Origin(ref h, p)) { SortKey = "origin", From = ColumnFrom.M },
+            new("proc.col.pid", static (ref Html h, ProcessInfo p) => h.Number(p.Pid)) { SortKey = "pid", End = true, From = ColumnFrom.M, PhoneHide = true },
+            new("proc.col.user", static (ref Html h, ProcessInfo p) => h.Text(p.User)) { SortKey = "user", From = ColumnFrom.L, PhoneHide = true },
+            new("proc.col.cpu", static (ref Html h, ProcessInfo p) => { new Meter(Math.Min(p.Cpu, 100), 100) { Bare = true, LabelKey = "proc.col.cpu", MinPercent = 0 }.Write(ref h); h.Text(" " + Fmt.Percent1(ref h, p.Cpu)); }) { SortKey = "cpu", End = true },
+            new("proc.col.ram", (ref Html h, ProcessInfo p) => { new Meter(Math.Min(p.RamMb, ramTotalMb), ramTotalMb) { Bare = true, LabelKey = "proc.col.ram", MinPercent = 0 }.Write(ref h); h.Text(" " + Fmt.Mb(ref h, p.RamMb)); }) { SortKey = "ram", End = true, From = ColumnFrom.M, PhoneHide = true },
+            new("proc.col.disk", static (ref Html h, ProcessInfo p) => h.T("proc.rw", ("r", Fmt.Mb(ref h, p.DiskReadMb)), ("w", Fmt.Mb(ref h, p.DiskWriteMb)))) { End = true, From = ColumnFrom.Xl, PhoneHide = true },
+            new("proc.col.threads", static (ref Html h, ProcessInfo p) => h.Number(p.Threads)) { End = true, From = ColumnFrom.Xl, PhoneHide = true },
+            new("proc.col.up", static (ref Html h, ProcessInfo p) => Fmt.Uptime(ref h, p.UptimeMinutes)) { SortKey = "up", End = true, From = ColumnFrom.L, PhoneHide = true },
+        ];
+    }
+
+    private int HostIndex(HostSummary host) { var i = _list.Machines.All.ToList().FindIndex(m => m.Id == host.Id); return Math.Max(i, 0); }
+
+    public override void Define(PageBody page)
+    {
+        var host = _list.Machines.Selected!;
+        page.Title("proc.title").Sub("proc.sub");
+        page.Add(new MachineBar(_list.Machines, "/prozesse"));
+        var index = HostIndex(host);
+        IReadOnlyList<ProcessInfo> rows = _list.Rows;
+        Func<ProcessInfo, IReadOnlyList<ProcessInfo>?>? children = null;
+        if (_tree)
+        {
+            var map = ProcessRules.Children(rows);
+            rows = rows.Where(p => ProcessRules.IsRoot(_list.Rows, p)).ToList();
+            children = p => map.TryGetValue(p.Pid, out var kids) ? kids : null;
+        }
+        var sel = new TableSelection<ProcessInfo>("/soon/end", "pid", static (ref Html h, ProcessInfo p) => h.Set(Attr.Value, p.Pid.ToString(CultureInfo.InvariantCulture)),
+            new BulkAction("act.priority", "priority", "sliders"), new BulkAction("act.force", "force", "x-circle"), new BulkAction("act.end", "end", "power", ButtonKind.Primary));
+        IComponent empty = host.Online ? new EmptyState(Ic.Search, "proc.none", "proc.none_text") : new EmptyState("power", "host.is_off", "host.is_off_text");
+        var open = _list.Panel;
+        page.Add(new Table<ProcessInfo>(rows, Columns(host), "proc.none")
+        {
+            LabelKey = "proc.title", Explorer = true, Key = "procs", Head = Bar(), Empty = empty, Children = children,
+            Sort = _tree ? null : _sort,
+            Selection = host.Online ? sel : null,
+            Panel = new TablePanel<ProcessInfo>("/prozesse/", "/panel", p => ProcessRef.Of(index, p.Pid)) { IsOpen = p => open is not null && p.Pid == open.Pid },
+            RowMenu = new TableMenu<ProcessInfo>(p => ProcessRef.Of(index, p.Pid),
+                MenuItem.Link("act.details", "/prozesse?host=" + host.Id + "&panel=" + TableMenu<ProcessInfo>.IdMark, "info"),
+                MenuItem.Link("act.priority_menu", "/soon/priority", "sliders"),
+                MenuItem.Link("act.copy_command", "/soon/copy", "copy"),
+                MenuItem.Separator(),
+                MenuItem.Link("act.end", "/soon/end", "power"),
+                MenuItem.Link("act.force_now", "/soon/force", "x-circle", danger: true)) { Button = false },
+            Actions = static (ref Html h, ProcessInfo p) =>
+            {
+                if (p.State == ProcState.Zombie) { RowAction.Gap(ref h); RowAction.Gap(ref h); RowAction.Gap(ref h); return; }
+                RowAction.Link(ref h, "/soon/", "priority", "", "act.priority", "sliders");
+                RowAction.Link(ref h, "/soon/", "force", "", "act.force", "x-circle", RowKind.Danger);
+                RowAction.Link(ref h, "/soon/", "end", "", "act.end", "power");
+            },
+            Foot = new Say("proc.shown", ("n", rows.Count.ToString(CultureInfo.InvariantCulture)), ("all", _list.Counts.All.ToString(CultureInfo.InvariantCulture))),
+        });
+        if (host.Online) page.Add(new ActionBar(null, null) { Pill = true, SelectionForm = sel.FormId, SelectionActions = sel.PillActions() });
+        if (open is not null) page.Add(ProcessPanel.Build(host, open, _list.PanelParent, Address()));
+    }
+}

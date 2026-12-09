@@ -1,3 +1,4 @@
+using Base.Ui;
 using Rechner.Hosts;
 
 namespace Rechner;
@@ -8,6 +9,9 @@ namespace Rechner;
 /// </summary>
 public interface IHostSource
 {
+    /// <summary>How many updates are open on all machines, from memory with no wait: the badge of the menu asks it on every page (<see cref="IMenuBadges"/> must not await).</summary>
+    int UpdatesOpen { get; }
+
     /// <summary>The machines in the order the person sees them.</summary>
     ValueTask<IReadOnlyList<HostSummary>> Hosts();
 
@@ -24,4 +28,10 @@ public interface IHostSource
 
     /// <summary>What needs a look across the machines: must be done, and risky.</summary>
     ValueTask<OverviewData> Overview();
+}
+
+/// <summary>The badge of the menu: the number of open updates on the Updates place (the owner missed it on the tab, 10 December). From the source's memory, never a wait.</summary>
+public sealed class RechnerBadges(IHostSource source) : IMenuBadges
+{
+    public MenuBadge For(Place place, Base.Service.Caller caller) => place.Path == "/updates" ? MenuBadge.Of(source.UpdatesOpen) : MenuBadge.None;
 }

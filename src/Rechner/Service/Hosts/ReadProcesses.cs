@@ -20,12 +20,14 @@ public sealed class ReadProcesses(IHostSource source) : Service<ProcessQuery, Pr
     protected override async ValueTask<Result<ProcessList>> Run(Call<ProcessQuery> c)
     {
         var hosts = await source.Hosts();
-        var host = MachineChoice.Pick(hosts, c.In.Host);
+        // a panel in the address names its own machine (the table's panel address carries no ?host=)
+        var panelAsked = c.In.Panel is { } asked && ProcessRef.TryParse(asked, out var index, out var panelPid) && index < hosts.Count ? (Index: index, Pid: panelPid) : default((int Index, int Pid)?);
+        var host = panelAsked is { } p0 ? hosts[p0.Index] : MachineChoice.Pick(hosts, c.In.Host);
         var all = await source.Processes(host.Id);
         var filter = ProcessRules.FilterKey(c.In.Filter);
         var search = (c.In.Search ?? "").Trim();
         IReadOnlyList<ProcessInfo> rows = c.In.Tree ? ProcessRules.Tree(all, filter, search) : ProcessRules.Flat(all, filter, search, ProcessRules.SortKey(c.In.Sort), c.In.Descending);
-        var panel = c.In.Panel > 0 ? all.FirstOrDefault(p => p.Pid == c.In.Panel) : null;
+        var panel = panelAsked is { } p1 ? all.FirstOrDefault(p => p.Pid == p1.Pid) : null;
         var parent = panel is null ? null : all.FirstOrDefault(p => p.Pid == panel.ParentPid)?.Name;
         return new ProcessList(new(hosts, host), rows, ProcessRules.Count(all), panel, parent);
     }

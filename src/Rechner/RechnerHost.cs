@@ -53,6 +53,7 @@ public static class RechnerHost
         configure?.Invoke(builder);
         // the machines: made-up ones until the link to JulOS exists (docs/DESIGN.md, slice 3)
         builder.Services.AddSingleton<IHostSource>(_ => new FakeHosts(TimeProvider.System));
+        builder.Services.AddSingleton<IMenuBadges, RechnerBadges>();
         builder.AddBase(options is null ? Options : options(Options));
         var app = builder.Build();
         app.UseBase();

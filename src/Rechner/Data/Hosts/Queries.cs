@@ -6,8 +6,8 @@ public sealed record Machines(IReadOnlyList<HostSummary> All, HostSummary? Selec
 /// <param name="Host">The id of a machine; an unknown or missing one is the first machine that is on.</param>
 /// <param name="Filter">One of <see cref="ProcessRules.Filters"/>.</param>
 /// <param name="Sort">One of <see cref="ProcessRules.SortKeys"/>.</param>
-/// <param name="Panel">The pid whose panel the address asks for (without script); 0 for none.</param>
-public sealed record ProcessQuery(string? Host, string? Filter, string? Search, string? Sort, bool Descending, bool Tree, int Panel = 0);
+/// <param name="Panel">The process whose panel the address asks for (without script), as <see cref="ProcessRef"/> packs it; its machine wins over <c>Host</c>.</param>
+public sealed record ProcessQuery(string? Host, string? Filter, string? Search, string? Sort, bool Descending, bool Tree, Guid? Panel = null);
 
 public sealed record ProcessCounts(int All, int Mine, int System, int Container, int Attention);
 
