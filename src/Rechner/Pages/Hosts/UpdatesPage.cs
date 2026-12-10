@@ -45,14 +45,14 @@ public sealed class UpdatesPage(ReadUpdates read) : Page
         new("upd.col.installed", static (ref Html h, UpdateRow r) => h.Text(r.Package.Installed)) { From = ColumnFrom.L, PhoneHide = true },
         new("upd.col.new", static (ref Html h, UpdateRow r) => { h.Text("→ "); h.Open(Tag.B); h.Text(r.Package.New); h.Close(Tag.B); }) { From = ColumnFrom.M, OwnLine = true },
         new("upd.col.size", static (ref Html h, UpdateRow r) => h.Text(Fmt.Kb(ref h, r.Package.SizeKb))) { End = true, From = ColumnFrom.L, PhoneHide = true },
-        new("upd.col.source", static (ref Html h, UpdateRow r) => h.Text(r.Package.Source)) { From = ColumnFrom.Xl, PhoneHide = true },
-        new("upd.col.copy", static (ref Html h, UpdateRow r) => h.T("copy." + r.Copy.ToString().ToLowerInvariant())) { From = ColumnFrom.Xl, PhoneHide = true },
+        new("upd.col.source", static (ref Html h, UpdateRow r) => h.Text(r.Package.Source)) { From = ColumnFrom.L, PhoneHide = true },
+        new("upd.col.copy", static (ref Html h, UpdateRow r) => h.T("copy." + r.Copy.ToString().ToLowerInvariant())) { From = ColumnFrom.L, PhoneHide = true },
     ];
 
     /// <summary>What is said of each machine above the table (the table's group head holds only its name, the count and the icons): its state, what is open, and how a copy is made.</summary>
     private IComponent Machines()
     {
-        var rows = _list.Hosts.Select(h => (IComponent)ListRow.Of(h.State == HostState.Down ? "power" : h.State == HostState.Warn ? "alert" : "check-circle", h.State == HostState.Down ? "" : h.State == HostState.Warn ? "warn" : "ok",
+        var rows = _list.Hosts.Select(h => (IComponent)ListRow.Of(h.State == HostState.Down ? "power" : h.State == HostState.Warn ? "alert" : "check-circle", h.State == HostState.Warn ? "warn" : "",
             new Text(h.Name),
             new Markup((ref Html w) =>
             {

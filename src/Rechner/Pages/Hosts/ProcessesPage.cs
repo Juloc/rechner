@@ -81,7 +81,7 @@ public sealed class ProcessesPage(ReadProcesses read) : Page
             new("proc.col.state", static (ref Html h, ProcessInfo p) => Tags.Process(ref h, p.State)) { SortKey = "state", State = true },
             new("proc.col.origin", static (ref Html h, ProcessInfo p) => Origin(ref h, p)) { SortKey = "origin", From = ColumnFrom.M },
             new("proc.col.pid", static (ref Html h, ProcessInfo p) => h.Number(p.Pid)) { SortKey = "pid", End = true, From = ColumnFrom.M, PhoneHide = true },
-            new("proc.col.user", static (ref Html h, ProcessInfo p) => h.Text(p.User)) { SortKey = "user", From = ColumnFrom.L, PhoneHide = true },
+            new("proc.col.user", static (ref Html h, ProcessInfo p) => h.Text(p.User)) { SortKey = "user", From = ColumnFrom.M, PhoneHide = true },
             new("proc.col.cpu", static (ref Html h, ProcessInfo p) => { new Meter(Math.Min(p.Cpu, 100), 100) { Bare = true, LabelKey = "proc.col.cpu", MinPercent = 0 }.Write(ref h); h.Text(" " + Fmt.Percent1(ref h, p.Cpu)); }) { SortKey = "cpu", End = true },
             new("proc.col.ram", (ref Html h, ProcessInfo p) => { new Meter(Math.Min(p.RamMb, ramTotalMb), ramTotalMb) { Bare = true, LabelKey = "proc.col.ram", MinPercent = 0 }.Write(ref h); h.Text(" " + Fmt.Mb(ref h, p.RamMb)); }) { SortKey = "ram", End = true, From = ColumnFrom.M, PhoneHide = true },
             new("proc.col.disk", static (ref Html h, ProcessInfo p) => h.T("proc.rw", ("r", Fmt.Mb(ref h, p.DiskReadMb)), ("w", Fmt.Mb(ref h, p.DiskWriteMb)))) { End = true, From = ColumnFrom.Xl, PhoneHide = true },
@@ -130,7 +130,7 @@ public sealed class ProcessesPage(ReadProcesses read) : Page
                 RowAction.Link(ref h, "/soon/", "force", "", "act.force", "x-circle", RowKind.Danger);
                 RowAction.Link(ref h, "/soon/", "end", "", "act.end", "power");
             },
-            Foot = new Say("proc.shown", ("n", rows.Count.ToString(CultureInfo.InvariantCulture)), ("all", _list.Counts.All.ToString(CultureInfo.InvariantCulture))),
+            Foot = new Say("proc.shown", ("n", _list.Rows.Count.ToString(CultureInfo.InvariantCulture)), ("all", _list.Counts.All.ToString(CultureInfo.InvariantCulture))),
         });
         if (host.Online) page.Add(new ActionBar(null, null) { Pill = true, SelectionForm = sel.FormId, SelectionActions = sel.PillActions() });
         if (open is not null) page.Add(ProcessPanel.Build(host, open, _list.PanelParent, Address()));

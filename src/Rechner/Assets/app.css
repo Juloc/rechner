@@ -12,12 +12,13 @@
 
 .sec { margin: var(--s4) 0 var(--s2); font-size: var(--text-m); font-weight: 600; }
 .rm { color: var(--text-2); }
+.t-explorer td .rm { display: inline; white-space: nowrap; }
 .cut { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* the machine bar over the pages of one machine (Components/MachineBar.cs) */
 .mbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); margin-bottom: var(--s3); font-size: var(--text-s); color: var(--text-2); }
 .mbar .chips { flex: 0 1 auto; }
-.mbar .mb-facts { display: contents; }
+.mbar .mb-facts { order: 5; flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); }
 .mbar .mb-i { white-space: nowrap; }
 .mbar .mb-name { display: inline-flex; align-items: center; gap: var(--s1); color: var(--text); font-weight: 600; }
 .mbar .mb-name .icon { width: 16px; height: 16px; }
@@ -25,7 +26,7 @@
 .mbar .mb-live i { width: 8px; height: 8px; border-radius: var(--r-full); background: var(--ok); }
 .mbar .mb-ic { display: inline-flex; gap: 2px; }
 .mbar .grow { flex: 1 1 0; }
-@media (max-width: 899px) { .mbar .mb-i { display: none; } .mbar .mb-name + .mb-i { display: inline; } }
+@media (max-width: 899px) { .mbar .mb-i { display: none; } .mbar .mb-name + .mb-i { display: inline; } .mbar .mb-facts { display: none; } }
 
 /* the tiles of the first page */
 .stat-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s2); }
@@ -59,7 +60,7 @@ a.rk-tile:hover { background: var(--surface-2); }
 .rk-facts > div { display: grid; gap: 2px; min-width: 0; }
 .rk-facts dt { font-size: var(--text-xs); color: var(--text-2); }
 .rk-facts dd { margin: 0; font-size: var(--text-m); font-weight: 600; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rk-facts .big dd { font-size: var(--text-xl); }
+.rk-facts .big dd { font-size: var(--text-l); }
 .rk-cores { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: var(--s2); }
 .rk-core { padding: var(--s2); border-radius: var(--r-s); background: var(--surface-1); min-width: 0; }
 .rk-core > span { display: flex; justify-content: space-between; gap: var(--s1); font-size: var(--text-xs); color: var(--text-2); }
@@ -80,13 +81,13 @@ a.rk-tile:hover { background: var(--surface-2); }
 .pan-sec { display: grid; gap: var(--s1); margin-bottom: var(--s4); }
 .pan-sec h3 { margin: 0 0 var(--s1); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--text-2); }
 .pan-sec .spark { height: 72px; }
-.pan-sec .facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
-.pan-sec .facts dt { display: none; }
 .pan-acts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
 .pan-acts .btn { justify-content: center; }
-.side-panel .facts { display: block; }
-.side-panel .facts dt { float: left; clear: left; margin: 0; padding: 3px 0; }
-.side-panel .facts dd { margin: 0 0 0 40%; padding: 3px 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-panel .facts { grid-template-columns: auto minmax(0, 1fr); gap: 0 var(--s3); }
+.side-panel .facts dt { margin: 0; padding: 4px 0; font-size: var(--text-s); }
+.side-panel .facts dd { margin: 0; padding: 4px 0; text-align: right; font-size: var(--text-s); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* a bar and its number in a cell: the bar is the kit's Meter, bare */
-.t-explorer td .meter { display: inline-block; width: 36px; margin-right: var(--s1); vertical-align: middle; }
+.t-explorer td .meter-row { display: inline-flex; width: 28px; margin-right: var(--s1); vertical-align: middle; }
+.t-explorer td .spark { width: 96px; height: 22px; }
+.t-explorer td .spark .sp-area { fill: none; }

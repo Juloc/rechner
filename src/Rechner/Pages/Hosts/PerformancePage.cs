@@ -36,9 +36,9 @@ public sealed class PerformancePage(ReadPerformance read) : Page
             body = new El(Tag.P, new T("perf.history_later")).Class("muted").Class("rk-later");
         else
         {
-            var points = tile.Series.Select((v, i) => new ChartPoint(i == n - 1 ? "now" : "-" + (n - 1 - i) + " s", [v])).ToArray();
+            var points = tile.Series.Select((v, i) => new ChartPoint("-" + (n - 1 - i) + " s", [v])).ToArray();
             body = new El(Tag.Div,
-                new Chart("perf-big", [ChartSeries.Keyed("perf." + tile.Metric.ToString().ToLowerInvariant(), 0)], points) { Height = 220, Format = null },
+                new Chart("perf-big", [ChartSeries.Keyed("perf." + tile.Metric.ToString().ToLowerInvariant(), 0, "neutral")], points) { Height = 220, Format = null },
                 new FactGrid(_view.Data.Facts.GetValueOrDefault(tile.Id, []))).Class("rk-big");
         }
         var cap = new Capsule("perf.range",

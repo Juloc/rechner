@@ -36,7 +36,7 @@ public sealed class ServicesPage(ReadServices read) : Page
 
     private static readonly Column<MachineService>[] Columns =
     [
-        new("svc.col.name", static (ref Html h, MachineService s) => { h.Text(s.Name); h.Open(Tag.Span); h.Class("rm"u8); h.Text(".service"); h.Close(Tag.Span); }) { Width = ColumnWidth.Medium },
+        new("svc.col.name", static (ref Html h, MachineService s) => { h.Text(s.Name); h.Open(Tag.Span); h.Class("rm"u8); h.Text(".service"); h.Close(Tag.Span); }),
         new("svc.col.state", static (ref Html h, MachineService s) => Tags.Service(ref h, s.State)) { State = true },
         new("svc.col.boot", static (ref Html h, MachineService s) => { if (s.OnBoot) h.T("svc.boot_on"); else { h.Open(Tag.Span); h.Class("rm"u8); h.T("svc.boot_off"); h.Close(Tag.Span); } }) { From = ColumnFrom.M, PhoneHide = true },
         new("svc.col.up", static (ref Html h, MachineService s) => Fmt.Uptime(ref h, s.UptimeMinutes)) { End = true, From = ColumnFrom.M, PhoneHide = true },
