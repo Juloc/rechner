@@ -49,12 +49,12 @@ public sealed class OverviewPage(ReadOverview read) : Page
 
     private Column<HostSummary>[] Columns() =>
     [
-        new("host.col.name", static (ref Html h, HostSummary x) => h.Text(x.Name)) { Link = static (ref Html h, HostSummary x) => h.Set(Attr.Href, "/leistung?host=" + x.Id) },
+        new("host.col.name", static (ref Html h, HostSummary x) => h.Text(x.Name)) { Link = static (ref Html h, HostSummary x) => h.Set(Attr.Href, "/leistung?host=" + x.Id), Width = ColumnWidth.Narrow },
         new("host.col.state", static (ref Html h, HostSummary x) => Tags.Host(ref h, x.State)) { State = true },
         new("host.col.system", static (ref Html h, HostSummary x) => h.Text(x.Os)) { From = ColumnFrom.Xl, PhoneHide = true },
-        new("host.col.cpu_spark", static (ref Html h, HostSummary x) => { if (x.Online) new Spark(x.CpuSeries) { LabelKey = "perf.last_minute", Min = 0, Tone = x.Cpu >= 90 ? "warn" : "" }.Write(ref h); else h.Text("–"); }) { From = ColumnFrom.L, PhoneHide = true },
+        new("host.col.cpu_spark", static (ref Html h, HostSummary x) => { if (x.Online) new Spark(x.CpuSeries) { LabelKey = "perf.last_minute", Min = 0, Tone = x.Cpu >= 90 ? "warn" : "" }.Write(ref h); else h.Text("–"); }) { From = ColumnFrom.L, PhoneHide = true, Width = ColumnWidth.Narrow },
         new("host.col.now", static (ref Html h, HostSummary x) => h.Text(x.Online ? Fmt.Percent(ref h, x.Cpu) : "–")) { End = true },
-        new("host.col.ram_spark", static (ref Html h, HostSummary x) => { if (x.Online) new Spark(x.MemSeries) { LabelKey = "perf.last_minute", Min = 0 }.Write(ref h); else h.Text("–"); }) { From = ColumnFrom.L, PhoneHide = true },
+        new("host.col.ram_spark", static (ref Html h, HostSummary x) => { if (x.Online) new Spark(x.MemSeries) { LabelKey = "perf.last_minute", Min = 0 }.Write(ref h); else h.Text("–"); }) { From = ColumnFrom.L, PhoneHide = true, Width = ColumnWidth.Narrow },
         new("host.col.ram_now", static (ref Html h, HostSummary x) => { if (x.Online) h.T("host.ram_of", ("used", Fmt.Gb(ref h, x.MemUsedGb)), ("total", Fmt.Number(ref h, x.MemTotalGb, 0))); else h.Text("–"); }) { End = true, From = ColumnFrom.M },
         new("host.col.disk", static (ref Html h, HostSummary x) => { if (!x.Online) { h.Text("–"); return; } new Meter(x.DiskPercent, 100) { Bare = true, LabelKey = "host.col.disk", Tone = x.DiskPercent >= 90 ? "danger" : "" }.Write(ref h); h.Text(" " + Fmt.Percent(ref h, x.DiskPercent)); }) { End = true, From = ColumnFrom.L, PhoneHide = true },
         new("host.col.updates", static (ref Html h, HostSummary x) => { if (!x.Online) h.Text("?"); else if (x.UpdatesOpen == 0) h.Text("0"); else h.T("host.updates_of", ("n", x.UpdatesOpen.ToString(CultureInfo.InvariantCulture)), ("s", x.UpdatesSecurity.ToString(CultureInfo.InvariantCulture))); }) { End = true, From = ColumnFrom.M },

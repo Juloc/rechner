@@ -79,14 +79,14 @@ public sealed class ProcessesPage(ReadProcesses read) : Page
         [
             new("proc.col.name", (ref Html h, ProcessInfo p) => h.Text(p.Name)) { SortKey = "name", Width = ColumnWidth.Medium, Link = (ref Html h, ProcessInfo p) => h.Set(Attr.Href, "/prozesse?host=" + hostId + "&panel=" + panel(p)) },
             new("proc.col.state", static (ref Html h, ProcessInfo p) => Tags.Process(ref h, p.State)) { SortKey = "state", State = true },
-            new("proc.col.origin", static (ref Html h, ProcessInfo p) => Origin(ref h, p)) { SortKey = "origin", From = ColumnFrom.M },
+            new("proc.col.origin", static (ref Html h, ProcessInfo p) => Origin(ref h, p)) { SortKey = "origin", From = ColumnFrom.M, Width = ColumnWidth.Medium },
             new("proc.col.pid", static (ref Html h, ProcessInfo p) => h.Number(p.Pid)) { SortKey = "pid", End = true, From = ColumnFrom.M, PhoneHide = true },
-            new("proc.col.user", static (ref Html h, ProcessInfo p) => h.Text(p.User)) { SortKey = "user", From = ColumnFrom.M, PhoneHide = true },
+            new("proc.col.user", static (ref Html h, ProcessInfo p) => h.Text(p.User)) { SortKey = "user", From = ColumnFrom.L, PhoneHide = true },
             new("proc.col.cpu", static (ref Html h, ProcessInfo p) => { new Meter(Math.Min(p.Cpu, 100), 100) { Bare = true, LabelKey = "proc.col.cpu", MinPercent = 0 }.Write(ref h); h.Text(" " + Fmt.Percent1(ref h, p.Cpu)); }) { SortKey = "cpu", End = true },
-            new("proc.col.ram", (ref Html h, ProcessInfo p) => { new Meter(Math.Min(p.RamMb, ramTotalMb), ramTotalMb) { Bare = true, LabelKey = "proc.col.ram", MinPercent = 0 }.Write(ref h); h.Text(" " + Fmt.Mb(ref h, p.RamMb)); }) { SortKey = "ram", End = true, From = ColumnFrom.M, PhoneHide = true },
+            new("proc.col.ram", (ref Html h, ProcessInfo p) => { new Meter(Math.Min(p.RamMb, ramTotalMb), ramTotalMb) { Bare = true, LabelKey = "proc.col.ram", MinPercent = 0 }.Write(ref h); h.Text(" " + Fmt.Mb(ref h, p.RamMb)); }) { SortKey = "ram", End = true, From = ColumnFrom.M, PhoneHide = true, Width = ColumnWidth.Narrow },
             new("proc.col.disk", static (ref Html h, ProcessInfo p) => h.T("proc.rw", ("r", Fmt.Mb(ref h, p.DiskReadMb)), ("w", Fmt.Mb(ref h, p.DiskWriteMb)))) { End = true, From = ColumnFrom.Xl, PhoneHide = true },
             new("proc.col.threads", static (ref Html h, ProcessInfo p) => h.Number(p.Threads)) { End = true, From = ColumnFrom.Xl, PhoneHide = true },
-            new("proc.col.up", static (ref Html h, ProcessInfo p) => Fmt.Uptime(ref h, p.UptimeMinutes)) { SortKey = "up", End = true, From = ColumnFrom.L, PhoneHide = true },
+            new("proc.col.up", static (ref Html h, ProcessInfo p) => Fmt.Uptime(ref h, p.UptimeMinutes)) { SortKey = "up", End = true, From = ColumnFrom.Xl, PhoneHide = true },
         ];
     }
 
