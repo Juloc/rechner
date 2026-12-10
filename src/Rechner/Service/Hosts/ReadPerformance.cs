@@ -1,16 +1,22 @@
 using Base.Core;
+using Base.Data;
 using Base.Service;
 
 namespace Rechner.Hosts;
 
 /// <param name="Host">The id of a machine (an unknown one is the first that is on).</param>
-public sealed record PerformanceQuery(string? Host);
+/// <param name="Range">live, 1h, 24h or 7d (anything else is live).</param>
+public sealed record PerformanceQuery(string? Host, string? Range = null);
 
-public sealed record PerformanceView(Machines Machines, PerformanceData Data);
+/// <param name="History">The curve of the range from the table, one row per place of the chart, oldest first; null for Live or a machine that is off.</param>
+public sealed record PerformanceView(Machines Machines, PerformanceData Data, IReadOnlyList<Sample>? History = null);
 
-/// <summary>The tiles, the cores and the biggest consumers of one machine (live part only in slice 1).</summary>
+/// <summary>
+/// The tiles, the cores and the biggest consumers of one machine, and for a range of an hour or more its history from the table. Asking it also tells the sampler that somebody looks (every 5 seconds from now on).
+/// The rows are the installation's machines, not a person's (DATA-03, docs/DECISIONS.md); the permission rechner.read decides who may ask.
+/// </summary>
 [NoTool("the performance page's numbers; no tool in V1")]
-public sealed class ReadPerformance(IHostSource source) : Service<PerformanceQuery, PerformanceView>
+public sealed class ReadPerformance(IHostSource source, ViewTracker view, TimeProvider time) : Service<PerformanceQuery, PerformanceView>
 {
     public override ServiceInfo Info => new(Op.Read, RechnerPermissions.Read);
 
@@ -18,14 +24,20 @@ public sealed class ReadPerformance(IHostSource source) : Service<PerformanceQue
     {
         var v = new Validator();
         v.OptionalText("host", input.Host, 40);
+        v.OptionalText("range", input.Range, 10);
         return v.Error;
     }
 
     protected override async ValueTask<Result<PerformanceView>> Run(Call<PerformanceQuery> c)
     {
+        view.Touch();
         var hosts = await source.Hosts();
         var host = MachineChoice.Pick(hosts, c.In.Host);
         var data = await source.Performance(host.Id);
-        return new PerformanceView(new(hosts, host), data!);
+        var range = SampleMath.ParseRange(c.In.Range) ?? HistoryRange.Live;
+        if (range == HistoryRange.Live || !host.Online) return new PerformanceView(new(hosts, host), data!);
+        var from = SampleMath.From(range, time.GetUtcNow());
+        var rows = await c.Sql.QueryAsync($"select {SampleLog.ReadColumns} from samples where host_id = $1 and minute >= $2 order by minute", SampleLog.Read, c.Ct, host.Id, from.UtcDateTime);
+        return new PerformanceView(new(hosts, host), data!, SampleMath.Bucket(rows, SampleMath.BucketMinutes(range)));
     }
 }

@@ -11,7 +11,7 @@ namespace Rechner;
 
 /// <summary>
 /// The app's definition (id, name, roles with their permissions) and the four calls of the base. Everything else (the accounts, the door, the guard, the headers, the texts and files) is the base's.
-/// The app keeps no data of its own in slice 1 (no tables, so no migrations): the machines come from an <see cref="IHostSource"/>.
+/// The machines come from an <see cref="IHostSource"/>; the only table is the history of their curves (<c>samples</c>, kept by the <see cref="Sampler"/>).
 /// </summary>
 public static class RechnerHost
 {
@@ -24,6 +24,7 @@ public static class RechnerHost
         Icon = "cpu",
         AccentHue = 0,                         // graphite has no hue: the colour is --accent-color in Assets/app.css (COLOR-01), the same as AccentColor (CONTRACT-02)
         AccentColor = "#1f1f1f",
+        Migrations = [MigrationSet.FromAssembly(typeof(RechnerHost).Assembly, "rechner")],
         // this app has no use for the AI of the centre: its pages and cards stay out
         BaseApp = BasePageSet.All & ~BasePageSet.Ai,
         // the menu in the order of the agreed mockup; the settings at the foot (and in the person menu)
@@ -52,7 +53,11 @@ public static class RechnerHost
         var builder = WebApplication.CreateSlimBuilder(args);
         configure?.Invoke(builder);
         // the machines: made-up ones until the link to JulOS exists (docs/DESIGN.md, slice 3)
-        builder.Services.AddSingleton<IHostSource>(_ => new FakeHosts(TimeProvider.System));
+        builder.Services.AddSingleton<IHostSource>(sp => new FakeHosts(sp.GetRequiredService<TimeProvider>()));
+        // the history of the curves: who looks (the page's service tells it) and the worker that reads the machines and keeps the table
+        builder.Services.AddSingleton<ViewTracker>();
+        builder.Services.AddSingleton<Sampler>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Sampler>());
         builder.Services.AddSingleton<IMenuBadges, RechnerBadges>();
         builder.AddBase(options is null ? Options : options(Options));
         var app = builder.Build();

@@ -29,7 +29,44 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
         return v;
     }
 
-    private double Level(int seed, double level, double swing, double lo = 1, double hi = 100) => Math.Round(Math.Clamp(level + swing * Noise(seed, Minute), lo, hi), 1);
+    // ---- the history -----------------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>What a machine is like on average: the level and the swing of its load and memory (per cent), its disk and network rates (MB/s) and its temperature.</summary>
+    private sealed record Profile(int Seed, double Cpu, double CpuSwing, double Mem, double MemSwing, double Disk, double Net, double Temp);
+
+    private static Profile? ProfileOf(string id) => id switch
+    {
+        Heim => new(100, 23, 14, 28.4, 3, 16, 2.1, 54),
+        Cubi => new(200, 6, 5, 85, 3, 3, 0.4, 47),
+        Pve => new(300, 90, 7, 79.7, 4, 33, 6.3, 78),
+        _ => null,
+    };
+
+    /// <summary>
+    /// The reading of a machine at one minute, a function of the minute alone: a day that rises in the afternoon, slow waves, a little noise and now and then a quarter of an hour of more load. The same function gives the live curves,
+    /// the numbers of the tiles and (in the walkthrough's seed) the shape of the history, so a curve and the number beside it agree. Null for a machine that does not exist or is off.
+    /// </summary>
+    public static Sample? SampleAt(string hostId, long minute)
+    {
+        if (ProfileOf(hostId) is not { } p) return null;
+        var day = Math.Sin(2 * Math.PI * ((minute % 1440) - 540) / 1440.0);          // highest at 15:00 UTC
+        double Wave(int salt, int every) => Noise(p.Seed + salt, minute / every);
+        var spike = Wave(2, 20) > 0.88 ? 2.5 : 0;
+        var cpu = Math.Clamp(p.Cpu + p.CpuSwing * (0.5 * day + 0.3 * Wave(1, 30) + 0.2 * Noise(p.Seed, minute) + spike), 0.5, 100);
+        var mem = Math.Clamp(p.Mem + p.MemSwing * (0.6 * Math.Sin(2 * Math.PI * minute / (3 * 1440.0)) + 0.3 * Wave(3, 60) + 0.1 * Noise(p.Seed + 4, minute)), 1, 99);
+        var busy = 0.55 + 0.35 * day + 0.2 * Wave(5, 10) + (Wave(6, 15) > 0.85 ? 1.2 : 0);       // the disk and the network follow the day
+        var disk = Math.Max(0.1, p.Disk * busy);
+        var net = Math.Max(0.05, p.Net * busy);
+        var temp = Math.Clamp(p.Temp + 0.12 * (cpu - p.Cpu) + 1.5 * Noise(p.Seed + 7, minute / 3), 20, 100);
+        double R(double v) => Math.Round(v, 2);
+        var read = 0.6 + 0.15 * Noise(p.Seed + 8, minute / 5);
+        var inShare = 0.66 + 0.1 * Noise(p.Seed + 9, minute / 5);
+        return new(hostId, DateTimeOffset.FromUnixTimeSeconds(minute * 60), 1, R(cpu), R(mem), R(disk * read), R(disk * (1 - read)), R(net * inShare), R(net * (1 - inShare)), R(temp));
+    }
+
+    public ValueTask<Sample?> Sample(string hostId) => new(SampleAt(hostId, Minute));
+
+    private double[] Last(string hostId, Func<Sample, double> pick) => Enumerable.Range(0, Points).Select(i => pick(SampleAt(hostId, Minute - Points + 1 + i)!)).ToArray();
 
     public int UpdatesOpen => Summaries().Sum(h => h.UpdatesOpen);
 
@@ -39,13 +76,13 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
 
     private IReadOnlyList<HostSummary> Summaries()
     {
-        var m = Minute;
-        double Cpu(int s, double l, double w) => Level(s, l, w);
+        double Cpu(string id) => SampleAt(id, Minute)!.Cpu;
+        double Used(string id, double total) => Math.Round(total * SampleAt(id, Minute)!.Mem / 100, 1);
         return
         [
-            new(Heim, "Heimserver", HostState.On, "Debian 13", "6.12.5", 8, 32, 9.1, 480, 268, 41, Cpu(1, 23, 4), 14, 2, true, Series(11, m, 23, 8), Series(12, m, 28, 2)),
-            new(Cubi, "Cubi", HostState.On, "Debian 12", "6.1.115", 4, 4, 3.4, 240, 94, 12, Cpu(2, 6, 2), 5, 2, false, Series(21, m, 6, 3), Series(22, m, 85, 3)),
-            new(Pve, "Proxmox", HostState.Warn, "Proxmox VE", "6.8.12", 16, 64, 51, 2000, 1260, 88, Cpu(3, 92, 3), 0, 0, false, Series(31, m, 92, 4), Series(32, m, 80, 3)),
+            new(Heim, "Heimserver", HostState.On, "Debian 13", "6.12.5", 8, 32, Used(Heim, 32), 480, 268, 41, Cpu(Heim), 14, 2, true, Last(Heim, s => s.Cpu), Last(Heim, s => s.Mem)),
+            new(Cubi, "Cubi", HostState.On, "Debian 12", "6.1.115", 4, 4, Used(Cubi, 4), 240, 94, 12, Cpu(Cubi), 5, 2, false, Last(Cubi, s => s.Cpu), Last(Cubi, s => s.Mem)),
+            new(Pve, "Proxmox", HostState.Warn, "Proxmox VE", "6.8.12", 16, 64, Used(Pve, 64), 2000, 1260, 88, Cpu(Pve), 0, 0, false, Last(Pve, s => s.Cpu), Last(Pve, s => s.Mem)),
             new(Win, "Windows-PC", HostState.Down, "Windows 11", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, false, [], []),
         ];
     }
@@ -64,15 +101,20 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
             Cubi => ("sda (/)", 3.0, 61.0, "", 0.0, 0.4, 47.0),
             _ => ("nvme0 (/)", 31.0, 37.0, "sdb (/tank)", 64.0, 6.3, 78.0),
         };
+        // disk, network and temperature are what the history holds for this minute, so the tile and its curve agree
+        var now = SampleAt(hostId, m)!;
+        diskLoad = Math.Round(now.DiskRead + now.DiskWrite, 1);
+        net = Math.Round(now.NetIn + now.NetOut, 1);
+        temp = Math.Round(now.Temp!.Value, 0);
         List<PerfTile> tiles =
         [
             new("cpu", Metric.Cpu, null, host.Cpu, 3.4, 0, host.Cpu >= 90, host.CpuSeries),
             new("mem", Metric.Memory, null, host.MemUsedGb, host.MemTotalGb, 0, host.MemPercent >= 85, host.MemSeries),
-            new("disk0", Metric.Disk, diskDev, diskLoad, diskPct, 0, false, Series(seed + 1, m, diskLoad, diskLoad * 0.6, 0.2, 400)),
+            new("disk0", Metric.Disk, diskDev, diskLoad, diskPct, 0, false, Last(hostId, x => x.DiskRead + x.DiskWrite)),
         ];
         if (bakDev.Length > 0) tiles.Add(new("disk1", Metric.Disk, bakDev, 2, bakPct, 0, bakPct >= 90, Series(seed + 2, m, 2, 1.2, 0.1, 50)));
-        tiles.Add(new("net", Metric.Network, "eth0", net, net * 0.66, net * 0.34, false, Series(seed + 3, m, net, net * 0.5, 0.1, 100)));
-        tiles.Add(new("temp", Metric.Temperature, null, temp, 1240, 0, temp >= 75, Series(seed + 4, m, temp, 2, 20, 100)));
+        tiles.Add(new("net", Metric.Network, "eth0", net, now.NetIn, now.NetOut, false, Last(hostId, x => x.NetIn + x.NetOut)));
+        tiles.Add(new("temp", Metric.Temperature, null, temp, 1240, 0, temp >= 75, Last(hostId, x => x.Temp!.Value)));
 
         var cores = Enumerable.Range(0, host.Cores).Select(i =>
         {
@@ -89,7 +131,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
             ["mem"] = [new("fact.used", FactKind.MemPair, host.MemUsedGb, host.MemTotalGb, Big: true), new("fact.share", FactKind.Percent, host.MemPercent, Big: true), new("fact.cache", FactKind.Gb, host.MemTotalGb * 0.18), new("fact.free", FactKind.Gb, host.MemTotalGb - host.MemUsedGb)],
             ["disk0"] = [new("fact.rate", FactKind.Mbs, diskLoad, Big: true), new("fact.filled", FactKind.Percent, diskPct, Big: true), new("fact.free", FactKind.Gb, host.DiskFreeGb), new("fact.size", FactKind.Gb, host.DiskTotalGb)],
             ["disk1"] = [new("fact.rate", FactKind.Mbs, 2, Big: true), new("fact.filled", FactKind.Percent, bakPct, Big: true)],
-            ["net"] = [new("fact.rate", FactKind.Mbs, net, Big: true), new("fact.down", FactKind.Mbs, net * 0.66), new("fact.up", FactKind.Mbs, net * 0.34)],
+            ["net"] = [new("fact.rate", FactKind.Mbs, net, Big: true), new("fact.down", FactKind.Mbs, now.NetIn), new("fact.up", FactKind.Mbs, now.NetOut)],
             ["temp"] = [new("fact.temp", FactKind.Celsius, temp, Big: true), new("fact.fan", FactKind.Rpm, 1240, Big: true)],
         };
         return new(host, tiles, cores, top, facts);

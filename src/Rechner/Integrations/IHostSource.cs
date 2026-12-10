@@ -21,6 +21,9 @@ public interface IHostSource
     /// <summary>The processes of one machine as a tree in depth-first order (the parent before its children); empty for a machine that is off or unknown.</summary>
     ValueTask<IReadOnlyList<ProcessInfo>> Processes(string hostId);
 
+    /// <summary>The reading of one machine for the history now (the sampler asks it every 5 or 60 seconds); null for a machine that is off or unknown.</summary>
+    ValueTask<Sample?> Sample(string hostId);
+
     ValueTask<IReadOnlyList<MachineService>> Services(string hostId);
 
     /// <summary>The open updates of every machine, with the machines that have none or are off.</summary>
