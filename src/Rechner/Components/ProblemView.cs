@@ -1,0 +1,38 @@
+using Base.Ui;
+using Rechner.Hosts;
+
+namespace Rechner;
+
+/// <summary>
+/// What a page shows in place of its content when the machines cannot be read (<see cref="HostProblem"/>): the base's <see cref="EmptyState"/> in a card, in words that say what is wrong and what the person can do. The problems that are about JulOS
+/// lead to its connection page; the others (no agent, off, too old) are about one machine and stay on its page. Every word is a text <c>problem.&lt;word&gt;</c> and <c>problem.&lt;word&gt;_text</c> (I18N-01).
+/// </summary>
+public static class ProblemView
+{
+    public static string Word(HostProblem p) => p switch
+    {
+        HostProblem.NoJulos => "nojulos", HostProblem.NoHosts => "nohosts", HostProblem.NoPerson => "noperson", HostProblem.NotPermitted => "notpermitted", HostProblem.Away => "away",
+        HostProblem.NoAgent => "noagent", HostProblem.Offline => "offline", HostProblem.TooOld => "tooold", _ => "unreadable",
+    };
+
+    private static string IconOf(HostProblem p) => p switch
+    {
+        HostProblem.NoJulos or HostProblem.NoHosts => "monitor",
+        HostProblem.NoPerson or HostProblem.NotPermitted => "lock",
+        HostProblem.Away => "cloud",
+        HostProblem.NoAgent => "plug",
+        HostProblem.Offline => "power",
+        HostProblem.TooOld => "download",
+        _ => "alert",
+    };
+
+    /// <summary>True for a problem that is about JulOS and its connection, not about one machine: the page has no machine bar then.</summary>
+    public static bool AboutJulos(HostProblem p) => p is HostProblem.NoJulos or HostProblem.NoHosts or HostProblem.NoPerson or HostProblem.NotPermitted or HostProblem.Away;
+
+    public static IComponent For(HostProblem p)
+    {
+        var word = Word(p);
+        var action = p is HostProblem.NoJulos or HostProblem.NoPerson or HostProblem.NotPermitted ? "/settings/connections" : null;
+        return new Card(null, new EmptyState(IconOf(p), "problem." + word, "problem." + word + "_text", action, action is null ? null : "problem.action_connection", "globe"));
+    }
+}

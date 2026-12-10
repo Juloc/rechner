@@ -31,7 +31,7 @@ public sealed class MachineBar(Machines machines, string path) : IComponent
                 Item(ref h, "mb.uptime", ("n", host.UptimeDays.ToString(System.Globalization.CultureInfo.InvariantCulture)));
                 h.Close(Tag.Span);
             }
-            else { h.Open(Tag.Span); h.Class("mb-facts"u8); Item(ref h, "mb.is_off"); h.Close(Tag.Span); }
+            else { h.Open(Tag.Span); h.Class("mb-facts"u8); Item(ref h, host.Problem == HostProblem.NoAgent ? "mb.no_agent" : "mb.is_off"); h.Close(Tag.Span); }
         }
         else
         {

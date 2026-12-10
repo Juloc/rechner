@@ -26,7 +26,7 @@ public sealed class Sampler(IHostSource source, NpgsqlDataSource db, ViewTracker
     public async Task<int> TickAsync(DateTimeOffset now, CancellationToken ct)
     {
         var minute = now.ToUnixTimeSeconds() / 60;
-        var hosts = await source.Hosts();
+        var hosts = (await source.Hosts()).Rows;
         var readings = new List<Sample>();
         foreach (var host in hosts.Where(h => h.Online))
             if (await source.Sample(host.Id) is { } reading) readings.Add(reading with { Minute = SampleMath.FloorTo(now, 1) });

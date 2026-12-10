@@ -28,7 +28,7 @@ public sealed class ProcessesPage(ReadProcesses read) : Page
         var result = await c.Run(read, new ProcessQuery(c.Query("host"), _filter, _search, key, desc, _tree, _panelId));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _list = result.Value;
-        _hostId = _list.Machines.Selected!.Id;
+        _hostId = _list.Machines.Selected?.Id ?? "";
         _sort = new TableSort(key, desc, Address(sort: false));
     }
 
@@ -94,9 +94,10 @@ public sealed class ProcessesPage(ReadProcesses read) : Page
 
     public override void Define(PageBody page)
     {
-        var host = _list.Machines.Selected!;
         page.Title("proc.title").Sub("proc.sub");
-        page.Add(new MachineBar(_list.Machines, "/prozesse"));
+        if (!ProblemView.AboutJulos(_list.Machines.Problem)) page.Add(new MachineBar(_list.Machines, "/prozesse"));
+        if (_list.Machines.Failed) { page.Add(ProblemView.For(_list.Machines.Problem)); return; }
+        var host = _list.Machines.Selected!;
         var index = HostIndex(host);
         IReadOnlyList<ProcessInfo> rows = _list.Rows;
         Func<ProcessInfo, IReadOnlyList<ProcessInfo>?>? children = null;

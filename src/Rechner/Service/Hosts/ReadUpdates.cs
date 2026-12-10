@@ -18,7 +18,9 @@ public sealed class ReadUpdates(IHostSource source) : Service<UpdateQuery, Updat
 
     protected override async ValueTask<Result<UpdateList>> Run(Call<UpdateQuery> c)
     {
-        var hosts = await source.Hosts();
+        var read = await source.Hosts();
+        if (read.Problem != HostProblem.None) return new UpdateList(new([], null, read.Problem), [], UpdateRules.Count([]));
+        var hosts = read.Rows;
         var all = await source.Updates();
         return new UpdateList(new(hosts, null), UpdateRules.Filtered(all, UpdateRules.FilterKey(c.In.Filter), (c.In.Search ?? "").Trim()), UpdateRules.Count(all));
     }

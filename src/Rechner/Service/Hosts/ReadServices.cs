@@ -19,9 +19,13 @@ public sealed class ReadServices(IHostSource source) : Service<ServiceQuery, Ser
 
     protected override async ValueTask<Result<ServiceList>> Run(Call<ServiceQuery> c)
     {
-        var hosts = await source.Hosts();
+        var read = await source.Hosts();
+        if (read.Problem != HostProblem.None) return new ServiceList(new([], null, read.Problem), [], ServiceRules.Count([]));
+        var hosts = read.Rows;
         var host = MachineChoice.Pick(hosts, c.In.Host);
-        var all = await source.Services(host.Id);
-        return new ServiceList(new(hosts, host), ServiceRules.Rows(all, ServiceRules.FilterKey(c.In.Filter), (c.In.Search ?? "").Trim()), ServiceRules.Count(all));
+        if (host.Problem != HostProblem.None) return new ServiceList(new(hosts, host, host.Problem), [], ServiceRules.Count([]));
+        var reading = await source.Services(host.Id);
+        var all = reading.Rows;
+        return new ServiceList(new(hosts, host, reading.Problem), ServiceRules.Rows(all, ServiceRules.FilterKey(c.In.Filter), (c.In.Search ?? "").Trim()), ServiceRules.Count(all));
     }
 }

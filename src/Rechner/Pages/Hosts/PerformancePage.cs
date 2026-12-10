@@ -26,13 +26,14 @@ public sealed class PerformancePage(ReadPerformance read) : Page
         var result = await c.Run(read, new PerformanceQuery(c.Query("host"), _range));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _view = result.Value;
+        if (_view.Data is null) return;
         var tile = c.Query("tile");
         _tile = _view.Data.Tiles.Any(t => t.Id == tile) ? tile! : "cpu";
         _language = c.Caller?.Language ?? "en";
         _zone = c.Request.HttpContext.RequestServices.GetService(typeof(Zones)) is Zones zones ? zones.For(c.Caller) : TimeZoneInfo.Utc;
     }
 
-    private string Address(string tile, string range) => "/leistung?host=" + _view.Data.Host.Id + "&tile=" + tile + (range == "live" ? "" : "&range=" + range);
+    private string Address(string tile, string range) => "/leistung?host=" + _view.Data!.Host.Id + "&tile=" + tile + (range == "live" ? "" : "&range=" + range);
 
     private IComponent Big(PerfTile tile)
     {
@@ -48,7 +49,7 @@ public sealed class PerformancePage(ReadPerformance read) : Page
                 : curve!;
             var note = _range != "live" && tile.Metric == Metric.Disk ? new El(Tag.P, new T("perf.disk_total")).Class("muted") : null;
             IComponent left = note is null ? chart : new El(Tag.Div, chart, note);
-            body = new El(Tag.Div, left, new FactGrid(_view.Data.Facts.GetValueOrDefault(tile.Id, []))).Class("rk-big");
+            body = new El(Tag.Div, left, new FactGrid(_view.Data!.Facts.GetValueOrDefault(tile.Id, []))).Class("rk-big");
         }
         var cap = new Capsule("perf.range",
             new NavLink(Address(tile.Id, "live"), "perf.r_live", _range == "live"), new NavLink(Address(tile.Id, "1h"), "perf.r_1h", _range == "1h"),
@@ -80,8 +81,8 @@ public sealed class PerformancePage(ReadPerformance read) : Page
 
     private IComponent Consumers()
     {
-        var top = _view.Data.Top;
-        var host = _view.Data.Host.Id;
+        var top = _view.Data!.Top;
+        var host = _view.Data!.Host.Id;
         IComponent list = top.Count == 0 ? new El(Tag.P, new T("perf.no_consumers")).Class("muted")
             : new El(Tag.Ul, top.Select(p => (IComponent)new El(Tag.Li,
                 new El(Tag.A, new Text(p.Name)).Set(Attr.Href, "/prozesse?host=" + host + "&f=all&q=" + Uri.EscapeDataString(p.Name)),
@@ -92,12 +93,13 @@ public sealed class PerformancePage(ReadPerformance read) : Page
 
     public override void Define(PageBody page)
     {
-        var data = _view.Data;
         page.Title("perf.title").Sub("perf.sub");
-        page.Add(new MachineBar(_view.Machines, "/leistung"));
+        if (!ProblemView.AboutJulos(_view.Machines.Problem)) page.Add(new MachineBar(_view.Machines, "/leistung"));
+        if (_view.Machines.Failed || _view.Data is null) { page.Add(ProblemView.For(_view.Machines.Problem is HostProblem.None ? HostProblem.Unreadable : _view.Machines.Problem)); return; }
+        var data = _view.Data;
         if (!data.Host.Online) { page.Add(new Card(null, new EmptyState("power", "host.is_off", "host.is_off_text"))); return; }
         page.Add(new PerfTiles(data, _tile, "/leistung"));
         page.Add(Big(data.Tiles.First(t => t.Id == _tile)));
-        page.Add(new El(Tag.Div, new Card("perf.cores", new CoreGrid(data.Cores)), Consumers()).Class("rk-two"));
+        page.Add(new El(Tag.Div, new Card("perf.cores", data.Cores.Count > 0 ? new CoreGrid(data.Cores) : new EmptyState("download", "problem.tooold", "problem.tooold_cores")), Consumers()).Class("rk-two"));
     }
 }

@@ -1,7 +1,13 @@
 namespace Rechner.Hosts;
 
-/// <summary>What the machine bar needs on every page: the machines, and the one the page is about (null on the pages of all machines).</summary>
-public sealed record Machines(IReadOnlyList<HostSummary> All, HostSummary? Selected);
+/// <summary>
+/// What the machine bar needs on every page: the machines, and the one the page is about (null on the pages of all machines and when there is no machine). <paramref name="Problem"/> is why the page cannot show its content:
+/// JulOS (no machine at all), the selected machine (no agent, off) or its reading (agent too old); <see cref="HostProblem.None"/> when all is well.
+/// </summary>
+public sealed record Machines(IReadOnlyList<HostSummary> All, HostSummary? Selected, HostProblem Problem = HostProblem.None)
+{
+    public bool Failed => Problem != HostProblem.None;
+}
 
 /// <param name="Host">The id of a machine; an unknown or missing one is the first machine that is on.</param>
 /// <param name="Filter">One of <see cref="ProcessRules.Filters"/>.</param>

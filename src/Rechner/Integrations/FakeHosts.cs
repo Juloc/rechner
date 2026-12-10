@@ -72,7 +72,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
 
     // ---- the machines ---------------------------------------------------------------------------------------------------------------------------
 
-    public ValueTask<IReadOnlyList<HostSummary>> Hosts() => new(Summaries());
+    public ValueTask<HostReading<HostSummary>> Hosts() => new(HostReading<HostSummary>.Of(Summaries()));
 
     private IReadOnlyList<HostSummary> Summaries()
     {
@@ -89,7 +89,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
 
     public async ValueTask<PerformanceData?> Performance(string hostId)
     {
-        var host = (await Hosts()).FirstOrDefault(h => h.Id == hostId);
+        var host = (await Hosts()).Rows.FirstOrDefault(h => h.Id == hostId);
         if (host is null) return null;
         if (!host.Online) return new(host, [], [], [], new Dictionary<string, IReadOnlyList<Fact>>());
         var m = Minute;
@@ -121,7 +121,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
             var level = Math.Clamp(host.Cpu * (0.4 + 1.2 * ((i * 5 + seed) % 9) / 8.0), 2, 98);
             return new CoreLoad(i + 1, Math.Round(level + 3 * Noise(seed + i, m), 0), Series(seed + 10 + i, m, level, 10));
         }).ToList();
-        var procs = await Processes(hostId);
+        var procs = (await Processes(hostId)).Rows;
         var top = procs.OrderByDescending(p => p.Cpu).ThenBy(p => p.Name).Take(5).Select(p => new Consumer(p.Name, p.Pid, p.Cpu)).ToList();
         var cpu = host.Cpu;
         var facts = new Dictionary<string, IReadOnlyList<Fact>>
@@ -143,7 +143,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
 
     private const int Day = 1440;
 
-    public ValueTask<IReadOnlyList<ProcessInfo>> Processes(string hostId)
+    public ValueTask<HostReading<ProcessInfo>> Processes(string hostId)
     {
         var m = Minute;
         var seed = HostSeed(hostId);
@@ -198,12 +198,12 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
                 P(1, "cron", 650, "root", ProcState.Sleep, OriginKind.Service, "cron.service", 0.0, 3, 0, 0, 1, 88 * Day);
                 break;
         }
-        return new(rows);
+        return new(HostReading<ProcessInfo>.Of(rows));
     }
 
     // ---- services -------------------------------------------------------------------------------------------------------------------------------
 
-    public ValueTask<IReadOnlyList<MachineService>> Services(string hostId)
+    public ValueTask<HostReading<MachineService>> Services(string hostId)
     {
         MachineService S(string n, ServiceState st, bool boot, int? up, int? ram) => new(n, st, boot, up, ram, "svc.desc." + n.Replace('.', '_'));
         IReadOnlyList<MachineService> list = hostId switch
@@ -227,7 +227,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
             ],
             _ => [],
         };
-        return new(list);
+        return new(HostReading<MachineService>.Of(list));
     }
 
     // ---- updates --------------------------------------------------------------------------------------------------------------------------------
@@ -264,7 +264,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
 
     public async ValueTask<OverviewData> Overview()
     {
-        var hosts = await Hosts();
+        var hosts = (await Hosts()).Rows;
         List<AttentionItem> must =
         [
             new("cpu", true, "flame", "Proxmox", "kvm 104", 40, 90, "/prozesse?host=" + Pve, "attn.see_processes"),

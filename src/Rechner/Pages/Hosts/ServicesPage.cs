@@ -38,7 +38,7 @@ public sealed class ServicesPage(ReadServices read) : Page
     [
         new("svc.col.name", static (ref Html h, MachineService s) => { h.Text(s.Name); h.Open(Tag.Span); h.Class("rm"u8); h.Text(".service"); h.Close(Tag.Span); }) { Width = ColumnWidth.Medium },
         new("svc.col.state", static (ref Html h, MachineService s) => Tags.Service(ref h, s.State)) { State = true },
-        new("svc.col.boot", static (ref Html h, MachineService s) => { if (s.OnBoot) h.T("svc.boot_on"); else { h.Open(Tag.Span); h.Class("rm"u8); h.T("svc.boot_off"); h.Close(Tag.Span); } }) { From = ColumnFrom.M, PhoneHide = true },
+        new("svc.col.boot", static (ref Html h, MachineService s) => { if (s.OnBoot is null) h.Text("–"); else if (s.OnBoot == true) h.T("svc.boot_on"); else { h.Open(Tag.Span); h.Class("rm"u8); h.T("svc.boot_off"); h.Close(Tag.Span); } }) { From = ColumnFrom.M, PhoneHide = true },
         new("svc.col.up", static (ref Html h, MachineService s) => Fmt.Uptime(ref h, s.UptimeMinutes)) { End = true, From = ColumnFrom.M, PhoneHide = true },
         new("svc.col.ram", static (ref Html h, MachineService s) => h.Text(s.RamMb is { } r ? Fmt.Mb(ref h, r) : "–")) { End = true, From = ColumnFrom.L, PhoneHide = true },
         new("svc.col.desc", static (ref Html h, MachineService s) => { h.Open(Tag.Span); h.Class("cut"u8); if (s.DescriptionKey is { } k) h.T(k); else h.Text(s.Description ?? ""); h.Close(Tag.Span); }) { From = ColumnFrom.L, OwnLine = true },
@@ -46,9 +46,10 @@ public sealed class ServicesPage(ReadServices read) : Page
 
     public override void Define(PageBody page)
     {
-        var host = _list.Machines.Selected!;
         page.Title("svc.title").Sub("svc.sub");
-        page.Add(new MachineBar(_list.Machines, "/dienste"));
+        if (!ProblemView.AboutJulos(_list.Machines.Problem)) page.Add(new MachineBar(_list.Machines, "/dienste"));
+        if (_list.Machines.Failed) { page.Add(ProblemView.For(_list.Machines.Problem)); return; }
+        var host = _list.Machines.Selected!;
         IComponent empty = host.Online ? new EmptyState(Ic.Search, "svc.none", "svc.none_text") : new EmptyState("power", "host.is_off", "host.is_off_text");
         page.Add(new Table<MachineService>(_list.Rows, Columns, "svc.none")
         {

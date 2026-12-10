@@ -44,18 +44,19 @@ public sealed class UpdatesPage(ReadUpdates read) : Page
         new("upd.col.kind", static (ref Html h, UpdateRow r) => Tags.Kind(ref h, r.Package.Kind)) { State = true },
         new("upd.col.installed", static (ref Html h, UpdateRow r) => h.Text(r.Package.Installed)) { From = ColumnFrom.L, PhoneHide = true },
         new("upd.col.new", static (ref Html h, UpdateRow r) => { h.Text("→ "); h.Open(Tag.B); h.Text(r.Package.New); h.Close(Tag.B); }) { From = ColumnFrom.M, OwnLine = true, Width = ColumnWidth.Medium },
-        new("upd.col.size", static (ref Html h, UpdateRow r) => h.Text(Fmt.Kb(ref h, r.Package.SizeKb))) { End = true, From = ColumnFrom.L, PhoneHide = true },
-        new("upd.col.source", static (ref Html h, UpdateRow r) => h.Text(r.Package.Source)) { From = ColumnFrom.Xl, PhoneHide = true },
+        new("upd.col.size", static (ref Html h, UpdateRow r) => h.Text(r.Package.SizeKb > 0 ? Fmt.Kb(ref h, r.Package.SizeKb) : "–")) { End = true, From = ColumnFrom.L, PhoneHide = true },
+        new("upd.col.source", static (ref Html h, UpdateRow r) => h.Text(r.Package.Source.Length > 0 ? r.Package.Source : "–")) { From = ColumnFrom.Xl, PhoneHide = true },
         new("upd.col.copy", static (ref Html h, UpdateRow r) => h.T("copy." + r.Copy.ToString().ToLowerInvariant() + "_s")) { From = ColumnFrom.L, PhoneHide = true },
     ];
 
     /// <summary>What is said of each machine above the table (the table's group head holds only its name, the count and the icons): its state, what is open, and how a copy is made.</summary>
     private IComponent Machines()
     {
-        var rows = _list.Hosts.Select(h => (IComponent)ListRow.Of(h.State == HostState.Down ? "power" : h.State == HostState.Warn ? "alert" : "check-circle", h.State == HostState.Warn ? "warn" : "",
+        var rows = _list.Hosts.Select(h => (IComponent)ListRow.Of(h.Problem != HostProblem.None || h.State == HostState.Down ? "power" : h.State == HostState.Warn ? "alert" : "check-circle", h.State == HostState.Warn ? "warn" : "",
             new Text(h.Name),
             new Markup((ref Html w) =>
             {
+                if (h.Problem != HostProblem.None) { w.T("upd.m_" + ProblemView.Word(h.Problem)); return; }
                 if (h.State == HostState.Down) { w.T("upd.m_off"); return; }
                 if (h.Open == 0) { w.T("upd.m_current"); return; }
                 w.T("upd.m_open", ("n", h.Open.ToString(CultureInfo.InvariantCulture)), ("s", h.Security.ToString(CultureInfo.InvariantCulture)));
@@ -67,7 +68,8 @@ public sealed class UpdatesPage(ReadUpdates read) : Page
     public override void Define(PageBody page)
     {
         page.Title("upd.title").Sub("upd.sub");
-        page.Add(new MachineBar(_list.Machines, "/updates"));
+        if (!ProblemView.AboutJulos(_list.Machines.Problem)) page.Add(new MachineBar(_list.Machines, "/updates"));
+        if (_list.Machines.Failed) { page.Add(ProblemView.For(_list.Machines.Problem)); return; }
         var groups = _list.Hosts.Select(h => new TableGroup<UpdateRow>(h.Name, h.Packages.Select(p => new UpdateRow(h.HostId, h.Name, h.Copy, p)).ToList())
         {
             Count = h.Packages.Count,

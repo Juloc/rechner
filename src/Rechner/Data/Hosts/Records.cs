@@ -1,5 +1,39 @@
 namespace Rechner.Hosts;
 
+/// <summary>
+/// Why a page cannot show what it is for, in the order of how much it takes away. The first four are about JulOS and take the whole page (<see cref="Machines.Problem"/> is set and there is no machine); the next ones are about one machine
+/// (<see cref="HostSummary.Problem"/>); <see cref="TooOld"/> and <see cref="Unreadable"/> are about one kind of reading of a machine. Each has the texts <c>problem.&lt;word&gt;</c> and <c>problem.&lt;word&gt;_text</c> in both languages.
+/// </summary>
+public enum HostProblem
+{
+    None,
+    /// <summary>No connection to JulOS (or none with the rights hosts and agent) in a production installation.</summary>
+    NoJulos,
+    /// <summary>JulOS answered, but the person has no machine.</summary>
+    NoHosts,
+    /// <summary>JulOS does not know the person (the sign-in did not come through JulOS) or the person is blocked there.</summary>
+    NoPerson,
+    /// <summary>JulOS refused the key, or the agent refused the request (its permission file).</summary>
+    NotPermitted,
+    /// <summary>JulOS does not answer, or answers something that is no answer.</summary>
+    Away,
+    /// <summary>The machine has no agent.</summary>
+    NoAgent,
+    /// <summary>The agent is not connected now.</summary>
+    Offline,
+    /// <summary>The agent does not know the path: it is older than 0.14.0.</summary>
+    TooOld,
+    /// <summary>The agent answered with an error or nothing usable for this reading.</summary>
+    Unreadable,
+}
+
+/// <summary>What a source tells of one reading: the rows and, when they could not be read, why (the rows are empty then).</summary>
+public sealed record HostReading<T>(IReadOnlyList<T> Rows, HostProblem Problem = HostProblem.None)
+{
+    public static HostReading<T> Of(IReadOnlyList<T> rows) => new(rows);
+    public static HostReading<T> Failed(HostProblem problem) => new([], problem);
+}
+
 /// <summary>How a machine is doing as a whole: answering, answering but worth a look, or off.</summary>
 public enum HostState { On, Warn, Down }
 
@@ -16,7 +50,7 @@ public sealed record HostSummary(
     string Id, string Name, HostState State, string Os, string Kernel, int Cores,
     double MemTotalGb, double MemUsedGb, double DiskTotalGb, double DiskFreeGb, int UptimeDays,
     double Cpu, int UpdatesOpen, int UpdatesSecurity, bool NeedsReboot,
-    IReadOnlyList<double> CpuSeries, IReadOnlyList<double> MemSeries)
+    IReadOnlyList<double> CpuSeries, IReadOnlyList<double> MemSeries, HostProblem Problem = HostProblem.None)
 {
     public bool Online => State != HostState.Down;
     public double MemPercent => MemTotalGb > 0 ? 100 * MemUsedGb / MemTotalGb : 0;
@@ -50,7 +84,7 @@ public sealed record ProcessInfo(
 public enum ServiceState { Run, Fail, Off, Start }
 
 /// <summary>A service of the machine. <c>DescriptionKey</c> is a text of the app (the made-up machines); a real machine will tell its own description as <c>Description</c> (data).</summary>
-public sealed record MachineService(string Name, ServiceState State, bool OnBoot, int? UptimeMinutes, int? RamMb, string? DescriptionKey, string? Description = null);
+public sealed record MachineService(string Name, ServiceState State, bool? OnBoot, int? UptimeMinutes, int? RamMb, string? DescriptionKey, string? Description = null);
 
 public enum PackageKind { Normal, Security, Kernel }
 
@@ -59,12 +93,12 @@ public sealed record PackageUpdate(string Name, string Installed, string New, Pa
 /// <summary>How a copy before an update is made on a machine: a snapshot of the file system, none possible (the list of packages is saved instead), or not known (the machine is off).</summary>
 public enum CopyKind { Btrfs, Zfs, ListOnly, Unknown }
 
-public sealed record HostUpdates(string HostId, string Name, HostState State, CopyKind Copy, int Open, int Security, bool Kernel, IReadOnlyList<PackageUpdate> Packages);
+public sealed record HostUpdates(string HostId, string Name, HostState State, CopyKind Copy, int Open, int Security, bool Kernel, IReadOnlyList<PackageUpdate> Packages, HostProblem Problem = HostProblem.None);
 
 /// <summary>Something that needs a look: its kind (the key of its texts), how bad, the machine, the thing it is about (data), two numbers for its words and where "look" leads.</summary>
 public sealed record AttentionItem(string Kind, bool Danger, string Icon, string Host, string Subject, int N, int M, string Href, string ActionKey);
 
-public sealed record OverviewData(IReadOnlyList<HostSummary> Hosts, IReadOnlyList<AttentionItem> Must, IReadOnlyList<AttentionItem> Risky, int LastCopyHour);
+public sealed record OverviewData(IReadOnlyList<HostSummary> Hosts, IReadOnlyList<AttentionItem> Must, IReadOnlyList<AttentionItem> Risky, int LastCopyHour, HostProblem Problem = HostProblem.None);
 
 /// <summary>
 /// One reading of a machine for the history: the minute it stands for (UTC, whole minute), how many minutes the row covers (1 = one minute, 5 = a folded row), the loads in per cent, the rates in MB/s, and the temperature when the machine has a sensor.

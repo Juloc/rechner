@@ -50,7 +50,7 @@ public sealed class OverviewPage(ReadOverview read) : Page
     private Column<HostSummary>[] Columns() =>
     [
         new("host.col.name", static (ref Html h, HostSummary x) => h.Text(x.Name)) { Link = static (ref Html h, HostSummary x) => h.Set(Attr.Href, "/leistung?host=" + x.Id), Width = ColumnWidth.Narrow },
-        new("host.col.state", static (ref Html h, HostSummary x) => Tags.Host(ref h, x.State)) { State = true },
+        new("host.col.state", static (ref Html h, HostSummary x) => { if (x.Problem == HostProblem.NoAgent) Badge.Write(ref h, "problem.noagent_short", "no", "plug", true); else Tags.Host(ref h, x.State); }) { State = true },
         new("host.col.system", static (ref Html h, HostSummary x) => h.Text(x.Os)) { From = ColumnFrom.Xl, PhoneHide = true },
         new("host.col.cpu_spark", static (ref Html h, HostSummary x) => { if (x.Online) new Spark(x.CpuSeries) { LabelKey = "perf.last_minute", Min = 0, Tone = x.Cpu >= 90 ? "warn" : "" }.Write(ref h); else h.Text("–"); }) { From = ColumnFrom.L, PhoneHide = true, Width = ColumnWidth.Narrow },
         new("host.col.now", static (ref Html h, HostSummary x) => h.Text(x.Online ? Fmt.Percent(ref h, x.Cpu) : "–")) { End = true },
@@ -65,6 +65,7 @@ public sealed class OverviewPage(ReadOverview read) : Page
     public override void Define(PageBody page)
     {
         page.Title("overview.title").Sub("overview.sub");
+        if (_data.Problem != HostProblem.None) { page.Add(ProblemView.For(_data.Problem)); return; }
         page.Add(new MachineBar(new Machines(_data.Hosts, null), "/"));
         page.Add(new El(Tag.H2, new T("overview.how")).Class("sec"));
         page.Add(Tiles());

@@ -9,7 +9,7 @@ namespace Rechner.Hosts;
 public sealed record PerformanceQuery(string? Host, string? Range = null);
 
 /// <param name="History">The curve of the range from the table, one row per place of the chart, oldest first; null for Live or a machine that is off.</param>
-public sealed record PerformanceView(Machines Machines, PerformanceData Data, IReadOnlyList<Sample>? History = null);
+public sealed record PerformanceView(Machines Machines, PerformanceData? Data, IReadOnlyList<Sample>? History = null);
 
 /// <summary>
 /// The tiles, the cores and the biggest consumers of one machine, and for a range of an hour or more its history from the table. Asking it also tells the sampler that somebody looks (every 5 seconds from now on).
@@ -31,13 +31,17 @@ public sealed class ReadPerformance(IHostSource source, ViewTracker view, TimePr
     protected override async ValueTask<Result<PerformanceView>> Run(Call<PerformanceQuery> c)
     {
         view.Touch();
-        var hosts = await source.Hosts();
+        var read = await source.Hosts();
+        if (read.Problem != HostProblem.None) return new PerformanceView(new([], null, read.Problem), null);
+        var hosts = read.Rows;
         var host = MachineChoice.Pick(hosts, c.In.Host);
+        if (host.Problem != HostProblem.None) return new PerformanceView(new(hosts, host, host.Problem), null);
         var data = await source.Performance(host.Id);
         var range = SampleMath.ParseRange(c.In.Range) ?? HistoryRange.Live;
-        if (range == HistoryRange.Live || !host.Online) return new PerformanceView(new(hosts, host), data!);
+        if (data is null) return new PerformanceView(new(hosts, host, HostProblem.Unreadable), null);
+        if (range == HistoryRange.Live || !host.Online) return new PerformanceView(new(hosts, host), data);
         var from = SampleMath.From(range, time.GetUtcNow());
         var rows = await c.Sql.QueryAsync($"select {SampleLog.ReadColumns} from samples where host_id = $1 and minute >= $2 order by minute", SampleLog.Read, c.Ct, host.Id, from.UtcDateTime);
-        return new PerformanceView(new(hosts, host), data!, SampleMath.Bucket(rows, SampleMath.BucketMinutes(range)));
+        return new PerformanceView(new(hosts, host), data, SampleMath.Bucket(rows, SampleMath.BucketMinutes(range)));
     }
 }

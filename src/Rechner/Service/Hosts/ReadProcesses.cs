@@ -19,17 +19,21 @@ public sealed class ReadProcesses(IHostSource source) : Service<ProcessQuery, Pr
 
     protected override async ValueTask<Result<ProcessList>> Run(Call<ProcessQuery> c)
     {
-        var hosts = await source.Hosts();
+        var read = await source.Hosts();
+        if (read.Problem != HostProblem.None) return new ProcessList(new([], null, read.Problem), [], ProcessRules.Count([]), null, null);
+        var hosts = read.Rows;
         // a panel in the address names its own machine (the table's panel address carries no ?host=)
         var panelAsked = c.In.Panel is { } asked && ProcessRef.TryParse(asked, out var index, out var panelPid) && index < hosts.Count ? (Index: index, Pid: panelPid) : default((int Index, int Pid)?);
         var host = panelAsked is { } p0 ? hosts[p0.Index] : MachineChoice.Pick(hosts, c.In.Host);
-        var all = await source.Processes(host.Id);
+        if (host.Problem != HostProblem.None) return new ProcessList(new(hosts, host, host.Problem), [], ProcessRules.Count([]), null, null);
+        var reading = await source.Processes(host.Id);
+        var all = reading.Rows;
         var filter = ProcessRules.FilterKey(c.In.Filter);
         var search = (c.In.Search ?? "").Trim();
         IReadOnlyList<ProcessInfo> rows = c.In.Tree ? ProcessRules.Tree(all, filter, search) : ProcessRules.Flat(all, filter, search, ProcessRules.SortKey(c.In.Sort), c.In.Descending);
         var panel = panelAsked is { } p1 ? all.FirstOrDefault(p => p.Pid == p1.Pid) : null;
         var parent = panel is null ? null : all.FirstOrDefault(p => p.Pid == panel.ParentPid)?.Name;
-        return new ProcessList(new(hosts, host), rows, ProcessRules.Count(all), panel, parent);
+        return new ProcessList(new(hosts, host, reading.Problem), rows, ProcessRules.Count(all), panel, parent);
     }
 }
 
@@ -41,9 +45,9 @@ public sealed class ReadProcess(IHostSource source) : Service<Guid, ProcessDetai
 
     protected override async ValueTask<Result<ProcessDetail>> Run(Call<Guid> c)
     {
-        var hosts = await source.Hosts();
+        var hosts = (await source.Hosts()).Rows;
         if (!ProcessRef.TryParse(c.In, out var index, out var pid) || index >= hosts.Count) return Error.NotFound();
-        var all = await source.Processes(hosts[index].Id);
+        var all = (await source.Processes(hosts[index].Id)).Rows;
         var p = all.FirstOrDefault(x => x.Pid == pid);
         if (p is null) return Error.NotFound();
         return new ProcessDetail(hosts[index], p, all.FirstOrDefault(x => x.Pid == p.ParentPid)?.Name);

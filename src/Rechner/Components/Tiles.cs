@@ -49,10 +49,12 @@ public static class MetricWords
     {
         switch (t.Metric)
         {
+            case Metric.Cpu when t.A <= 0: h.T("perf.cpu_sub_plain", "cores", host.Cores.ToString(System.Globalization.CultureInfo.InvariantCulture)); break;
             case Metric.Cpu: h.T("perf.cpu_sub", ("cores", host.Cores.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("ghz", Fmt.Number(ref h, t.A, 1))); break;
             case Metric.Memory: h.T("perf.memory_sub", ("total", Fmt.Gb(ref h, t.A)), ("pct", Fmt.Number(ref h, 100 * t.Value / Math.Max(t.A, 1), 0))); break;
             case Metric.Disk: h.T("perf.disk_sub", ("pct", Fmt.Number(ref h, t.A, 0))); break;
             case Metric.Network: h.T("perf.network_sub", ("down", Fmt.Number(ref h, t.A, 1)), ("up", Fmt.Number(ref h, t.B, 1))); break;
+            case Metric.Temperature when t.A <= 0: h.T("perf.temperature_sub_plain"); break;
             default: h.T("perf.temperature_sub", ("rpm", Fmt.Number(ref h, t.A, 0))); break;
         }
     }
