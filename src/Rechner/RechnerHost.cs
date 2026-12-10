@@ -43,7 +43,7 @@ public static class RechnerHost
         Roles =
         [
             new(Roles.Admin, new Localized("Administrator", "Administration")),
-            new("owner", new Localized("Owner", "Eigentümer"), [RechnerPermissions.Read]),
+            // Only administrators use the app for now (owner, 10 Dec); a role for others comes when someone else has machines.
         ],
     };
 
