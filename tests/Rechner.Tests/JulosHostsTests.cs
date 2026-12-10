@@ -43,7 +43,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync() => await _julos.DisposeAsync();
 
-    JulosHosts Source() => new(_link, _person, _clock, _log);
+    JulosHosts Source() => new(_link, _clock, _log);
 
     // ---- the machines -----------------------------------------------------------------------------------------------------------------------
 
@@ -51,7 +51,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
     public async Task The_list_and_the_sysinfo_become_machines()
     {
         using var source = Source();
-        var read = await source.Hosts();
+        var read = await source.Hosts(FakeJulos.Sub);
         Assert.Equal(HostProblem.None, read.Problem);
         Assert.Equal(["Server", "Spare", "Old one", "Sleeper"], read.Rows.Select(h => h.Name));
         var server = read.Rows[0];
@@ -67,7 +67,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
         Assert.Equal(10, server.UptimeDays);
         Assert.Equal(3, server.UpdatesOpen);
         Assert.Equal(1, server.UpdatesSecurity);
-        Assert.Equal(3, source.UpdatesOpen);
+        Assert.Equal(3, source.UpdatesOpen(FakeJulos.Sub));
         Assert.Equal([42.5], server.CpuSeries);
 
         Assert.Equal(HostProblem.NoAgent, read.Rows[1].Problem);
@@ -80,14 +80,14 @@ public sealed class JulosHostsTests : IAsyncLifetime
     public async Task Every_call_carries_the_key_and_the_person_and_nothing_secret_is_logged()
     {
         using var source = Source();
-        await source.Hosts();
-        await source.Processes(FakeJulos.Heim);
-        await source.Services(FakeJulos.Heim);
+        await source.Hosts(FakeJulos.Sub);
+        await source.Processes(FakeJulos.Sub, FakeJulos.Heim);
+        await source.Services(FakeJulos.Sub, FakeJulos.Heim);
         Assert.NotEmpty(_julos.Requests);
         Assert.All(_julos.Requests, r => { Assert.True(r.KeyOk); Assert.Equal(FakeJulos.Sub, r.Person); });
         _julos.FailMachine(FakeJulos.Heim, 409, "agent_offline");
         _clock.Now = T0.AddMinutes(1);
-        await source.Hosts();
+        await source.Hosts(FakeJulos.Sub);
         Assert.NotEmpty(_log.Lines);
         Assert.DoesNotContain(_log.Lines, l => l.Contains(FakeJulos.Key) || l.Contains(FakeJulos.Sub) || l.Contains("hunter2") || l.Contains(_julos.Url));
     }
@@ -96,11 +96,11 @@ public sealed class JulosHostsTests : IAsyncLifetime
     public async Task The_list_is_kept_for_a_few_seconds_and_then_read_again()
     {
         using var source = Source();
-        await source.Hosts();
-        await source.Hosts();
+        await source.Hosts(FakeJulos.Sub);
+        await source.Hosts(FakeJulos.Sub);
         Assert.Equal(1, _julos.Requests.Count(r => r.Method == "GET"));
         _clock.Now = T0.AddSeconds(6);
-        await source.Hosts();
+        await source.Hosts(FakeJulos.Sub);
         Assert.Equal(2, _julos.Requests.Count(r => r.Method == "GET"));
     }
 
@@ -108,31 +108,31 @@ public sealed class JulosHostsTests : IAsyncLifetime
     public async Task The_rate_of_the_network_comes_from_two_readings()
     {
         using var source = Source();
-        await source.Hosts();
-        Assert.Equal(0, (await source.Sample(FakeJulos.Heim))!.NetIn);
+        await source.Hosts(FakeJulos.Sub);
+        Assert.Equal(0, (await source.Sample(FakeJulos.Sub, FakeJulos.Heim))!.NetIn);
         _julos.SetAgent(FakeJulos.Heim, "/v1/host/sysinfo", 200, FakeJulos.SysinfoJson.Replace("\"rxBytes\":1000000,\"txBytes\":500000", "\"rxBytes\":11000000,\"txBytes\":5500000"));
         _clock.Now = T0.AddSeconds(10);
-        var sample = (await source.Sample(FakeJulos.Heim))!;
+        var sample = (await source.Sample(FakeJulos.Sub, FakeJulos.Heim))!;
         Assert.Equal(1.0, sample.NetIn);
         Assert.Equal(0.5, sample.NetOut);
         Assert.Equal(42.5, sample.Cpu);
         Assert.Equal(50, sample.Mem);
         Assert.Equal(55, sample.Temp);
-        Assert.Null(await source.Sample(FakeJulos.Spare));
+        Assert.Null(await source.Sample(FakeJulos.Sub, FakeJulos.Spare));
     }
 
     [Fact]
     public async Task Performance_has_the_cores_the_disks_and_no_made_up_rate()
     {
         using var source = Source();
-        var data = (await source.Performance(FakeJulos.Heim))!;
+        var data = (await source.Performance(FakeJulos.Sub, FakeJulos.Heim))!;
         Assert.Equal(["cpu", "mem", "disk0", "disk1", "net", "temp"], data.Tiles.Select(t => t.Id));
         Assert.Equal([10, 20, 71, 70], data.Cores.Select(c => c.Percent));     // 70.5 and 69.5 rounded
         Assert.Equal("curl", data.Top[0].Name);
         Assert.All(data.Tiles.Where(t => t.Metric == Metric.Disk), t => Assert.True(t.Value < 0));      // the agent gives no disk throughput
         Assert.True(data.Tiles.Single(t => t.Id == "disk1").Warn);                                      // 93 % full
-        Assert.Empty((await source.Performance(FakeJulos.Old))!.Cores);                                // an agent before 0.14.0 gives no cores
-        Assert.Empty((await source.Performance(FakeJulos.Spare))!.Tiles);
+        Assert.Empty((await source.Performance(FakeJulos.Sub, FakeJulos.Old))!.Cores);                                // an agent before 0.14.0 gives no cores
+        Assert.Empty((await source.Performance(FakeJulos.Sub, FakeJulos.Spare))!.Tiles);
     }
 
     // ---- processes -------------------------------------------------------------------------------------------------------------------------
@@ -141,7 +141,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
     public async Task Processes_become_a_tree_with_a_derived_origin()
     {
         using var source = Source();
-        var read = await source.Processes(FakeJulos.Heim);
+        var read = await source.Processes(FakeJulos.Sub, FakeJulos.Heim);
         Assert.Equal(HostProblem.None, read.Problem);
         var byPid = read.Rows.ToDictionary(p => p.Pid);
         var order = read.Rows.Select(p => p.Pid).ToList();
@@ -175,7 +175,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
     public async Task An_agent_older_than_the_path_is_too_old_whether_it_says_so_or_the_list_does()
     {
         using var source = Source();
-        var old = await source.Processes(FakeJulos.Old);
+        var old = await source.Processes(FakeJulos.Sub, FakeJulos.Old);
         Assert.Equal(HostProblem.TooOld, old.Problem);
         Assert.Empty(old.Rows);
         Assert.DoesNotContain(_julos.Requests, r => r.AgentPath == "/v1/host/processes");        // the version told it: nobody asked
@@ -183,7 +183,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
         // a list that names the agent as new, answered with a 404 "unbekannt" (the path is not known)
         _julos.HostsJson = FakeJulos.DefaultHosts.Replace("\"version\":\"0.13.0\"", "\"version\":\"0.14.0\"");
         _clock.Now = T0.AddSeconds(30);
-        var asked = await source.Processes(FakeJulos.Old);
+        var asked = await source.Processes(FakeJulos.Sub, FakeJulos.Old);
         Assert.Equal(HostProblem.TooOld, asked.Problem);
         Assert.Contains(_julos.Requests, r => r.AgentPath == "/v1/host/processes");
     }
@@ -192,9 +192,9 @@ public sealed class JulosHostsTests : IAsyncLifetime
     public async Task Processes_of_a_machine_without_an_agent_or_off_carry_that_problem()
     {
         using var source = Source();
-        Assert.Equal(HostProblem.NoAgent, (await source.Processes(FakeJulos.Spare)).Problem);
-        Assert.Equal(HostProblem.Offline, (await source.Processes(FakeJulos.Off)).Problem);
-        Assert.Empty((await source.Processes("not-a-machine")).Rows);
+        Assert.Equal(HostProblem.NoAgent, (await source.Processes(FakeJulos.Sub, FakeJulos.Spare)).Problem);
+        Assert.Equal(HostProblem.Offline, (await source.Processes(FakeJulos.Sub, FakeJulos.Off)).Problem);
+        Assert.Empty((await source.Processes(FakeJulos.Sub, "not-a-machine")).Rows);
     }
 
     // ---- services and updates --------------------------------------------------------------------------------------------------------------
@@ -203,7 +203,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
     public async Task Services_map_the_two_words_of_systemd()
     {
         using var source = Source();
-        var read = await source.Services(FakeJulos.Heim);
+        var read = await source.Services(FakeJulos.Sub, FakeJulos.Heim);
         Assert.Equal(["ssh", "rsyslog", "cron", "apt-daily", "wpa"], read.Rows.Select(s => s.Name));
         Assert.Equal([ServiceState.Run, ServiceState.Fail, ServiceState.Run, ServiceState.Off, ServiceState.Start], read.Rows.Select(s => s.State));
         Assert.All(read.Rows, s => { Assert.Null(s.OnBoot); Assert.Null(s.RamMb); });
@@ -215,7 +215,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
     {
         _julos.SetAgent(FakeJulos.Heim, "/v1/host/units", 403, """{"error":"not_permitted","need":"services"}""");
         using var source = Source();
-        var read = await source.Services(FakeJulos.Heim);
+        var read = await source.Services(FakeJulos.Sub, FakeJulos.Heim);
         Assert.Equal(HostProblem.NotPermitted, read.Problem);
         Assert.Empty(read.Rows);
     }
@@ -224,7 +224,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
     public async Task Updates_map_the_packages_the_kind_and_the_copy()
     {
         using var source = Source();
-        var all = await source.Updates();
+        var all = await source.Updates(FakeJulos.Sub);
         Assert.Equal(4, all.Count);
         var server = all[0];
         Assert.Equal(3, server.Open);
@@ -244,16 +244,16 @@ public sealed class JulosHostsTests : IAsyncLifetime
     {
         _julos.SetAgent(FakeJulos.Heim, "/v1/host/updates", 500, """{"error":"apt_failed"}""");
         using var source = Source();
-        var all = await source.Updates();
+        var all = await source.Updates(FakeJulos.Sub);
         Assert.Equal(HostProblem.Unreadable, all[0].Problem);
-        Assert.Equal(HostProblem.None, (await source.Hosts()).Rows[0].Problem);                  // the machine itself is fine
+        Assert.Equal(HostProblem.None, (await source.Hosts(FakeJulos.Sub)).Rows[0].Problem);                  // the machine itself is fine
     }
 
     [Fact]
     public async Task The_overview_says_only_what_the_readings_show()
     {
         using var source = Source();
-        var o = await source.Overview();
+        var o = await source.Overview(FakeJulos.Sub);
         Assert.Equal(-1, o.LastCopyHour);                                                          // the agent knows no copies: no made-up hour
         Assert.Contains(o.Must, i => i.Kind == "diskfull" && i.Subject == "/backup" && i.N == 93);
         Assert.Contains(o.Must, i => i.Kind == "security" && i.N == 1);
@@ -269,8 +269,8 @@ public sealed class JulosHostsTests : IAsyncLifetime
     {
         _link.Connected = false;
         using var source = Source();
-        Assert.Equal(HostProblem.NoJulos, (await source.Hosts()).Problem);
-        Assert.Equal(HostProblem.NoJulos, (await source.Overview()).Problem);
+        Assert.Equal(HostProblem.NoJulos, (await source.Hosts(FakeJulos.Sub)).Problem);
+        Assert.Equal(HostProblem.NoJulos, (await source.Overview(FakeJulos.Sub)).Problem);
         Assert.Empty(_julos.Requests);
     }
 
@@ -279,7 +279,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
     {
         _link.Scopes = [HubDoor.Hosts];
         using var source = Source();
-        Assert.Equal(HostProblem.NotPermitted, (await source.Hosts()).Problem);
+        Assert.Equal(HostProblem.NotPermitted, (await source.Hosts(FakeJulos.Sub)).Problem);
         Assert.Empty(_julos.Requests);
     }
 
@@ -288,21 +288,47 @@ public sealed class JulosHostsTests : IAsyncLifetime
     {
         _link.Key = "another-key-0000";
         using var source = Source();
-        Assert.Equal(HostProblem.NotPermitted, (await source.Hosts()).Problem);
+        Assert.Equal(HostProblem.NotPermitted, (await source.Hosts(FakeJulos.Sub)).Problem);
     }
 
     [Fact]
     public async Task A_person_JulOS_does_not_know_is_no_person()
     {
-        using (var none = Source())
-        {
-            _person.Value = null;
-            Assert.Equal(HostProblem.NoPerson, (await none.Hosts()).Problem);
-            Assert.Empty(_julos.Requests);
-        }
-        _person.Value = "someone-else";
-        using var other = Source();
-        Assert.Equal(HostProblem.NoPerson, (await other.Hosts()).Problem);                       // JulOS answered 404 unknown_person
+        using var source = Source();
+        Assert.Equal(HostProblem.NoPerson, (await source.Hosts(null)).Problem);                                // a local account: no sub, no call
+        Assert.Empty(_julos.Requests);
+        Assert.Equal(HostProblem.NoPerson, (await source.Hosts("someone-else")).Problem);                      // JulOS answered 404 unknown_person
+    }
+
+    const string Other = "person-sub-0002";
+
+    string SecondList(string id, string name) => $$$"""{"hosts":[{"id":"{{{id}}}","name":"{{{name}}}","hostname":"x.example.com","os":"Debian 13","agent":{"online":true,"version":"0.14.0","platform":"linux","kind":"server","caps":["host","sysinfo","updates","services"],"lastSeen":"2026-12-07T10:00:00Z"}}]}""";
+
+    [Fact]
+    public async Task Two_people_see_only_their_own_machines_and_cannot_read_another_by_its_id()
+    {
+        const string Mine = "00000000-0000-7000-8000-0000000000c1";
+        _julos.HostsOf[Other] = SecondList(Mine, "Second");
+        _julos.SetAgent(Mine, "/v1/host/sysinfo", 200, FakeJulos.SysinfoJson);
+        _julos.SetAgent(Mine, "/v1/host/processes", 200, FakeJulos.ProcessesJson);
+        _julos.SetAgent(Mine, "/v1/host/units", 200, FakeJulos.UnitsJson);
+        _julos.SetAgent(Mine, "/v1/host/updates", 200, FakeJulos.UpdatesJson);
+        using var source = Source();
+        Assert.Equal(["Server", "Spare", "Old one", "Sleeper"], (await source.Hosts(FakeJulos.Sub)).Rows.Select(h => h.Name));
+        Assert.Equal(["Second"], (await source.Hosts(Other)).Rows.Select(h => h.Name));
+        // the id of the first person's machine, asked by the second: unknown, and JulOS is never asked for it with the second person
+        Assert.Null(await source.Performance(Other, FakeJulos.Heim));
+        Assert.Empty((await source.Processes(Other, FakeJulos.Heim)).Rows);
+        Assert.Empty((await source.Services(Other, FakeJulos.Heim)).Rows);
+        Assert.Null(await source.Sample(Other, FakeJulos.Heim));
+        Assert.DoesNotContain(_julos.Requests, r => r.Person == Other && r.AgentPath is not null && r.Path.Contains(FakeJulos.Heim));
+        // and the other way round
+        Assert.Null(await source.Performance(FakeJulos.Sub, Mine));
+        Assert.Empty((await source.Processes(FakeJulos.Sub, Mine)).Rows);
+        Assert.NotNull(await source.Performance(Other, Mine));
+        Assert.DoesNotContain(_julos.Requests, r => r.Person == FakeJulos.Sub && r.Path.Contains(Mine));
+        Assert.Equal(3, source.UpdatesOpen(FakeJulos.Sub));
+        Assert.Equal(3, (await source.Updates(Other)).Sum(u => u.Open));
     }
 
     [Fact]
@@ -310,7 +336,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
     {
         _julos.HostsJson = """{"hosts":[]}""";
         using var source = Source();
-        Assert.Equal(HostProblem.NoHosts, (await source.Hosts()).Problem);
+        Assert.Equal(HostProblem.NoHosts, (await source.Hosts(FakeJulos.Sub)).Problem);
     }
 
     [Theory]
@@ -321,18 +347,18 @@ public sealed class JulosHostsTests : IAsyncLifetime
     {
         _julos.HostsFail = (status, "oops");
         using var source = Source();
-        Assert.Equal(HostProblem.Away, (await source.Hosts()).Problem);
+        Assert.Equal(HostProblem.Away, (await source.Hosts(FakeJulos.Sub)).Problem);
     }
 
     [Fact]
     public async Task JulOS_that_cannot_be_reached_or_answers_no_JSON_is_away()
     {
         _link.BaseUrl = "http://127.0.0.1:1";
-        using (var down = Source()) Assert.Equal(HostProblem.Away, (await down.Hosts()).Problem);
+        using (var down = Source()) Assert.Equal(HostProblem.Away, (await down.Hosts(FakeJulos.Sub)).Problem);
         _link.BaseUrl = null;
         _julos.HostsJson = "this is not json";
         using var garbled = Source();
-        Assert.Equal(HostProblem.NoHosts, (await garbled.Hosts()).Problem);                      // no list in it: no machines
+        Assert.Equal(HostProblem.NoHosts, (await garbled.Hosts(FakeJulos.Sub)).Problem);                      // no list in it: no machines
     }
 
     [Theory]
@@ -345,7 +371,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
     {
         _julos.FailMachine(FakeJulos.Heim, status, code);
         using var source = Source();
-        var read = await source.Hosts();
+        var read = await source.Hosts(FakeJulos.Sub);
         Assert.Equal(HostProblem.None, read.Problem);
         Assert.Equal(expected, read.Rows[0].Problem);
         Assert.False(read.Rows[0].Online);
@@ -364,7 +390,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
         Assert.False(JulosHosts.UrlOk(new("https://user:pw@julos.example.com")));
         _link.BaseUrl = "http://julos.example.com";                                              // a public name over plain http: nothing is sent
         using var source = Source();
-        Assert.Equal(HostProblem.Away, (await source.Hosts()).Problem);
+        Assert.Equal(HostProblem.Away, (await source.Hosts(FakeJulos.Sub)).Problem);
         Assert.Empty(_julos.Requests);
         await Task.CompletedTask;
     }
@@ -402,19 +428,19 @@ public sealed class JulosHostsTests : IAsyncLifetime
     {
         _link.Connected = false;
         var chosen = Chosen(false);
-        Assert.Equal(HostProblem.NoJulos, (await chosen.Hosts()).Problem);
-        Assert.Equal(HostProblem.NoJulos, (await chosen.Overview()).Problem);
-        Assert.Equal(HostProblem.NoJulos, (await chosen.Processes("x")).Problem);
-        Assert.Empty(await chosen.Updates());
-        Assert.Null(await chosen.Performance("x"));
-        Assert.Equal(0, chosen.UpdatesOpen);
+        Assert.Equal(HostProblem.NoJulos, (await chosen.Hosts(FakeJulos.Sub)).Problem);
+        Assert.Equal(HostProblem.NoJulos, (await chosen.Overview(FakeJulos.Sub)).Problem);
+        Assert.Equal(HostProblem.NoJulos, (await chosen.Processes(FakeJulos.Sub, "x")).Problem);
+        Assert.Empty(await chosen.Updates(FakeJulos.Sub));
+        Assert.Null(await chosen.Performance(FakeJulos.Sub, "x"));
+        Assert.Equal(0, chosen.UpdatesOpen(FakeJulos.Sub));
     }
 
     [Fact]
     public async Task Development_without_JulOS_has_the_made_up_machines()
     {
         _link.Connected = false;
-        var read = await Chosen(true).Hosts();
+        var read = await Chosen(true).Hosts(FakeJulos.Sub);
         Assert.Equal(HostProblem.None, read.Problem);
         Assert.Equal(4, read.Rows.Count);
         Assert.Equal("Heimserver", read.Rows[0].Name);
@@ -423,7 +449,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
     [Fact]
     public async Task A_connection_with_both_rights_uses_JulOS_even_in_development()
     {
-        var read = await Chosen(true).Hosts();
+        var read = await Chosen(true).Hosts(FakeJulos.Sub);
         Assert.Equal("Server", read.Rows[0].Name);
     }
 
@@ -431,7 +457,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
     public async Task A_connection_without_the_rights_is_not_permitted_in_production_and_made_up_in_development()
     {
         _link.Scopes = ["ai"];
-        Assert.Equal(HostProblem.NotPermitted, (await Chosen(false).Hosts()).Problem);
-        Assert.Equal("Heimserver", (await Chosen(true).Hosts()).Rows[0].Name);
+        Assert.Equal(HostProblem.NotPermitted, (await Chosen(false).Hosts(FakeJulos.Sub)).Problem);
+        Assert.Equal("Heimserver", (await Chosen(true).Hosts(FakeJulos.Sub)).Rows[0].Name);
     }
 }

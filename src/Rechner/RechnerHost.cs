@@ -61,7 +61,7 @@ public static class RechnerHost
         builder.Services.TryAddSingleton<IHubLink>(sp => new BaseHubLink(sp.GetRequiredService<AppConnections>(), sp.GetRequiredService<IHubKeySource>(), sp.GetRequiredService<TimeProvider>()));
         builder.Services.TryAddSingleton<IHubPerson, HubPeople>();
         builder.Services.AddSingleton<FakeHosts>(sp => new FakeHosts(sp.GetRequiredService<TimeProvider>()));
-        builder.Services.AddSingleton<JulosHosts>(sp => new JulosHosts(sp.GetRequiredService<IHubLink>(), sp.GetRequiredService<IHubPerson>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<JulosHosts>>()));
+        builder.Services.AddSingleton<JulosHosts>(sp => new JulosHosts(sp.GetRequiredService<IHubLink>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<JulosHosts>>()));
         builder.Services.AddSingleton<IHostSource, ChosenHosts>();
         // the history of the curves: who looks (the page's service tells it) and the worker that reads the machines and keeps the table
         builder.Services.AddSingleton<ViewTracker>();

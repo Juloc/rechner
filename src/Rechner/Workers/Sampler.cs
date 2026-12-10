@@ -4,12 +4,12 @@ using Npgsql;
 namespace Rechner.Hosts;
 
 /// <summary>
-/// Reads every online machine from the <see cref="IHostSource"/> and keeps the history of the curves: every 5 seconds while somebody looks at Performance (<see cref="ViewTracker"/>), else every minute.
+/// Reads every online machine of every person (the union, each machine once) from the <see cref="IHostSource"/> and keeps the history of the curves: every 5 seconds while somebody looks at Performance (<see cref="ViewTracker"/>), else every minute.
 /// The readings of the minute in progress stay in memory per machine; when the minute is over their mean is written as one row of <c>samples</c>. Once an hour (and at the start) rows older than 24 hours are folded
 /// into 5-minute rows and rows older than 7 days are deleted (<see cref="SampleLog.Maintain"/>). A fault is logged and the next round tries again; nothing here is ever fatal.
 /// <see cref="TickAsync"/> and <see cref="MaintainAsync"/> are public so a test runs one round at a time it chooses.
 /// </summary>
-public sealed class Sampler(IHostSource source, NpgsqlDataSource db, ViewTracker view, TimeProvider time, ILogger<Sampler> log) : BackgroundService
+public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSource db, ViewTracker view, TimeProvider time, ILogger<Sampler> log) : BackgroundService
 {
     public static readonly TimeSpan Fast = TimeSpan.FromSeconds(5), Slow = TimeSpan.FromMinutes(1), Upkeep = TimeSpan.FromHours(1);
 
@@ -26,10 +26,13 @@ public sealed class Sampler(IHostSource source, NpgsqlDataSource db, ViewTracker
     public async Task<int> TickAsync(DateTimeOffset now, CancellationToken ct)
     {
         var minute = now.ToUnixTimeSeconds() / 60;
-        var hosts = (await source.Hosts()).Rows;
         var readings = new List<Sample>();
-        foreach (var host in hosts.Where(h => h.Online))
-            if (await source.Sample(host.Id) is { } reading) readings.Add(reading with { Minute = SampleMath.FloorTo(now, 1) });
+        var seen = new HashSet<string>();
+        // the union of the machines of every person that signed in through JulOS: a machine two people have is read once, with the first person whose list holds it. With nobody (development, made-up machines) the source is asked for no person.
+        var subs = await people.All(ct);
+        foreach (var person in subs.Count == 0 ? new string?[] { null } : subs.Cast<string?>())
+            foreach (var host in (await source.Hosts(person)).Rows.Where(h => h.Online))
+                if (seen.Add(host.Id) && await source.Sample(person, host.Id) is { } reading) readings.Add(reading with { Minute = SampleMath.FloorTo(now, 1) });
 
         List<Sample> done = [];
         lock (_gate)

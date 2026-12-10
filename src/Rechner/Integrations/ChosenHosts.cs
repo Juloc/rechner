@@ -28,19 +28,19 @@ public sealed class ChosenHosts(IHubLink link, JulosHosts julos, FakeHosts fake,
     /// <summary>A production installation without JulOS has no machine; a connection without the rights is not permitted, not "no JulOS".</summary>
     private async ValueTask<HostProblem> None() => await link.Open() is null ? HostProblem.NoJulos : HostProblem.NotPermitted;
 
-    public int UpdatesOpen => _last?.UpdatesOpen ?? 0;
+    public int UpdatesOpen(string? person) => _last?.UpdatesOpen(person) ?? 0;
 
-    public async ValueTask<HostReading<HostSummary>> Hosts() => await Pick() is { } s ? await s.Hosts() : HostReading<HostSummary>.Failed(await None());
+    public async ValueTask<HostReading<HostSummary>> Hosts(string? person) => await Pick() is { } s ? await s.Hosts(person) : HostReading<HostSummary>.Failed(await None());
 
-    public async ValueTask<PerformanceData?> Performance(string hostId) => await Pick() is { } s ? await s.Performance(hostId) : null;
+    public async ValueTask<PerformanceData?> Performance(string? person, string hostId) => await Pick() is { } s ? await s.Performance(person, hostId) : null;
 
-    public async ValueTask<HostReading<ProcessInfo>> Processes(string hostId) => await Pick() is { } s ? await s.Processes(hostId) : HostReading<ProcessInfo>.Failed(await None());
+    public async ValueTask<HostReading<ProcessInfo>> Processes(string? person, string hostId) => await Pick() is { } s ? await s.Processes(person, hostId) : HostReading<ProcessInfo>.Failed(await None());
 
-    public async ValueTask<Sample?> Sample(string hostId) => await Pick() is { } s ? await s.Sample(hostId) : null;
+    public async ValueTask<Sample?> Sample(string? person, string hostId) => await Pick() is { } s ? await s.Sample(person, hostId) : null;
 
-    public async ValueTask<HostReading<MachineService>> Services(string hostId) => await Pick() is { } s ? await s.Services(hostId) : HostReading<MachineService>.Failed(await None());
+    public async ValueTask<HostReading<MachineService>> Services(string? person, string hostId) => await Pick() is { } s ? await s.Services(person, hostId) : HostReading<MachineService>.Failed(await None());
 
-    public async ValueTask<IReadOnlyList<HostUpdates>> Updates() => await Pick() is { } s ? await s.Updates() : [];
+    public async ValueTask<IReadOnlyList<HostUpdates>> Updates(string? person) => await Pick() is { } s ? await s.Updates(person) : [];
 
-    public async ValueTask<OverviewData> Overview() => await Pick() is { } s ? await s.Overview() : new([], [], [], -1, await None());
+    public async ValueTask<OverviewData> Overview(string? person) => await Pick() is { } s ? await s.Overview(person) : new([], [], [], -1, await None());
 }

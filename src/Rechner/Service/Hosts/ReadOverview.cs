@@ -6,11 +6,11 @@ namespace Rechner.Hosts;
 
 /// <summary>The numbers of the first page: every machine with its live minute, and what needs a look. From the source's memory, read only.</summary>
 [NoTool("the first page's numbers; no tool in V1")]
-public sealed class ReadOverview(IHostSource source) : Service<None, OverviewData>
+public sealed class ReadOverview(IHostSource source, IHubPerson people) : Service<None, OverviewData>
 {
     public override ServiceInfo Info => new(Op.Read, RechnerPermissions.Read);
 
-    protected override async ValueTask<Result<OverviewData>> Run(Call<None> c) => await source.Overview();
+    protected override async ValueTask<Result<OverviewData>> Run(Call<None> c) => await source.Overview(await people.Sub(c.Caller.UserId, c.Sql, c.Ct));
 }
 
 /// <summary>The one permission of V1: to look at the machines. The role "owner" holds it; the administrator holds every permission (SEC-03).</summary>

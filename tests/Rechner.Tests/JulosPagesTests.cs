@@ -124,7 +124,38 @@ public sealed class JulosPagesTests : IAsyncLifetime
     public async Task A_person_JulOS_does_not_know_says_so_on_every_page()
     {
         _person.Value = null;
-        foreach (var url in Pages) Assert.Contains("JulOS does not know you", await Page(url));
+        foreach (var url in Pages) Assert.Contains("Sign in through JulOS to see your machines.", await Page(url));
+    }
+
+    [Fact]
+    public async Task Two_people_see_only_their_own_machines_on_every_page_and_an_id_of_the_other_gives_nothing()
+    {
+        const string Mine = "00000000-0000-7000-8000-0000000000c1";
+        _julos.HostsOf["person-sub-0002"] = $$$"""{"hosts":[{"id":"{{{Mine}}}","name":"Second box","hostname":"x.example.com","os":"Debian 13","agent":{"online":true,"version":"0.14.0","platform":"linux","kind":"server","caps":["host","sysinfo","updates","services"],"lastSeen":"2026-12-07T10:00:00Z"}}]}""";
+        foreach (var path in new[] { "/v1/host/sysinfo", "/v1/host/processes", "/v1/host/units", "/v1/host/updates" })
+            _julos.SetAgent(Mine, path, 200, path switch { "/v1/host/sysinfo" => FakeJulos.SysinfoJson, "/v1/host/processes" => FakeJulos.ProcessesJson.Replace("backup-job", "second-job"), "/v1/host/units" => FakeJulos.UnitsJson, _ => FakeJulos.UpdatesJson });
+        var second = await _kit.AddPersonAsync("Second Person", "admin");
+        _person.ByUser[second.Id] = "person-sub-0002";
+        var secondToken = second.Token;
+        async Task<string> As(string token, string url)
+        {
+            var request = _kit.Get(url, token);
+            request.Headers.Add("Accept-Language", "en");
+            var response = await _kit.Client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return await response.Content.ReadAsStringAsync();
+        }
+        foreach (var url in Pages)
+        {
+            Assert.DoesNotContain("Second box", await As(_token, url));
+            Assert.DoesNotContain("Spare", await As(secondToken, url));
+        }
+        Assert.Contains("Second box", await As(secondToken, "/prozesse"));
+        // the first person's machine by its id, asked by the second: their own machine is shown, never the other
+        var guessed = await As(secondToken, "/prozesse?host=" + FakeJulos.Heim);
+        Assert.DoesNotContain("backup-job", guessed.Replace("Second box", ""), StringComparison.Ordinal);
+        Assert.DoesNotContain(_julos.Requests, r => r.Person == "person-sub-0002" && r.Path.Contains(FakeJulos.Heim));
+        Assert.DoesNotContain("Server", await As(secondToken, "/leistung?host=" + FakeJulos.Heim + "&range=24h"));
     }
 
     [Fact]

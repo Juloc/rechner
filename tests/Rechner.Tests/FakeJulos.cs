@@ -33,6 +33,13 @@ internal sealed class FakeJulos : IAsyncDisposable
     /// <summary>When set, the hosts door answers this status and code (the error shape of the doors) instead of the list.</summary>
     public (int Status, string Code)? HostsFail { get; set; }
 
+    /// <summary>The list of machines of one more person (by <c>sub</c>): what JulOS assigns to them. The person of <see cref="Sub"/> has <see cref="HostsJson"/>.</summary>
+    public Dictionary<string, string> HostsOf { get; } = [];
+
+    private string? ListFor(string? sub) => sub == Sub ? HostsJson : sub is not null && HostsOf.TryGetValue(sub, out var json) ? json : null;
+
+    private bool Owns(string? sub, string host) => ListFor(sub) is { } json && json.Contains("\"" + host + "\"");
+
     public IReadOnlyList<Seen> Requests { get { lock (_seen) return [.. _seen]; } }
 
     public const string DefaultHosts = """
@@ -122,9 +129,9 @@ internal sealed class FakeJulos : IAsyncDisposable
     {
         lock (_seen) _seen.Add(new("GET", r.Path, null, r.Headers[PersonHeader], Authorised(r)));
         if (!Authorised(r)) return Results.StatusCode(401);
-        if (r.Headers[PersonHeader] != Sub) return Error(404, "unknown_person");
+        if (ListFor(r.Headers[PersonHeader]) is not { } list) return Error(404, "unknown_person");
         if (HostsFail is { } f) return f.Status == 401 ? Results.StatusCode(401) : Error(f.Status, f.Code);
-        return Results.Content(HostsJson, "application/json");
+        return Results.Content(list, "application/json");
     }
 
     private async Task<IResult> AgentDoor(HttpRequest r, string id)
@@ -133,7 +140,8 @@ internal sealed class FakeJulos : IAsyncDisposable
         var path = doc.RootElement.GetProperty("path").GetString()!;
         lock (_seen) _seen.Add(new("POST", r.Path, path, r.Headers[PersonHeader], Authorised(r)));
         if (!Authorised(r)) return Results.StatusCode(401);
-        if (r.Headers[PersonHeader] != Sub) return Error(404, "unknown_person");
+        if (ListFor(r.Headers[PersonHeader]) is null) return Error(404, "unknown_person");
+        if (!Owns(r.Headers[PersonHeader], id)) return Error(404, "unknown_host");
         (int Status, string Code)? fail;
         (int Status, string Body) answer;
         lock (_seen) { fail = _machineFails.TryGetValue(id, out var f) ? f : null; _agent.TryGetValue((id, path), out answer); }
@@ -156,8 +164,12 @@ internal sealed class FakeLink(FakeJulos julos) : IHubLink
     public ValueTask<HubDoor?> Open(CancellationToken ct = default) => new(Connected ? new HubDoor(BaseUrl ?? julos.Url, Key, Scopes) : null);
 }
 
+/// <summary>The JulOS persons of the app's people: <see cref="Value"/> for everybody, or one <c>sub</c> per person in <see cref="ByUser"/> (null: signed in without JulOS).</summary>
 internal sealed class FakePerson(string? sub = FakeJulos.Sub) : IHubPerson
 {
     public string? Value { get; set; } = sub;
-    public ValueTask<string?> Sub(CancellationToken ct = default) => new(Value);
+    public Dictionary<Guid, string?> ByUser { get; } = [];
+    public ValueTask<string?> Sub(Guid userId, Base.Data.SqlScope sql, CancellationToken ct = default) => new(Known(userId));
+    public string? Known(Guid userId) => ByUser.TryGetValue(userId, out var s) ? s : Value;
+    public ValueTask<IReadOnlyList<string>> All(CancellationToken ct = default) => new([.. ByUser.Values.Append(Value).Where(v => v is not null).Select(v => v!).Distinct()]);
 }

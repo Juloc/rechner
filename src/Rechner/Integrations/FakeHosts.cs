@@ -64,15 +64,15 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
         return new(hostId, DateTimeOffset.FromUnixTimeSeconds(minute * 60), 1, R(cpu), R(mem), R(disk * read), R(disk * (1 - read)), R(net * inShare), R(net * (1 - inShare)), R(temp));
     }
 
-    public ValueTask<Sample?> Sample(string hostId) => new(SampleAt(hostId, Minute));
+    public ValueTask<Sample?> Sample(string? person, string hostId) => new(SampleAt(hostId, Minute));
 
     private double[] Last(string hostId, Func<Sample, double> pick) => Enumerable.Range(0, Points).Select(i => pick(SampleAt(hostId, Minute - Points + 1 + i)!)).ToArray();
 
-    public int UpdatesOpen => Summaries().Sum(h => h.UpdatesOpen);
+    public int UpdatesOpen(string? person) => Summaries().Sum(h => h.UpdatesOpen);
 
     // ---- the machines ---------------------------------------------------------------------------------------------------------------------------
 
-    public ValueTask<HostReading<HostSummary>> Hosts() => new(HostReading<HostSummary>.Of(Summaries()));
+    public ValueTask<HostReading<HostSummary>> Hosts(string? person) => new(HostReading<HostSummary>.Of(Summaries()));
 
     private IReadOnlyList<HostSummary> Summaries()
     {
@@ -87,9 +87,9 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
         ];
     }
 
-    public async ValueTask<PerformanceData?> Performance(string hostId)
+    public async ValueTask<PerformanceData?> Performance(string? person, string hostId)
     {
-        var host = (await Hosts()).Rows.FirstOrDefault(h => h.Id == hostId);
+        var host = (await Hosts(person)).Rows.FirstOrDefault(h => h.Id == hostId);
         if (host is null) return null;
         if (!host.Online) return new(host, [], [], [], new Dictionary<string, IReadOnlyList<Fact>>());
         var m = Minute;
@@ -121,7 +121,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
             var level = Math.Clamp(host.Cpu * (0.4 + 1.2 * ((i * 5 + seed) % 9) / 8.0), 2, 98);
             return new CoreLoad(i + 1, Math.Round(level + 3 * Noise(seed + i, m), 0), Series(seed + 10 + i, m, level, 10));
         }).ToList();
-        var procs = (await Processes(hostId)).Rows;
+        var procs = (await Processes(person, hostId)).Rows;
         var top = procs.OrderByDescending(p => p.Cpu).ThenBy(p => p.Name).Take(5).Select(p => new Consumer(p.Name, p.Pid, p.Cpu)).ToList();
         var cpu = host.Cpu;
         var facts = new Dictionary<string, IReadOnlyList<Fact>>
@@ -143,7 +143,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
 
     private const int Day = 1440;
 
-    public ValueTask<HostReading<ProcessInfo>> Processes(string hostId)
+    public ValueTask<HostReading<ProcessInfo>> Processes(string? person, string hostId)
     {
         var m = Minute;
         var seed = HostSeed(hostId);
@@ -203,7 +203,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
 
     // ---- services -------------------------------------------------------------------------------------------------------------------------------
 
-    public ValueTask<HostReading<MachineService>> Services(string hostId)
+    public ValueTask<HostReading<MachineService>> Services(string? person, string hostId)
     {
         MachineService S(string n, ServiceState st, bool boot, int? up, int? ram) => new(n, st, boot, up, ram, "svc.desc." + n.Replace('.', '_'));
         IReadOnlyList<MachineService> list = hostId switch
@@ -232,7 +232,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
 
     // ---- updates --------------------------------------------------------------------------------------------------------------------------------
 
-    public ValueTask<IReadOnlyList<HostUpdates>> Updates()
+    public ValueTask<IReadOnlyList<HostUpdates>> Updates(string? person)
     {
         const string Sec = "debian-security", Deb = "debian";
         PackageUpdate U(string n, string a, string b, PackageKind k, int kb, string src) => new(n, a, b, k, kb, src);
@@ -262,9 +262,9 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
 
     // ---- what needs a look ----------------------------------------------------------------------------------------------------------------------
 
-    public async ValueTask<OverviewData> Overview()
+    public async ValueTask<OverviewData> Overview(string? person)
     {
-        var hosts = (await Hosts()).Rows;
+        var hosts = (await Hosts(person)).Rows;
         List<AttentionItem> must =
         [
             new("cpu", true, "flame", "Proxmox", "kvm 104", 40, 90, "/prozesse?host=" + Pve, "attn.see_processes"),

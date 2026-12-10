@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -9,7 +10,7 @@ using Rechner.Hosts;
 namespace Rechner;
 
 /// <summary>
-/// The machines of the person as JulOS knows them: the hosts door (<c>GET /api/hosts/v1</c>, right <c>hosts</c>) for the list and the agent door (<c>POST /api/agent/v1/hosts/{id}/request</c>, right <c>agent</c>) for what each agent reports
+/// The machines of each person as JulOS knows them (every call names the person's <c>sub</c>; a person sees only their own machines, and an id that is not in their list is unknown to them; the readings are kept per person in a <see cref="JulosReader"/>): the hosts door (<c>GET /api/hosts/v1</c>, right <c>hosts</c>) for the list and the agent door (<c>POST /api/agent/v1/hosts/{id}/request</c>, right <c>agent</c>) for what each agent reports
 /// (<c>/v1/host/sysinfo</c>, <c>updates</c>, <c>units</c>, <c>processes</c>), through the connection the base holds (<see cref="IHubLink"/>, decision 416). JulOS forwards blindly; what the agent answers is mapped by <see cref="AgentMap"/>.
 /// <para>
 /// Every reading is kept in memory for a short time (the machines and their sysinfo 5 s, processes 5 s, services 30 s, updates 10 min: an update check takes seconds on the machine), so a page that asks several things and the sampler cost one call each.
@@ -23,14 +24,72 @@ namespace Rechner;
 public sealed class JulosHosts : IHostSource, IDisposable
 {
     public static readonly TimeSpan SnapshotKeep = TimeSpan.FromSeconds(5), ProcessKeep = TimeSpan.FromSeconds(5), ServiceKeep = TimeSpan.FromSeconds(30), UpdateKeep = TimeSpan.FromMinutes(10);
-    private const int Points = 60, MaxBody = 700_000, MaxTracked = 4000;
     public const string FirstVersionWithProcesses = "0.14.0";
 
     private readonly IHubLink _link;
-    private readonly IHubPerson _person;
     private readonly TimeProvider _time;
     private readonly ILogger<JulosHosts> _log;
     private readonly HttpClient _http;
+    private readonly ConcurrentDictionary<string, JulosReader> _readers = new();
+
+    /// <param name="handler">A test passes a handler that reaches a made-up JulOS in memory; the real one connects with no redirect, no proxy and no cookie.</param>
+    public JulosHosts(IHubLink link, TimeProvider time, ILogger<JulosHosts> log, HttpMessageHandler? handler = null)
+    {
+        _link = link;
+        _time = time;
+        _log = log;
+        // stopgap: belongs in base (CODE-07). The base has no public client for a door of the hub: its guarded connection (HubDirectory.GuardedConnectAsync) is internal. The address is checked before every call (UrlOk); the check of what a
+        // name resolves to at the moment of connecting is the base's to give.
+        _http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false, ConnectTimeout = TimeSpan.FromSeconds(5) }) { Timeout = Timeout.InfiniteTimeSpan };
+    }
+
+    public void Dispose()
+    {
+        _http.Dispose();
+        foreach (var r in _readers.Values) r.Dispose();
+    }
+
+    /// <summary>The reader of one person (no person: the reader that says NoPerson). Keyed by the JulOS sub, which comes from the accounts, never from a request.</summary>
+    private JulosReader Reader(string? person) => _readers.GetOrAdd(person ?? "", _ => new JulosReader(_link, person, _time, _log, _http));
+
+    /// <summary>http only to this machine or an address inside a private network, https anywhere (the same rule as the base's for a hub address). The key never goes to anything else.</summary>
+    public static bool UrlOk(Uri uri)
+    {
+        if (uri.UserInfo.Length > 0 || uri.Fragment.Length > 0) return false;
+        if (uri.Scheme == Uri.UriSchemeHttps) return true;
+        if (uri.Scheme != Uri.UriSchemeHttp) return false;
+        var host = uri.Host.Trim('[', ']');
+        if (host == "localhost" || !host.Contains('.') && !host.Contains(':')) return true;
+        if (!IPAddress.TryParse(host, out var ip)) return false;
+        if (IPAddress.IsLoopback(ip)) return true;
+        var b = ip.GetAddressBytes();
+        return ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && (b[0] == 10 || b[0] == 192 && b[1] == 168 || b[0] == 172 && b[1] is >= 16 and <= 31);
+    }
+
+    public int UpdatesOpen(string? person) => person is null ? 0 : Reader(person).UpdatesOpen;
+    public ValueTask<HostReading<HostSummary>> Hosts(string? person) => Reader(person).Hosts();
+    public ValueTask<PerformanceData?> Performance(string? person, string hostId) => Reader(person).Performance(hostId);
+    public ValueTask<HostReading<ProcessInfo>> Processes(string? person, string hostId) => Reader(person).Processes(hostId);
+    public ValueTask<Sample?> Sample(string? person, string hostId) => Reader(person).Sample(hostId);
+    public ValueTask<HostReading<MachineService>> Services(string? person, string hostId) => Reader(person).Services(hostId);
+    public ValueTask<IReadOnlyList<HostUpdates>> Updates(string? person) => Reader(person).Updates();
+    public ValueTask<OverviewData> Overview(string? person) => Reader(person).Overview();
+}
+
+/// <summary>What one person reads: their machines, their readings kept in memory, their curves. One per JulOS person (<see cref="JulosHosts"/> makes them), so no cache is shared between two people.</summary>
+internal sealed class JulosReader : IDisposable
+{
+    private const int Points = 60, MaxBody = 700_000, MaxTracked = 4000;
+    private static TimeSpan SnapshotKeep => JulosHosts.SnapshotKeep;
+    private static TimeSpan ProcessKeep => JulosHosts.ProcessKeep;
+    private static TimeSpan ServiceKeep => JulosHosts.ServiceKeep;
+    private static TimeSpan UpdateKeep => JulosHosts.UpdateKeep;
+
+    private readonly IHubLink _link;
+    private readonly string? _sub;
+    private readonly TimeProvider _time;
+    private readonly ILogger _log;
+    private readonly HttpClient _http;  // shared, owned by JulosHosts
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _state = new();
 
@@ -49,41 +108,20 @@ public sealed class JulosHosts : IHostSource, IDisposable
 
     private sealed record Snapshot(DateTimeOffset At, HostProblem Problem, IReadOnlyList<Machine> Machines);
 
-    /// <param name="handler">A test passes a handler that reaches a made-up JulOS in memory; the real one connects with no redirect, no proxy and no cookie.</param>
-    public JulosHosts(IHubLink link, IHubPerson person, TimeProvider time, ILogger<JulosHosts> log, HttpMessageHandler? handler = null)
+    public JulosReader(IHubLink link, string? sub, TimeProvider time, ILogger log, HttpClient http)
     {
         _link = link;
-        _person = person;
+        _sub = sub;
         _time = time;
         _log = log;
-        // stopgap: belongs in base (CODE-07). The base has no public client for a door of the hub: its guarded connection (HubDirectory.GuardedConnectAsync) is internal. The address is checked before every call (UrlOk); the check of what a
-        // name resolves to at the moment of connecting is the base's to give.
-        _http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false, ConnectTimeout = TimeSpan.FromSeconds(5) }) { Timeout = Timeout.InfiniteTimeSpan };
+        _http = http;
     }
 
-    public void Dispose()
-    {
-        _http.Dispose();
-        _gate.Dispose();
-    }
+    public void Dispose() => _gate.Dispose();
 
     public int UpdatesOpen => _updatesOpen;
 
     // ---- the calls to JulOS ----------------------------------------------------------------------------------------------------------------------
-
-    /// <summary>http only to this machine or an address inside a private network, https anywhere (the same rule as the base's for a hub address). The key never goes to anything else.</summary>
-    public static bool UrlOk(Uri uri)
-    {
-        if (uri.UserInfo.Length > 0 || uri.Fragment.Length > 0) return false;
-        if (uri.Scheme == Uri.UriSchemeHttps) return true;
-        if (uri.Scheme != Uri.UriSchemeHttp) return false;
-        var host = uri.Host.Trim('[', ']');
-        if (host == "localhost" || !host.Contains('.') && !host.Contains(':')) return true;
-        if (!IPAddress.TryParse(host, out var ip)) return false;
-        if (IPAddress.IsLoopback(ip)) return true;
-        var b = ip.GetAddressBytes();
-        return ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && (b[0] == 10 || b[0] == 192 && b[1] == 168 || b[0] == 172 && b[1] is >= 16 and <= 31);
-    }
 
     /// <summary>What JulOS said: its HTTP status and the JSON (the JSON is null when there was none or it was no JSON); <see cref="Reached"/> is false when nothing came back at all.</summary>
     private readonly record struct Reply(bool Reached, int Status, JsonElement Body)
@@ -93,7 +131,7 @@ public sealed class JulosHosts : IHostSource, IDisposable
 
     private async Task<Reply> Send(HubDoor door, string sub, HttpMethod method, string path, object? body, TimeSpan limit, CancellationToken ct)
     {
-        if (!Uri.TryCreate(door.Base.TrimEnd('/') + path, UriKind.Absolute, out var uri) || !UrlOk(uri)) return default;
+        if (!Uri.TryCreate(door.Base.TrimEnd('/') + path, UriKind.Absolute, out var uri) || !JulosHosts.UrlOk(uri)) return default;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(limit);
         try
@@ -162,7 +200,7 @@ public sealed class JulosHosts : IHostSource, IDisposable
         var door = await _link.Open(ct);
         if (door is null) return (null, null, HostProblem.NoJulos);
         if (!door.Ready) return (null, null, HostProblem.NotPermitted);
-        var sub = await _person.Sub(ct);
+        var sub = _sub;
         return sub is null ? (null, null, HostProblem.NoPerson) : (door, sub, HostProblem.None);
     }
 
@@ -370,7 +408,7 @@ public sealed class JulosHosts : IHostSource, IDisposable
         var snap = await Current();
         if (Find(snap, hostId) is not { } m) return HostReading<ProcessInfo>.Failed(snap.Problem);
         if (m.Problem != HostProblem.None) return HostReading<ProcessInfo>.Failed(m.Problem);
-        if (m.Door.Agent is { } agent && !AgentMap.VersionAtLeast(agent.Version, FirstVersionWithProcesses)) return HostReading<ProcessInfo>.Failed(HostProblem.TooOld);
+        if (m.Door.Agent is { } agent && !AgentMap.VersionAtLeast(agent.Version, JulosHosts.FirstVersionWithProcesses)) return HostReading<ProcessInfo>.Failed(HostProblem.TooOld);
         lock (_state) if (_procs.TryGetValue(hostId, out var kept) && _time.GetUtcNow() - kept.At < ProcessKeep) return kept.Reading;
         var (door, sub, problem) = await Connection(default);
         if (door is null || sub is null) return HostReading<ProcessInfo>.Failed(problem);

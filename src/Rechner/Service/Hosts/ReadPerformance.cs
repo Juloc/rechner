@@ -13,10 +13,10 @@ public sealed record PerformanceView(Machines Machines, PerformanceData? Data, I
 
 /// <summary>
 /// The tiles, the cores and the biggest consumers of one machine, and for a range of an hour or more its history from the table. Asking it also tells the sampler that somebody looks (every 5 seconds from now on).
-/// The rows are the installation's machines, not a person's (DATA-03, docs/DECISIONS.md); the permission rechner.read decides who may ask.
+/// The machines are the asking person's own, as JulOS assigns them (DATA-03, docs/DECISIONS.md): the history is read only for the machine of that person's list, never for an id from the address alone.
 /// </summary>
 [NoTool("the performance page's numbers; no tool in V1")]
-public sealed class ReadPerformance(IHostSource source, ViewTracker view, TimeProvider time) : Service<PerformanceQuery, PerformanceView>
+public sealed class ReadPerformance(IHostSource source, IHubPerson people, ViewTracker view, TimeProvider time) : Service<PerformanceQuery, PerformanceView>
 {
     public override ServiceInfo Info => new(Op.Read, RechnerPermissions.Read);
 
@@ -30,13 +30,14 @@ public sealed class ReadPerformance(IHostSource source, ViewTracker view, TimePr
 
     protected override async ValueTask<Result<PerformanceView>> Run(Call<PerformanceQuery> c)
     {
+        var person = await people.Sub(c.Caller.UserId, c.Sql, c.Ct);
         view.Touch();
-        var read = await source.Hosts();
+        var read = await source.Hosts(person);
         if (read.Problem != HostProblem.None) return new PerformanceView(new([], null, read.Problem), null);
         var hosts = read.Rows;
         var host = MachineChoice.Pick(hosts, c.In.Host);
         if (host.Problem != HostProblem.None) return new PerformanceView(new(hosts, host, host.Problem), null);
-        var data = await source.Performance(host.Id);
+        var data = await source.Performance(person, host.Id);
         var range = SampleMath.ParseRange(c.In.Range) ?? HistoryRange.Live;
         if (data is null) return new PerformanceView(new(hosts, host, HostProblem.Unreadable), null);
         if (range == HistoryRange.Live || !host.Online) return new PerformanceView(new(hosts, host), data);

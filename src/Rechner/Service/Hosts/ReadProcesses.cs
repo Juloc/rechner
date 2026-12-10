@@ -5,7 +5,7 @@ namespace Rechner.Hosts;
 
 /// <summary>The processes of one machine: the list or the tree, filtered, searched and in the asked order. The key of the order and of the filter are whitelisted here again (the page's words are not trusted).</summary>
 [NoTool("the processes page's list; no tool in V1")]
-public sealed class ReadProcesses(IHostSource source) : Service<ProcessQuery, ProcessList>
+public sealed class ReadProcesses(IHostSource source, IHubPerson people) : Service<ProcessQuery, ProcessList>
 {
     public override ServiceInfo Info => new(Op.Read, RechnerPermissions.Read);
 
@@ -19,14 +19,15 @@ public sealed class ReadProcesses(IHostSource source) : Service<ProcessQuery, Pr
 
     protected override async ValueTask<Result<ProcessList>> Run(Call<ProcessQuery> c)
     {
-        var read = await source.Hosts();
+        var person = await people.Sub(c.Caller.UserId, c.Sql, c.Ct);
+        var read = await source.Hosts(person);
         if (read.Problem != HostProblem.None) return new ProcessList(new([], null, read.Problem), [], ProcessRules.Count([]), null, null);
         var hosts = read.Rows;
         // a panel in the address names its own machine (the table's panel address carries no ?host=)
         var panelAsked = c.In.Panel is { } asked && ProcessRef.TryParse(asked, out var index, out var panelPid) && index < hosts.Count ? (Index: index, Pid: panelPid) : default((int Index, int Pid)?);
         var host = panelAsked is { } p0 ? hosts[p0.Index] : MachineChoice.Pick(hosts, c.In.Host);
         if (host.Problem != HostProblem.None) return new ProcessList(new(hosts, host, host.Problem), [], ProcessRules.Count([]), null, null);
-        var reading = await source.Processes(host.Id);
+        var reading = await source.Processes(person, host.Id);
         var all = reading.Rows;
         var filter = ProcessRules.FilterKey(c.In.Filter);
         var search = (c.In.Search ?? "").Trim();
@@ -39,15 +40,16 @@ public sealed class ReadProcesses(IHostSource source) : Service<ProcessQuery, Pr
 
 /// <summary>One process for its side panel, which the table fetches by the process's GUID (<see cref="ProcessRef"/>).</summary>
 [NoTool("a panel of the processes page; no tool in V1")]
-public sealed class ReadProcess(IHostSource source) : Service<Guid, ProcessDetail>
+public sealed class ReadProcess(IHostSource source, IHubPerson people) : Service<Guid, ProcessDetail>
 {
     public override ServiceInfo Info => new(Op.Read, RechnerPermissions.Read);
 
     protected override async ValueTask<Result<ProcessDetail>> Run(Call<Guid> c)
     {
-        var hosts = (await source.Hosts()).Rows;
+        var person = await people.Sub(c.Caller.UserId, c.Sql, c.Ct);
+        var hosts = (await source.Hosts(person)).Rows;
         if (!ProcessRef.TryParse(c.In, out var index, out var pid) || index >= hosts.Count) return Error.NotFound();
-        var all = (await source.Processes(hosts[index].Id)).Rows;
+        var all = (await source.Processes(person, hosts[index].Id)).Rows;
         var p = all.FirstOrDefault(x => x.Pid == pid);
         if (p is null) return Error.NotFound();
         return new ProcessDetail(hosts[index], p, all.FirstOrDefault(x => x.Pid == p.ParentPid)?.Name);

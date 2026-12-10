@@ -36,8 +36,14 @@ public sealed class BaseHubLink(AppConnections connections, IHubKeySource keys, 
     }
 }
 
-/// <summary>The person JulOS knows the installation's machines by (<c>X-JulOS-Person</c>: the <c>sub</c> the sign-in centre gave); null when nobody here signed in through JulOS.</summary>
+/// <summary>The JulOS person (<c>X-JulOS-Person</c>: the <c>sub</c> the sign-in centre gave) of a signed-in person; null when that person did not sign in through JulOS. Everybody sees only the machines JulOS assigns to their own <c>sub</c>.</summary>
 public interface IHubPerson
 {
-    ValueTask<string?> Sub(CancellationToken ct = default);
+    ValueTask<string?> Sub(Guid userId, Base.Data.SqlScope sql, CancellationToken ct = default);
+
+    /// <summary>The sub from memory with no wait (the badge of the menu must not await); null when not read yet or none.</summary>
+    string? Known(Guid userId);
+
+    /// <summary>The subs of all active people that signed in through JulOS (the sampler reads the union of their machines).</summary>
+    ValueTask<IReadOnlyList<string>> All(CancellationToken ct = default);
 }

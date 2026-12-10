@@ -157,6 +157,27 @@ public sealed class HistoryTests
     }
 
     [Fact]
+    public async Task The_sampler_reads_the_union_of_the_machines_of_all_people_each_machine_once()
+    {
+        const string Mine = "00000000-0000-7000-8000-0000000000c1", SecondSub = "person-sub-0002";
+        await using var julos = FakeJulos.Start();
+        julos.HostsOf[SecondSub] = $$$"""{"hosts":[{"id":"{{{FakeJulos.Heim}}}","name":"Server","hostname":"s.example.com","os":"Debian 13","agent":{"online":true,"version":"0.14.0","platform":"linux","kind":"server","caps":["host","sysinfo"],"lastSeen":"2026-12-07T10:00:00Z"}},{"id":"{{{Mine}}}","name":"Second box","hostname":"x.example.com","os":"Debian 13","agent":{"online":true,"version":"0.14.0","platform":"linux","kind":"server","caps":["host","sysinfo"],"lastSeen":"2026-12-07T10:00:00Z"}}]}""";
+        julos.SetAgent(Mine, "/v1/host/sysinfo", 200, FakeJulos.SysinfoJson);
+        var person = new FakePerson();
+        person.ByUser[Guid.NewGuid()] = SecondSub;
+        await using var kit = await AppKit.StartAsync(background: false, services =>
+        {
+            services.AddSingleton(new FakeAllowed(false));
+            services.AddSingleton<IHubLink>(new FakeLink(julos));
+            services.AddSingleton<IHubPerson>(person);
+        });
+        var sampler = kit.App.Services.GetRequiredService<Sampler>();
+        await sampler.TickAsync(new DateTimeOffset(2026, 3, 10, 12, 0, 5, TimeSpan.Zero), default);
+        Assert.Single(sampler.LiveMinute(FakeJulos.Heim));       // the machine of both people, read once
+        Assert.Single(sampler.LiveMinute(Mine));                 // the machine of the second person only
+    }
+
+    [Fact]
     public async Task Maintenance_folds_rows_older_than_a_day_deletes_rows_older_than_a_week_and_keeps_the_rest()
     {
         await using var kit = await AppKit.StartAsync(background: false);
