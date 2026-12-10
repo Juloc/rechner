@@ -51,3 +51,8 @@
 /settings/access-tokens
 /settings/access-tokens/new
 /settings/access-tokens/00000000-0000-7000-8000-0000000000e1/revoke
+# the ranges of the performance curve (docs/DESIGN.md, slice 2): every one is drawn on the server from the table
+/leistung?host=heim&range=1h
+/leistung?host=heim&range=24h
+/leistung?host=heim&tile=disk0&range=7d
+/leistung?host=pve&tile=net&range=7d

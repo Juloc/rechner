@@ -67,3 +67,23 @@ from generate_series(1, 4) as n, (select id from users order by created_at limit
 insert into file_links (id, file_id, user_id, token_hash, created_at, expires_at, max_downloads, downloads)
 select '00000000-0000-7000-8000-0000000000f9'::uuid, '00000000-0000-7000-8000-0000000000f1'::uuid, u.id, sha256(convert_to('seed-link-not-a-token', 'UTF8')), now() - interval '1 day', now() + interval '6 days', 5, 2
 from (select id from users order by created_at limit 1) as u;
+
+-- The history of the curves (docs/DESIGN.md, slice 2): seven days of made-up readings of the three machines that are on, in the shape the app keeps them: minute rows for the last 24 hours, 5-minute rows before.
+-- The levels are those of the stand-in machines (Integrations/FakeHosts.cs): a day that rises in the afternoon, slow waves, noise and now and then a stretch of more load. Dev only: a real installation fills the table by itself.
+insert into samples (host_id, minute, step, cpu, mem, disk_read, disk_write, net_in, net_out, temp)
+select h.id, g.t, g.step,
+  greatest(0.5, least(100, h.cpu + h.cpu_swing * (0.5 * d.day + 0.3 * sin(d.n / 30.0 + h.k) + 0.2 * (random() * 2 - 1) + case when sin(d.n / 20.0 * 1.7 + h.k * 3) > 0.9 then 2.5 else 0 end))),
+  greatest(1, least(99, h.mem + h.mem_swing * (0.6 * sin(2 * pi() * d.n / 4320.0 + h.k) + 0.3 * sin(d.n / 60.0 + h.k) + 0.1 * (random() * 2 - 1)))),
+  h.disk * greatest(0.1, 0.55 + 0.35 * d.day + 0.2 * (random() * 2 - 1)) * 0.6,
+  h.disk * greatest(0.1, 0.55 + 0.35 * d.day + 0.2 * (random() * 2 - 1)) * 0.4,
+  h.net * greatest(0.1, 0.55 + 0.35 * d.day + 0.2 * (random() * 2 - 1)) * 0.66,
+  h.net * greatest(0.1, 0.55 + 0.35 * d.day + 0.2 * (random() * 2 - 1)) * 0.34,
+  h.temp + 1.5 * (random() * 2 - 1) + 0.12 * h.cpu_swing * d.day
+from (values ('heim', 1, 23.0, 14.0, 28.4, 3.0, 16.0, 2.1, 54.0), ('cubi', 2, 6.0, 5.0, 85.0, 3.0, 3.0, 0.4, 47.0), ('pve', 3, 90.0, 7.0, 79.7, 4.0, 33.0, 6.3, 78.0)) as h(id, k, cpu, cpu_swing, mem, mem_swing, disk, net, temp)
+cross join (
+  select t, 1 as step from generate_series(date_trunc('minute', now()) - interval '23 hours 59 minutes', date_trunc('minute', now()) - interval '1 minute', interval '1 minute') as t
+  union all
+  select t, 5 from generate_series(to_timestamp(floor(extract(epoch from now() - interval '7 days') / 300) * 300) + interval '5 minutes', to_timestamp(floor(extract(epoch from now() - interval '24 hours') / 300) * 300) - interval '5 minutes', interval '5 minutes') as t
+) g
+cross join lateral (select extract(epoch from g.t) / 60.0 as n, sin(2 * pi() * ((extract(epoch from g.t)::bigint / 60) % 1440 - 540) / 1440.0) as day) d
+on conflict (host_id, minute) do nothing;
