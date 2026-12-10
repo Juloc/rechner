@@ -24,3 +24,18 @@ The owner's decisions for the look are in the project file `design/rechner-v2/en
 3. JulOS link: hub scopes, JulosHosts, error states (no agent, offline, not permitted).
 4. Agent paths for processes and per-core values (in the JulOS agent, after the owner's yes).
 5. V1.1 actions: end/force/priority, service start/stop/restart, updates with a copy first, restart/shut down; each with the confirmation and history.
+
+## The Rechner agent (owner's decisions, 10 Dec)
+The JulOS agent becomes the Rechner agent: one agent per machine, host and desktop part as today.
+- Code lives in this repository (`agent/`): `rechner-agent.py`, the root helper, the installers. JulOS stops shipping agent files.
+- With JulOS: apps (Rechner, Files, Remote, Docker) ask JulOS's agent door; JulOS keeps the link, the host list and forwards blindly.
+- Without JulOS: the agent may connect to the Rechner app instead (same link protocol, second counterpart). Files and Remote then work without the agent.
+- The Rechner app installs and updates the agent (install over SSH with the command put on the terminal line, sudo typed by the person; update = new file sent through the link, checked by its sha256 before it replaces itself; never switches a permission word on).
+- Host packages, kernel and the agent's own update belong to the Rechner app; docker-app keeps only Docker and the apps.
+
+### Move in steps
+A1. Copy the agent from JulOS `next/src/JulOS/AgentFiles` into `agent/`, rename (paths `/etc/rechner-agent`, the installer carries over token and words from `/etc/julos-agent`); behaviour unchanged, its tests along.
+A2. New read paths: `/v1/host/processes` (list and tree), per-core values; process actions behind a new word `processes` (V1.1).
+A3. Install and update from the Rechner app (enrolment code asked of JulOS through the hosts door when JulOS is there, else made by the app).
+A4. Link server in the Rechner app for the case without JulOS (port of JulOS `Integrations/Agents/AgentLink*`), enrolment codes in its own table.
+A5. JulOS (new) drops AgentFiles, AgentUpdater and its install page; keeps link, host list, forwarding. Needs the JulOS thread; only with the owner's yes for the live switch.
