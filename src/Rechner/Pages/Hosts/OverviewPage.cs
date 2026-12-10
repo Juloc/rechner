@@ -34,7 +34,7 @@ public sealed class OverviewPage(ReadOverview read) : Page
             new("tile.look", new Text(N(look.Count)), new Say("tile.look_sub", ("hosts", string.Join(", ", look.Select(i => i.Host).Distinct()))), look.Count > 0 ? "d" : ""),
             new("tile.updates", new Text(N(open)), new Say("tile.updates_sub", ("n", N(security))), open > 0 ? "w" : "", "/updates"),
             new("tile.reboot", new Text(N(reboot.Count)), reboot.Count > 0 ? new Say("tile.reboot_sub", ("host", reboot[0].Name)) : new T("tile.reboot_none"), reboot.Count > 0 ? "w" : "", "/updates"),
-            new("tile.copy", new Say("tile.copy_value", ("hour", _data.LastCopyHour.ToString("00", CultureInfo.InvariantCulture))), new T("tile.copy_sub"), "", "/updates"));
+            new("tile.copy", _data.LastCopyHour < 0 ? new Text("–") : new Say("tile.copy_value", ("hour", _data.LastCopyHour.ToString("00", CultureInfo.InvariantCulture))), new T(_data.LastCopyHour < 0 ? "tile.copy_unknown" : "tile.copy_sub"), "", "/updates"));
     }
 
     private static IComponent Items(string titleKey, IReadOnlyList<AttentionItem> items)

@@ -42,6 +42,7 @@ public static class MetricWords
         Metric.Cpu => Fmt.Percent(ref h, t.Value),
         Metric.Memory => Fmt.Gb(ref h, t.Value) + " GB",
         Metric.Temperature => Fmt.Number(ref h, t.Value, 0) + " °C",
+        Metric.Disk when t.Value < 0 => "–",          // the machine does not tell how fast the disk works
         _ => Fmt.Mbs(ref h, t.Value),
     };
 

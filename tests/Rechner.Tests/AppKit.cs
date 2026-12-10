@@ -38,7 +38,12 @@ internal sealed class AppKit : IAsyncDisposable
     public WebApplication App { get; private set; } = null!;
     public HttpClient Client { get; private set; } = null!;
 
-    public static async Task<AppKit> StartAsync(bool background = true)
+    public static Task<AppKit> StartAsync(bool background = true) => StartAsync(background, null);
+
+    /// <summary>
+    /// <paramref name="services"/> puts a test's own services in before the app's (a made-up JulOS: <see cref="IHubLink"/>, <see cref="IHubPerson"/>, and <see cref="FakeAllowed"/>). Without it the made-up machines stand in, as in development.
+    /// </summary>
+    public static async Task<AppKit> StartAsync(bool background, Action<IServiceCollection>? services)
     {
         var admin = Database();
         var kit = new AppKit();
@@ -51,6 +56,8 @@ internal sealed class AppKit : IAsyncDisposable
             b.Configuration["BASE_SECRET_KEY"] = Key;
             b.Configuration["BASE_SETUP_CODE"] = "TEST-CODE-0000";
             b.WebHost.UseTestServer();
+            b.Services.AddSingleton(new FakeAllowed(true));
+            services?.Invoke(b.Services);
             // the test server knows no client address: every request comes from the same made-up one, as it would from one browser
             b.Services.AddTransient<IStartupFilter, ClientFilter>();
             if (!background && BackgroundWork.Length > 0) b.Host.UseServiceProviderFactory(new WithoutBackgroundWork(BackgroundWork));

@@ -1,0 +1,43 @@
+using Base.Accounts;
+
+namespace Rechner;
+
+/// <summary>Where and with which key this app calls JulOS (the hub), and what the connect granted.</summary>
+public sealed record HubDoor(string Base, string Key, IReadOnlyList<string> Scopes)
+{
+    public const string Hosts = "hosts", Agent = "agent";
+
+    /// <summary>The two rights this app needs: to read the list of machines and to send requests to their agents (<c>BaseAppOptions.HubScopes</c>, decision 416).</summary>
+    public bool Ready => Scopes.Contains(Hosts) && Scopes.Contains(Agent);
+}
+
+/// <summary>The connection to JulOS as the base keeps it (one connection for all rights, decision 416); null when this app is not connected. Behind an interface so a test stands a made-up JulOS in its place.</summary>
+public interface IHubLink
+{
+    ValueTask<HubDoor?> Open(CancellationToken ct = default);
+}
+
+/// <summary>
+/// The base's answer: <see cref="AppConnections.GetAsync"/> for the hub's address (<see cref="IHubKeySource"/>), which hands the key out only while the stored hub connection still holds exactly that key. The key never leaves this class but in
+/// <see cref="HubDoor"/>, and <see cref="JulosHosts"/> sends it only to <see cref="HubDoor.Base"/>.
+/// </summary>
+public sealed class BaseHubLink(AppConnections connections, IHubKeySource keys, TimeProvider time) : IHubLink
+{
+    private static readonly TimeSpan Keep = TimeSpan.FromSeconds(5);     // a page asks several times; connecting in the settings shows within seconds
+    private (DateTimeOffset At, HubDoor? Door)? _last;
+
+    public async ValueTask<HubDoor?> Open(CancellationToken ct = default)
+    {
+        if (_last is { } last && time.GetUtcNow() - last.At < Keep) return last.Door;
+        var (url, _, _) = await keys.GetAsync(ct);
+        HubDoor? door = url is null || await connections.GetAsync(url, ct) is not { } connection ? null : new HubDoor(connection.Base, connection.Key, connection.Scopes);
+        _last = (time.GetUtcNow(), door);
+        return door;
+    }
+}
+
+/// <summary>The person JulOS knows the installation's machines by (<c>X-JulOS-Person</c>: the <c>sub</c> the sign-in centre gave); null when nobody here signed in through JulOS.</summary>
+public interface IHubPerson
+{
+    ValueTask<string?> Sub(CancellationToken ct = default);
+}

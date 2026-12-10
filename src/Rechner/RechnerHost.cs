@@ -5,6 +5,7 @@ using Base.Service;
 using Base.Ui;
 using Base.Web;
 using Base.Web.Settings;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Rechner.Hosts;
 
 namespace Rechner;
@@ -25,6 +26,8 @@ public static class RechnerHost
         AccentHue = 0,                         // graphite has no hue: the colour is --accent-color in Assets/app.css (COLOR-01), the same as AccentColor (CONTRACT-02)
         AccentColor = "#1f1f1f",
         Migrations = [MigrationSet.FromAssembly(typeof(RechnerHost).Assembly, "rechner")],
+        // the rights this app asks of JulOS next to the built-in ones (decision 416): the list of the machines and the requests to their agents
+        HubScopes = [HubDoor.Hosts, HubDoor.Agent],
         // this app has no use for the AI of the centre: its pages and cards stay out
         BaseApp = BasePageSet.All & ~BasePageSet.Ai,
         // the menu in the order of the agreed mockup; the settings at the foot (and in the person menu)
@@ -52,8 +55,14 @@ public static class RechnerHost
     {
         var builder = WebApplication.CreateSlimBuilder(args);
         configure?.Invoke(builder);
-        // the machines: made-up ones until the link to JulOS exists (docs/DESIGN.md, slice 3)
-        builder.Services.AddSingleton<IHostSource>(sp => new FakeHosts(sp.GetRequiredService<TimeProvider>()));
+        // the machines (docs/DESIGN.md, slice 3): those JulOS knows when the hub connection has the rights hosts and agent, else made-up ones in development, else none (every page says so).
+        // A test puts its own IHubLink, IHubPerson or FakeAllowed in before Build runs: TryAdd keeps it.
+        builder.Services.TryAddSingleton(sp => FakeAllowed.Of(sp.GetRequiredService<IHostEnvironment>()));
+        builder.Services.TryAddSingleton<IHubLink>(sp => new BaseHubLink(sp.GetRequiredService<AppConnections>(), sp.GetRequiredService<IHubKeySource>(), sp.GetRequiredService<TimeProvider>()));
+        builder.Services.TryAddSingleton<IHubPerson, HubPeople>();
+        builder.Services.AddSingleton<FakeHosts>(sp => new FakeHosts(sp.GetRequiredService<TimeProvider>()));
+        builder.Services.AddSingleton<JulosHosts>(sp => new JulosHosts(sp.GetRequiredService<IHubLink>(), sp.GetRequiredService<IHubPerson>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<JulosHosts>>()));
+        builder.Services.AddSingleton<IHostSource, ChosenHosts>();
         // the history of the curves: who looks (the page's service tells it) and the worker that reads the machines and keeps the table
         builder.Services.AddSingleton<ViewTracker>();
         builder.Services.AddSingleton<Sampler>();
