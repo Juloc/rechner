@@ -17,6 +17,9 @@ cd "$root"
 # ---- the pages: "name=address" (a path of the app) ----
 PAGES="${SHOTS_PAGES:-list=/ new=/items/new settings=/settings}"
 
+# the made-up machines stand in only in development (docs/STATE.md, slice 3)
+export WALK_APP_ARGS="${WALK_APP_ARGS:---environment Development}"
+
 walk="base/tools/walkthrough.sh"
 [ -x "$walk" ] || walk="tools/walkthrough.sh"          # in the base repository itself
 [ -x "$walk" ] || { echo "screenshots: no walkthrough found (base/tools/walkthrough.sh; sync the base)" >&2; exit 2; }

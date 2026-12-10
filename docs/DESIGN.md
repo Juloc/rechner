@@ -21,7 +21,7 @@ The owner's decisions for the look are in the project file `design/rechner-v2/en
 ## Slices
 1. Pages with FakeHosts (this file's pages, read only), texts de/en, walkthrough seed, page budgets. Remove the start app's example feature.
 2. Sampler and history table, the range switch on Leistung.
-3. JulOS link: hub scopes, JulosHosts, error states (no agent, offline, not permitted).
+3. JulOS link: hub scopes, JulosHosts, error states (no agent, offline, not permitted). Done (10 Dec), see STATE.md.
 4. Agent paths for processes and per-core values (in the JulOS agent, after the owner's yes).
 5. V1.1 actions: end/force/priority, service start/stop/restart, updates with a copy first, restart/shut down; each with the confirmation and history.
 
