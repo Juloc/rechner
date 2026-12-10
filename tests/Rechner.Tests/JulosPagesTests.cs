@@ -1,0 +1,194 @@
+using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Rechner.Tests;
+
+/// <summary>
+/// The pages of the app on a made-up JulOS (<see cref="FakeJulos"/>), the way production runs without the made-up machines (<see cref="FakeAllowed"/> false): the real data of the doors on every page, and on every page the words of each state in which
+/// there is nothing to show. The texts are those of <c>Texts/en.txt</c>; the person's language is the default (English).
+/// </summary>
+public sealed class JulosPagesTests : IAsyncLifetime
+{
+    static readonly string[] Pages = ["/", "/leistung", "/prozesse", "/dienste", "/updates"];
+
+    FakeJulos _julos = null!;
+    FakeLink _link = null!;
+    FakePerson _person = null!;
+    AppKit _kit = null!;
+    string _token = "";
+
+    public async ValueTask InitializeAsync()
+    {
+        _julos = FakeJulos.Start();
+        _link = new FakeLink(_julos);
+        _person = new FakePerson();
+        _kit = await AppKit.StartAsync(background: false, services =>
+        {
+            services.AddSingleton(new FakeAllowed(false));
+            services.AddSingleton<IHubLink>(_link);
+            services.AddSingleton<IHubPerson>(_person);
+        });
+        _token = (await _kit.AddPersonAsync("Test Admin", "admin")).Token;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _kit.DisposeAsync();
+        await _julos.DisposeAsync();
+    }
+
+    async Task<string> Page(string url)
+    {
+        var request = _kit.Get(url, _token);
+        request.Headers.Add("Accept-Language", "en");
+        var response = await _kit.Client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadAsStringAsync();
+    }
+
+    // ---- the data of JulOS on the pages -----------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task The_machines_of_JulOS_are_on_every_page()
+    {
+        foreach (var url in Pages)
+        {
+            var html = await Page(url);
+            Assert.Contains("Server", html);
+            Assert.DoesNotContain("Heimserver", html);                       // not the made-up ones
+        }
+        Assert.Contains("Debian GNU/Linux 13", await Page("/prozesse"));
+        var processes = await Page("/prozesse?host=" + FakeJulos.Heim);
+        Assert.Contains("backup-job", processes);
+        Assert.Contains("dotnet", processes);
+        Assert.Contains("rsyslog", await Page("/dienste?host=" + FakeJulos.Heim));
+        var updates = await Page("/updates");
+        Assert.Contains("openssl", updates);
+        Assert.Contains("linux-image-amd64", updates);
+        var perf = await Page("/leistung?host=" + FakeJulos.Heim);
+        Assert.Contains("/backup", perf);
+    }
+
+    [Fact]
+    public async Task The_command_line_stands_in_the_panel_of_the_signed_in_person_and_nowhere_in_a_log()
+    {
+        var list = await Page("/prozesse?host=" + FakeJulos.Heim);
+        Assert.DoesNotContain("hunter2", list);                               // the list shows no command line
+        // the panel of curl: the address of its row, which the page itself gives
+        var href = System.Text.RegularExpressions.Regex.Match(list, "href=\"(/prozesse\\?host=" + FakeJulos.Heim + "&amp;panel=[0-9a-f-]+)\"[^>]*>curl").Groups[1].Value.Replace("&amp;", "&");
+        Assert.NotEmpty(href);
+        Assert.Contains("curl -u ada:hunter2", await Page(href));
+        // without a session nothing is shown
+        var anonymous = await _kit.Client.GetAsync(href);
+        Assert.DoesNotContain("hunter2", await anonymous.Content.ReadAsStringAsync());
+        Assert.NotEqual(HttpStatusCode.OK, anonymous.StatusCode);
+    }
+
+    // ---- JulOS itself ----------------------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task No_JulOS_in_production_says_so_on_every_page()
+    {
+        _link.Connected = false;
+        foreach (var url in Pages)
+        {
+            var html = await Page(url);
+            Assert.Contains("No JulOS connected", html);
+            Assert.Contains("Rechner agent direct is coming soon", html);
+            Assert.Contains("/settings/connections", html);
+        }
+    }
+
+    [Fact]
+    public async Task A_connection_without_the_rights_is_not_permitted_on_every_page()
+    {
+        _link.Scopes = [HubDoor.Hosts];
+        foreach (var url in Pages) Assert.Contains("Not permitted", await Page(url));
+    }
+
+    [Fact]
+    public async Task A_key_JulOS_refuses_is_not_permitted_on_every_page()
+    {
+        _julos.HostsFail = (401, "");
+        foreach (var url in Pages) Assert.Contains("Not permitted", await Page(url));
+    }
+
+    [Fact]
+    public async Task JulOS_that_does_not_answer_says_so_on_every_page()
+    {
+        _link.BaseUrl = "http://127.0.0.1:1";
+        foreach (var url in Pages) Assert.Contains("JulOS does not answer", await Page(url));
+    }
+
+    [Fact]
+    public async Task A_person_JulOS_does_not_know_says_so_on_every_page()
+    {
+        _person.Value = null;
+        foreach (var url in Pages) Assert.Contains("JulOS does not know you", await Page(url));
+    }
+
+    [Fact]
+    public async Task No_machines_in_JulOS_says_so_on_every_page()
+    {
+        _julos.HostsJson = """{"hosts":[]}""";
+        foreach (var url in Pages) Assert.Contains("JulOS knows no machine yet", await Page(url));
+    }
+
+    // ---- one machine -----------------------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_machine_without_an_agent_says_so_where_it_has_no_content()
+    {
+        foreach (var url in new[] { "/leistung", "/prozesse", "/dienste" })
+        {
+            var html = await Page(url + "?host=" + FakeJulos.Spare);
+            Assert.Contains("No agent runs on this machine", html);
+            Assert.Contains("Spare", html);                                     // the machine bar stays
+        }
+        Assert.Contains("Unknown: no agent on the machine", await Page("/updates"));
+    }
+
+    [Fact]
+    public async Task A_machine_that_is_off_says_so()
+    {
+        foreach (var url in new[] { "/leistung", "/prozesse", "/dienste" })
+            Assert.Contains("The agent is not connected", await Page(url + "?host=" + FakeJulos.Off));
+        Assert.Contains("Unknown: the agent is not connected", await Page("/updates"));
+    }
+
+    [Fact]
+    public async Task An_agent_too_old_for_the_processes_says_update_the_agent()
+    {
+        var html = await Page("/prozesse?host=" + FakeJulos.Old);
+        Assert.Contains("Update the agent", html);
+        Assert.Contains("older than 0.14.0", html);
+        Assert.Contains("Old one", html);
+        // the performance page still shows the machine, and says in the cores card that the agent does not tell them
+        var perf = await Page("/leistung?host=" + FakeJulos.Old);
+        Assert.Contains("does not tell the load per core yet", perf);
+    }
+
+    [Fact]
+    public async Task An_agent_that_does_not_allow_the_services_is_not_permitted_there_only()
+    {
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/units", 403, """{"error":"not_permitted","need":"services"}""");
+        Assert.Contains("Not permitted", await Page("/dienste?host=" + FakeJulos.Heim));
+        Assert.Contains("backup-job", await Page("/prozesse?host=" + FakeJulos.Heim));
+    }
+
+    [Fact]
+    public async Task An_agent_that_answers_nothing_usable_is_unreadable_there_only()
+    {
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/processes", 500, """{"error":"x"}""");
+        Assert.Contains("Cannot be read", await Page("/prozesse?host=" + FakeJulos.Heim));
+        Assert.Contains("ssh", await Page("/dienste?host=" + FakeJulos.Heim));
+    }
+
+    [Fact]
+    public async Task The_menu_badge_counts_the_open_updates_of_JulOS()
+    {
+        await Page("/updates");
+        var html = await Page("/prozesse");
+        Assert.Matches("(?s)href=\"/updates\".*?3", html);
+    }
+}
