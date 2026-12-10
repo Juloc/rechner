@@ -1,0 +1,201 @@
+using Microsoft.Extensions.DependencyInjection;
+using Rechner.Hosts;
+using Xunit;
+
+namespace Rechner.Tests;
+
+/// <summary>The rules of the history: the ranges, the folding of rows (pure), and the sampler against the real table.</summary>
+public sealed class HistoryTests
+{
+    static readonly DateTimeOffset Now = new(2026, 3, 10, 12, 34, 20, TimeSpan.Zero);
+
+    static Sample Row(string host, DateTimeOffset at, double cpu, int step = 1, double? temp = null) => new(host, at, step, cpu, cpu / 2, cpu / 10, cpu / 20, 1, 0.5, temp);
+
+    [Theory]
+    [InlineData("live", HistoryRange.Live)]
+    [InlineData("1h", HistoryRange.Hour)]
+    [InlineData("24h", HistoryRange.Day)]
+    [InlineData("7d", HistoryRange.Week)]
+    public void A_range_has_its_name(string text, HistoryRange range)
+    {
+        Assert.Equal(range, SampleMath.ParseRange(text));
+        Assert.Equal(text, SampleMath.RangeKey(range));
+    }
+
+    [Fact]
+    public void An_unknown_range_is_none_and_the_spans_are_what_the_switch_says()
+    {
+        Assert.Null(SampleMath.ParseRange("30d"));
+        Assert.Null(SampleMath.ParseRange(null));
+        Assert.Equal(TimeSpan.FromHours(1), SampleMath.Span(HistoryRange.Hour));
+        Assert.Equal(TimeSpan.FromDays(7), SampleMath.Span(HistoryRange.Week));
+    }
+
+    [Fact]
+    public void Every_range_has_a_modest_number_of_places()
+    {
+        foreach (var range in new[] { HistoryRange.Hour, HistoryRange.Day, HistoryRange.Week })
+        {
+            var places = SampleMath.Span(range).TotalMinutes / SampleMath.BucketMinutes(range);
+            Assert.InRange(places, 60, 200);
+        }
+    }
+
+    [Fact]
+    public void A_range_starts_on_the_edge_of_a_bucket_at_or_before_its_span()
+    {
+        var from = SampleMath.From(HistoryRange.Day, Now);
+        Assert.Equal(0, from.Minute % 10);
+        Assert.Equal(0, from.Second);
+        Assert.InRange(Now - from, TimeSpan.FromHours(24), TimeSpan.FromHours(24) + TimeSpan.FromMinutes(10));
+    }
+
+    [Fact]
+    public void The_fold_cutoff_is_24_hours_back_on_a_five_minute_edge_and_the_delete_cutoff_7_days()
+    {
+        var cutoff = SampleMath.FoldCutoff(Now);
+        Assert.Equal(new DateTimeOffset(2026, 3, 9, 12, 30, 0, TimeSpan.Zero), cutoff);
+        Assert.Equal(Now - TimeSpan.FromDays(7), SampleMath.DeleteCutoff(Now));
+    }
+
+    [Fact]
+    public void Five_minute_rows_are_the_mean_of_their_minutes_per_machine()
+    {
+        var t = new DateTimeOffset(2026, 3, 9, 10, 0, 0, TimeSpan.Zero);
+        var rows = Enumerable.Range(0, 10).Select(i => Row("a", t.AddMinutes(i), 10 + i)).Concat([Row("b", t.AddMinutes(1), 50)]).ToList();
+        var folded = SampleMath.Bucket(rows, 5);
+        Assert.Equal(3, folded.Count);
+        var first = folded.Single(r => r.HostId == "a" && r.Minute == t);
+        Assert.Equal(12, first.Cpu, 6);          // 10..14
+        Assert.Equal(6, first.Mem, 6);
+        Assert.Equal(5, first.Step);
+        Assert.Equal(17, folded.Single(r => r.HostId == "a" && r.Minute == t.AddMinutes(5)).Cpu, 6);   // 15..19
+        Assert.Equal(50, folded.Single(r => r.HostId == "b").Cpu, 6);
+    }
+
+    [Fact]
+    public void A_folded_row_counts_as_many_minutes_as_it_covers()
+    {
+        var t = new DateTimeOffset(2026, 3, 9, 10, 0, 0, TimeSpan.Zero);
+        var folded = SampleMath.Bucket([Row("a", t, 10, step: 5), Row("a", t.AddMinutes(5), 40, step: 1)], 10);
+        var one = Assert.Single(folded);
+        Assert.Equal((5 * 10 + 40) / 6.0, one.Cpu, 6);
+        Assert.Equal(10, one.Step);
+    }
+
+    [Fact]
+    public void Folding_twice_gives_what_folding_once_gives()
+    {
+        var t = new DateTimeOffset(2026, 3, 9, 0, 0, 0, TimeSpan.Zero);
+        var minutes = Enumerable.Range(0, 120).Select(i => Row("a", t.AddMinutes(i), Math.Sin(i) * 20 + 30)).ToList();
+        var once = SampleMath.Bucket(minutes, 30);
+        var twice = SampleMath.Bucket(SampleMath.Bucket(minutes, 5), 30);
+        Assert.Equal(once.Select(r => r.Cpu), twice.Select(r => r.Cpu).ToList(), new Near());
+    }
+
+    sealed class Near : IEqualityComparer<double> { public bool Equals(double a, double b) => Math.Abs(a - b) < 1e-9; public int GetHashCode(double d) => 0; }
+
+    [Fact]
+    public void The_temperature_is_the_mean_of_the_rows_that_have_one_and_none_when_no_row_has()
+    {
+        var t = new DateTimeOffset(2026, 3, 9, 10, 0, 0, TimeSpan.Zero);
+        Assert.Equal(60, SampleMath.Bucket([Row("a", t, 1, temp: 50), Row("a", t.AddMinutes(1), 1), Row("a", t.AddMinutes(2), 1, temp: 70)], 5).Single().Temp);
+        Assert.Null(SampleMath.Bucket([Row("a", t, 1), Row("a", t.AddMinutes(1), 1)], 5).Single().Temp);
+    }
+
+    [Fact]
+    public void Nothing_in_nothing_out_and_the_order_is_by_time()
+    {
+        Assert.Empty(SampleMath.Bucket([], 5));
+        var t = new DateTimeOffset(2026, 3, 9, 10, 0, 0, TimeSpan.Zero);
+        var rows = SampleMath.Bucket([Row("a", t.AddMinutes(20), 1), Row("a", t, 2), Row("a", t.AddMinutes(10), 3)], 5);
+        Assert.Equal([t, t.AddMinutes(10), t.AddMinutes(20)], rows.Select(r => r.Minute));
+    }
+
+    [Fact]
+    public void Labels_are_in_the_zone_of_the_person_and_a_week_names_the_day()
+    {
+        var berlin = TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin");
+        var at = new DateTimeOffset(2026, 3, 9, 23, 30, 0, TimeSpan.Zero);          // 00:30 on the 10th in Berlin
+        Assert.Equal("00:30", SampleMath.Label(at, berlin, HistoryRange.Day, "de", false));
+        Assert.Equal("10.03. 00:30", SampleMath.Label(at, berlin, HistoryRange.Week, "de", false));
+        Assert.Equal("03/10 00:30", SampleMath.Label(at, berlin, HistoryRange.Week, "en", false));
+        Assert.Equal("10.03. 00:30", SampleMath.Label(at, berlin, HistoryRange.Hour, "de", true));
+    }
+
+    [Fact]
+    public void The_stand_in_machines_give_the_same_reading_for_a_minute_and_a_believable_course()
+    {
+        var m = Now.ToUnixTimeSeconds() / 60;
+        Assert.Equal(FakeHosts.SampleAt(FakeHosts.Heim, m), FakeHosts.SampleAt(FakeHosts.Heim, m));
+        Assert.Null(FakeHosts.SampleAt(FakeHosts.Win, m));
+        var day = Enumerable.Range(0, 1440).Select(i => FakeHosts.SampleAt(FakeHosts.Heim, m - i)!).ToList();
+        Assert.All(day, s => Assert.InRange(s.Cpu, 0.5, 100));
+        Assert.All(day, s => Assert.InRange(s.Mem, 1, 99));
+        Assert.True(day.Max(s => s.Cpu) - day.Min(s => s.Cpu) > 10, "the curve should move");
+        Assert.True(day.Select(s => s.Cpu).Distinct().Count() > 300, "the curve should not be flat or stepped");
+    }
+
+    // ---- against the table -------------------------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task The_sampler_keeps_the_minute_in_memory_writes_it_when_it_is_over_and_the_page_service_reads_it_back()
+    {
+        await using var kit = await AppKit.StartAsync(background: false);
+        var sampler = kit.App.Services.GetRequiredService<Sampler>();
+        var t = new DateTimeOffset(2026, 3, 10, 12, 0, 5, TimeSpan.Zero);
+
+        Assert.Equal(0, await sampler.TickAsync(t, default));
+        Assert.Equal(0, await sampler.TickAsync(t.AddSeconds(5), default));
+        Assert.Equal(2, sampler.LiveMinute(FakeHosts.Heim).Count);           // still in memory
+        Assert.Empty(sampler.LiveMinute(FakeHosts.Win));                       // a machine that is off has no reading
+        Assert.Equal(0, await kit.CountSamplesAsync());
+
+        Assert.Equal(3, await sampler.TickAsync(t.AddSeconds(60), default));  // the minute is over: one row for each of the three machines that are on
+        Assert.Equal(3, await kit.CountSamplesAsync());
+        Assert.Single(sampler.LiveMinute(FakeHosts.Heim));                     // the next minute has begun
+    }
+
+    [Fact]
+    public async Task Maintenance_folds_rows_older_than_a_day_deletes_rows_older_than_a_week_and_keeps_the_rest()
+    {
+        await using var kit = await AppKit.StartAsync(background: false);
+        var sampler = kit.App.Services.GetRequiredService<Sampler>();
+        var now = new DateTimeOffset(2026, 3, 10, 12, 34, 20, TimeSpan.Zero);
+        await kit.WriteSamplesAsync(
+        [
+            .. Enumerable.Range(0, 60).Select(i => Row("heim", new DateTimeOffset(2026, 3, 8, 10, 0, 0, TimeSpan.Zero).AddMinutes(i), 10 + i)),     // 2 days old: folded into 12 rows
+            .. Enumerable.Range(0, 60).Select(i => Row("heim", SampleMath.FloorTo(now.AddHours(-2), 1).AddMinutes(i), 20)),                   // 2 hours old: stay
+            Row("heim", now.AddDays(-8), 1, step: 5),                                                                                            // 8 days old: gone
+        ]);
+        var before = await kit.CountSamplesAsync();
+        Assert.Equal(121, before);
+
+        var (folded, deleted) = await sampler.MaintainAsync(now, default);
+        Assert.Equal(60, folded);
+        Assert.Equal(1, deleted);
+        Assert.Equal(12 + 60, await kit.CountSamplesAsync());
+        Assert.Equal(12, await kit.CountSamplesAsync("step = 5"));
+
+        Assert.Equal((0, 0), await sampler.MaintainAsync(now, default));       // a second round has nothing to do
+    }
+
+    [Fact]
+    public async Task The_page_shows_the_curve_of_a_range_from_the_table_and_a_sentence_when_there_is_too_little()
+    {
+        await using var kit = await AppKit.StartAsync(background: false);
+        var admin = await kit.AddPersonAsync("Test Admin", "admin");
+        var short1 = await (await kit.Client.SendAsync(kit.Get("/leistung?host=heim&range=24h", admin.Token))).Content.ReadAsStringAsync();
+        Assert.Contains("rk-later", short1);
+        Assert.DoesNotContain("<figure", short1);
+
+        var now = DateTimeOffset.UtcNow;
+        await kit.WriteSamplesAsync(Enumerable.Range(1, 90).Select(i => Row("heim", SampleMath.FloorTo(now.AddMinutes(-i), 1), 20 + i % 30)).ToList());
+        foreach (var range in new[] { "1h", "24h", "7d" })
+        {
+            var html = await (await kit.Client.SendAsync(kit.Get($"/leistung?host=heim&range={range}", admin.Token))).Content.ReadAsStringAsync();
+            Assert.Contains("<figure", html);
+            Assert.DoesNotContain("rk-later", html);
+        }
+    }
+}

@@ -28,7 +28,7 @@ internal sealed class AppKit : IAsyncDisposable
     /// <c>AppKit.StartAsync(background: false)</c> starts the app without them, so a test of a page or a service is not disturbed by work that nobody asked for. The base's own hosted services are not
     /// background work in this sense and always run. A service registered by its class (<c>AddHostedService&lt;T&gt;()</c>) or by a factory (<c>AddHostedService(sp =&gt; new T(...))</c>, found by the type the factory returns) can be named; a factory that returns the interface (<c>Func&lt;IServiceProvider, IHostedService&gt;</c>) hides its class, so it cannot.
     /// </summary>
-    private static readonly Type[] BackgroundWork = [];
+    private static readonly Type[] BackgroundWork = [typeof(Hosts.Sampler)];
 
     private static readonly string Key = Convert.ToBase64String(Enumerable.Repeat((byte)7, 32).ToArray());
     private const string Ip = "192.0.2.7";
@@ -92,6 +92,21 @@ internal sealed class AppKit : IAsyncDisposable
         var sessions = App.Services.GetRequiredService<SessionStore>();
         var user = await users.CreateAsync(name, "!no-password-matches-this", "made-up-secret", confirmed: true, [], [role], replacePending: false);
         return (user.Id, await sessions.CreateAsync(user.Id, Ip, "test agent"));
+    }
+
+    /// <summary>How many rows of the history table the test's schema holds, optionally with a condition.</summary>
+    public async Task<long> CountSamplesAsync(string? where = null)
+    {
+        await using var cmd = _data.CreateCommand("select count(*) from samples" + (where is null ? "" : " where " + where));
+        return (long)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    /// <summary>Writes rows into the history table through the app's own logic.</summary>
+    public async Task WriteSamplesAsync(IReadOnlyList<Rechner.Hosts.Sample> rows)
+    {
+        await using var tx = await Base.Data.SqlTx.BeginAsync(_data, default);
+        await Rechner.Hosts.SampleLog.Write(tx, rows, default);
+        await tx.CommitAsync(default);
     }
 
     /// <summary>Runs one statement of a script of this test project (a file next to the test binary) with the person's id as $1.</summary>
