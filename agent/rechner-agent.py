@@ -42,7 +42,7 @@ if sys.version_info < MIN_PYTHON:
 import argparse, base64, hashlib, hmac, http.client, http.server, json, logging, logging.handlers, os, queue, random, re, shutil, signal, socket, socketserver, ssl, stat, struct, subprocess, tempfile, threading, time
 import urllib.error, urllib.parse, urllib.request
 
-AGENT_VERSION = "0.14.0"     # der Server lehnt aeltere ab (AgentLinks.MinAgentVersion); ab 0.4.0 aktualisiert er sich auf Anweisung selbst; ab 0.5.0 gibt es den Host-Modus; ab 0.6.0 Schreib-Aktionen; ab 0.7.0 beantwortet auch der Desktop-Agent die Host-Anfragen (hello: caps desktop/host); ab 0.8.0 Dateien als root (Wort files-root, /v1/host/files/*); ab 0.9.1 erkennt der Agent eine tote Verbindung in rund 10 s (Ping alle 5 s, Frist 10 s, hello: hb) und verbindet mit zufaellig gestreutem Abstand neu; ab 0.10.0 nennt /v1/apps je Programm die Fensterklasse (wmclass) fuer den Dock; ab 0.11.0 nennt sysinfo die Temperatur echter CPU- und Board-Sensoren (temps); ab 0.12.0 nennt /v1/windows den Arbeitsbereich ohne Panels (workarea), damit JulOS die Leiste aus dem Bild schneidet; ab 0.14.0 heisst der Agent rechner-agent (Pfade /etc/rechner-agent, Dienst rechner-agent; das Link-Protokoll ist unveraendert); ab 0.13.0 nennt /v1/apps je Programm die Kategorien der .desktop-Datei (categories) fuer das Startmenue
+AGENT_VERSION = "0.14.0"     # der Server lehnt aeltere ab (AgentLinks.MinAgentVersion); ab 0.4.0 aktualisiert er sich auf Anweisung selbst; ab 0.5.0 gibt es den Host-Modus; ab 0.6.0 Schreib-Aktionen; ab 0.7.0 beantwortet auch der Desktop-Agent die Host-Anfragen (hello: caps desktop/host); ab 0.8.0 Dateien als root (Wort files-root, /v1/host/files/*); ab 0.9.1 erkennt der Agent eine tote Verbindung in rund 10 s (Ping alle 5 s, Frist 10 s, hello: hb) und verbindet mit zufaellig gestreutem Abstand neu; ab 0.10.0 nennt /v1/apps je Programm die Fensterklasse (wmclass) fuer den Dock; ab 0.11.0 nennt sysinfo die Temperatur echter CPU- und Board-Sensoren (temps); ab 0.12.0 nennt /v1/windows den Arbeitsbereich ohne Panels (workarea), damit JulOS die Leiste aus dem Bild schneidet; ab 0.14.0 gibt es /v1/host/processes und cpuPercent/cpuCores in sysinfo; der Agent heisst jetzt rechner-agent (Pfade /etc/rechner-agent, Dienst rechner-agent; das Link-Protokoll ist unveraendert); ab 0.13.0 nennt /v1/apps je Programm die Kategorien der .desktop-Datei (categories) fuer das Startmenue
 API_VERSION = 1
 PLATFORM = "linux-x11"         # im Host-Modus "linux-host" (HOST_PLATFORM)
 HOST_PLATFORM = "linux-host"
@@ -1074,6 +1074,12 @@ def read_temps(sysfs="/sys", virt_kind="none", listdir=os.listdir):
     return out[:8]
 
 
+def cpu_fields(proc="/proc"):
+    """Seit 0.14.0: cpuPercent (alle Kerne) und cpuCores (Prozent je Kern); fehlen, wenn /proc/stat nichts hergibt."""
+    r = read_core_percents(proc)
+    return {"cpuPercent": r["total"], "cpuCores": r["cores"]} if r else {}
+
+
 def collect_sysinfo(proc="/proc", etc="/etc", var_run="/var/run", statvfs=os.statvfs, exists=os.path.exists):
     osr = read_os_release(os.path.join(etc, "os-release"))
     un = os.uname()
@@ -1086,13 +1092,163 @@ def collect_sysinfo(proc="/proc", etc="/etc", var_run="/var/run", statvfs=os.sta
         "hostname": clean(socket.gethostname(), 64),
         "os": clean(osr.get("PRETTY_NAME") or osr.get("NAME"), 64), "osId": clean(osr.get("ID"), 24), "osVersion": clean(osr.get("VERSION_ID"), 24),
         "kernel": clean(un.release, 64), "arch": clean(un.machine, 16),
-        "uptimeSeconds": read_uptime(proc), "load": read_load(proc), "cpuCount": os.cpu_count() or 0,
+        "uptimeSeconds": read_uptime(proc), "load": read_load(proc), "cpuCount": os.cpu_count() or 0, **cpu_fields(proc),
         "memory": read_meminfo(proc), "disks": read_disks(proc, statvfs), "addresses": read_addresses(proc), "network": read_netdev(proc),
         "health": health_snapshot(),
         "rebootRequired": reboot, "rebootPackages": pkgs, "newKernel": new_kernel,
         "virt": virt, "proxmox": detect_proxmox(exists), "temps": read_temps(virt_kind=virt["kind"]),
         "collectedAt": int(time.time()),
     }
+
+
+# ---- Prozesse und CPU je Kern (seit 0.14.0; nur lesen, nur /proc, kein Wort noetig)
+MAX_PROCESSES = 800          # die Antwort bleibt unter 450 kB (der Server nimmt 600 kB)
+MAX_PROCESS_BODY = 450 * 1024
+MAX_CORES = 256
+PROC_CMD_LIMIT = 200
+PROC_WINDOW = 0.4            # Sekunden zwischen den zwei Messungen fuer cpu
+CORE_MIN_AGE, CORE_MAX_AGE = 0.5, 120.0     # eine fruehere Messung gilt als Fenster der Kernwerte, wenn sie so alt ist; sonst wird kurz gemessen
+CORE_FRESH_WINDOW = 0.25
+
+
+def read_cpu_times(proc="/proc"):
+    """/proc/stat: {'cpu': (busy, total), 'cpu0': (busy, total), ...} in Ticks; busy = total ohne idle und iowait."""
+    out = {}
+    for line in read_text(os.path.join(proc, "stat"), 262144).splitlines():
+        m = re.match(r"^(cpu\d*)\s+(.*)$", line)
+        if not m:
+            continue
+        try:
+            v = [int(x) for x in m.group(2).split()[:10]]
+        except ValueError:
+            continue
+        if len(v) < 4:
+            continue
+        total = sum(v[:8])                 # user nice system idle iowait irq softirq steal (guest steckt schon in user)
+        idle = v[3] + (v[4] if len(v) > 4 else 0)
+        out[m.group(1)] = (total - idle, total)
+        if len(out) > MAX_CORES + 1:
+            break
+    return out
+
+
+def cpu_percent(before, after):
+    """Prozent (0 bis 100, eine Nachkommastelle) zwischen zwei Messungen (busy, total); 0.0 ohne Fortschritt."""
+    db, dt = after[0] - before[0], after[1] - before[1]
+    if dt <= 0 or db < 0:
+        return 0.0
+    return round(min(100.0, 100.0 * db / dt), 1)
+
+
+_core_last = {"at": 0.0, "times": None}
+_core_lock = threading.Lock()
+
+
+def read_core_percents(proc="/proc", sleep=time.sleep, now=time.monotonic):
+    """{'total': %, 'cores': [% je Kern]} ueber ein kurzes Fenster. Die Messung des letzten Aufrufs dient als Anfang, wenn sie 0,5 bis 120 s alt ist (der Server fragt regelmaessig);
+    sonst wird 0,25 s gewartet. None, wenn /proc/stat nichts hergibt (kein Linux)."""
+    with _core_lock:
+        t0 = now()
+        first = _core_last["times"] if _core_last["times"] is not None and CORE_MIN_AGE <= t0 - _core_last["at"] <= CORE_MAX_AGE else None
+        if first is None:
+            first = read_cpu_times(proc)
+            if not first:
+                return None
+            sleep(CORE_FRESH_WINDOW)
+        second = read_cpu_times(proc)
+        _core_last["at"], _core_last["times"] = now(), second
+    if "cpu" not in second or "cpu" not in first:
+        return None
+    cores = sorted((int(k[3:]), k) for k in second if k != "cpu")
+    return {"total": cpu_percent(first["cpu"], second["cpu"]), "cores": [cpu_percent(first.get(k, second[k]), second[k]) for _, k in cores][:MAX_CORES]}
+
+
+def parse_proc_stat(text):
+    """Eine Zeile /proc/<pid>/stat: der Name steht in Klammern und darf Leerzeichen und Klammern enthalten, darum ab der LETZTEN ')'.
+    Gibt dict(name, state, ppid, ticks (utime+stime), nice, threads, start (Ticks nach dem Start), rss (Seiten)) oder None."""
+    i, j = text.find("("), text.rfind(")")
+    if i < 0 or j < i:
+        return None
+    f = text[j + 1:].split()
+    if len(f) < 22:
+        return None
+    try:
+        return {"name": text[i + 1:j], "state": f[0], "ppid": int(f[1]), "ticks": int(f[11]) + int(f[12]), "nice": int(f[16]), "threads": int(f[17]),
+                "start": int(f[19]), "rss": int(f[21])}
+    except ValueError:
+        return None
+
+
+def parse_uid(status_text):
+    m = re.search(r"^Uid:\s+(\d+)", status_text, re.M)
+    return int(m.group(1)) if m else None
+
+
+def user_name(uid, cache={}):
+    if uid is None:
+        return ""
+    if uid not in cache:
+        try:
+            import pwd
+            cache[uid] = pwd.getpwuid(uid).pw_name
+        except (ImportError, KeyError, OverflowError):
+            cache[uid] = str(uid)
+        if len(cache) > 512:
+            cache.clear()
+    return cache[uid]
+
+
+def read_proc_table(proc="/proc"):
+    """{pid: record} aller Prozesse, die gerade lesbar sind (ein beendeter oder fremder wird uebersprungen)."""
+    out = {}
+    try:
+        entries = [e for e in os.listdir(proc) if e.isdigit()]
+    except OSError:
+        return out
+    for e in entries[:20000]:
+        d = os.path.join(proc, e)
+        rec = parse_proc_stat(read_text(os.path.join(d, "stat"), 4096))
+        if not rec:
+            continue
+        rec["pid"] = int(e)
+        rec["uid"] = parse_uid(read_text(os.path.join(d, "status"), 8192))
+        raw = read_text(os.path.join(d, "cmdline"), 4096)
+        rec["cmd"] = clean(raw.replace("\0", " "), PROC_CMD_LIMIT)
+        out[rec["pid"]] = rec
+    return out
+
+
+def collect_processes(proc="/proc", sleep=time.sleep, clk=None, page=None, names=user_name, limit=MAX_PROCESSES):
+    """GET /v1/host/processes: {processes: [{pid, ppid, name, user, state, cpu, rss, threads, start, nice, cmd}], count, truncated, windowMs}.
+    cpu: Prozent eines Kerns ueber das Fenster zwischen zwei Messungen (ein Prozess, der nur in der zweiten vorkommt, hat 0); rss in Bytes; start in Sekunden seit 1970;
+    cmd hoechstens 200 Zeichen. Hoechstens `limit` Prozesse (die mit der meisten CPU, dann dem meisten Speicher); die Antwort bleibt unter MAX_PROCESS_BODY."""
+    if not os.path.isdir(proc) or not os.path.exists(os.path.join(proc, "stat")):
+        return 404, {"error": "unsupported"}
+    clk = clk or os.sysconf("SC_CLK_TCK") or 100
+    page = page or os.sysconf("SC_PAGE_SIZE") or 4096
+    t0 = time.monotonic()
+    first = read_proc_table(proc)
+    sleep(PROC_WINDOW)
+    second = read_proc_table(proc)
+    elapsed = max(time.monotonic() - t0, 0.05) if sleep is time.sleep else PROC_WINDOW
+    btime = 0
+    m = re.search(r"^btime\s+(\d+)", read_text(os.path.join(proc, "stat"), 262144), re.M)
+    if m:
+        btime = int(m.group(1))
+    rows = []
+    for pid, r in second.items():
+        before = first.get(pid)
+        delta = r["ticks"] - before["ticks"] if before and before["start"] == r["start"] else 0
+        cpu = round(max(0.0, delta / float(clk) / elapsed * 100.0), 1)
+        rows.append({"pid": pid, "ppid": max(r["ppid"], 0), "name": clean(r["name"], 64), "user": clean(names(r["uid"]), 32),
+                     "state": r["state"][:1] if r["state"][:1].isalpha() else "?", "cpu": min(cpu, 100.0 * 4096), "rss": max(r["rss"], 0) * page,
+                     "threads": max(r["threads"], 0), "start": btime + r["start"] // clk if btime else 0, "nice": max(-100, min(100, r["nice"])), "cmd": r["cmd"]})
+    rows.sort(key=lambda x: (-x["cpu"], -x["rss"], x["pid"]))
+    total = len(rows)
+    rows = rows[:max(1, min(int(limit), MAX_PROCESSES))]
+    while len(rows) > 1 and len(json.dumps(rows)) > MAX_PROCESS_BODY:
+        rows = rows[:len(rows) * 3 // 4]
+    return 200, {"processes": rows, "count": total, "truncated": len(rows) < total, "windowMs": int(PROC_WINDOW * 1000), "collectedAt": int(time.time())}
 
 
 # ---- Updates (apt; dnf, apk und pacman nur das Einfachste)
@@ -1341,6 +1497,7 @@ HOST_READS = {          # Pfad -> (Faehigkeit, Funktion); die Funktionen werden 
     "/v1/host/updates": ("updates", lambda: collect_updates()),
     "/v1/host/services": ("services", lambda: collect_services()),
     "/v1/host/docker": ("docker", lambda: collect_docker()),
+    "/v1/host/processes": ("sysinfo", lambda: collect_processes()),      # seit 0.14.0; hinter derselben Faehigkeit wie sysinfo (kein neues Wort im hello), nur lesen
 }
 
 

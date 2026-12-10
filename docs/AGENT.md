@@ -39,5 +39,5 @@ Run `install-agent.sh` on a machine that has the JulOS agent; no new code is nee
 - `--dry-run` shows every step. Not covered by tests: the real run (needs root and systemd).
 
 ## Reading what the machine runs (0.14.0)
-- `GET /v1/host/processes`: `{processes:[{pid, ppid, name, user, state, cpu, rss, threads, start, nice, cmd}], count, truncated, window_ms}` from `/proc`. `cpu` is percent of one core over a short window of two readings (about 0.4 s); `rss` in bytes; `start` is seconds since the epoch; `cmd` is capped at 200 characters; at most 800 processes (the busiest by CPU, then by memory). Read only: no permission word. Process actions are not part of this version (V1.1, a new word `processes`).
-- `GET /v1/host/sysinfo` carries `cores_pct`: percent per core over the same kind of window.
+- `GET /v1/host/processes`: `{processes:[{pid, ppid, name, user, state, cpu, rss, threads, start, nice, cmd}], count, truncated, windowMs}` from `/proc`. `cpu` is percent of one core over a short window of two readings (about 0.4 s); `rss` in bytes; `start` is seconds since the epoch; `cmd` is capped at 200 characters; at most 800 processes (the busiest by CPU, then by memory). Read only: no permission word. Process actions are not part of this version (V1.1, a new word `processes`).
+- `GET /v1/host/sysinfo` carries `cpuCores` (and `cpuPercent` for all cores): percent per core over the same kind of window.
