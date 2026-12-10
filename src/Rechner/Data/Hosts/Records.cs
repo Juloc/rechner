@@ -65,3 +65,9 @@ public sealed record HostUpdates(string HostId, string Name, HostState State, Co
 public sealed record AttentionItem(string Kind, bool Danger, string Icon, string Host, string Subject, int N, int M, string Href, string ActionKey);
 
 public sealed record OverviewData(IReadOnlyList<HostSummary> Hosts, IReadOnlyList<AttentionItem> Must, IReadOnlyList<AttentionItem> Risky, int LastCopyHour);
+
+/// <summary>
+/// One reading of a machine for the history: the minute it stands for (UTC, whole minute), how many minutes the row covers (1 = one minute, 5 = a folded row), the loads in per cent, the rates in MB/s, and the temperature when the machine has a sensor.
+/// Disk and network are the machine's total.
+/// </summary>
+public sealed record Sample(string HostId, DateTimeOffset Minute, int Step, double Cpu, double Mem, double DiskRead, double DiskWrite, double NetIn, double NetOut, double? Temp);
