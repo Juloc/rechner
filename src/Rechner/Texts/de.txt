@@ -345,3 +345,5 @@ attn.memhigh.t = {host}: Arbeitsspeicher zu {n} % belegt
 attn.memhigh.d = Wird er knapp, wird der Rechner langsam oder beendet Prozesse.
 attn.down.t = {host} meldet sich nicht
 attn.down.d = Der Agent ist nicht verbunden oder fehlt.
+problem.agentdenies = Der Agent erlaubt das nicht
+problem.agentdenies_text = Der Agent auf diesem Rechner lehnt diese Anfrage ab. Was er erlaubt, steht in seiner Erlaubnisdatei auf dem Rechner (für die Dienste das Wort services); Rechner ändert sie nie.

@@ -26,11 +26,10 @@ public static class ProblemView
         _ => "alert",
     };
 
-    /// <summary>True for a problem that is about JulOS and its connection, not about one machine: the page has no machine bar then.</summary>
-    public static bool AboutJulos(HostProblem p) => p is HostProblem.NoJulos or HostProblem.NoHosts or HostProblem.NoPerson or HostProblem.NotPermitted or HostProblem.Away;
-
-    public static IComponent For(HostProblem p)
+    /// <summary>The words of a problem of one machine's reading: the agent's own refusal (its permission file) is not JulOS's and has no button to the connection.</summary>
+    public static IComponent For(HostProblem p, bool ofMachine)
     {
+        if (ofMachine && p == HostProblem.NotPermitted) return new Card(null, new EmptyState("lock", "problem.agentdenies", "problem.agentdenies_text"));
         var word = Word(p);
         var action = p is HostProblem.NoJulos or HostProblem.NoPerson or HostProblem.NotPermitted ? "/settings/connections" : null;
         return new Card(null, new EmptyState(IconOf(p), "problem." + word, "problem." + word + "_text", action, action is null ? null : "problem.action_connection", "globe"));

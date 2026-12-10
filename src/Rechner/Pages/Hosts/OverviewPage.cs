@@ -65,7 +65,7 @@ public sealed class OverviewPage(ReadOverview read) : Page
     public override void Define(PageBody page)
     {
         page.Title("overview.title").Sub("overview.sub");
-        if (_data.Problem != HostProblem.None) { page.Add(ProblemView.For(_data.Problem)); return; }
+        if (_data.Problem != HostProblem.None) { page.Add(ProblemView.For(_data.Problem, false)); return; }
         page.Add(new MachineBar(new Machines(_data.Hosts, null), "/"));
         page.Add(new El(Tag.H2, new T("overview.how")).Class("sec"));
         page.Add(Tiles());

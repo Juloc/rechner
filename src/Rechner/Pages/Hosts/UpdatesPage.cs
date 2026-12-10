@@ -68,8 +68,8 @@ public sealed class UpdatesPage(ReadUpdates read) : Page
     public override void Define(PageBody page)
     {
         page.Title("upd.title").Sub("upd.sub");
-        if (!ProblemView.AboutJulos(_list.Machines.Problem)) page.Add(new MachineBar(_list.Machines, "/updates"));
-        if (_list.Machines.Failed) { page.Add(ProblemView.For(_list.Machines.Problem)); return; }
+        if (_list.Machines.All.Count > 0) page.Add(new MachineBar(_list.Machines, "/updates"));
+        if (_list.Machines.Failed) { page.Add(ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null)); return; }
         var groups = _list.Hosts.Select(h => new TableGroup<UpdateRow>(h.Name, h.Packages.Select(p => new UpdateRow(h.HostId, h.Name, h.Copy, p)).ToList())
         {
             Count = h.Packages.Count,

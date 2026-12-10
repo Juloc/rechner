@@ -172,7 +172,9 @@ public sealed class JulosPagesTests : IAsyncLifetime
     public async Task An_agent_that_does_not_allow_the_services_is_not_permitted_there_only()
     {
         _julos.SetAgent(FakeJulos.Heim, "/v1/host/units", 403, """{"error":"not_permitted","need":"services"}""");
-        Assert.Contains("Not permitted", await Page("/dienste?host=" + FakeJulos.Heim));
+        var services = await Page("/dienste?host=" + FakeJulos.Heim);
+        Assert.Contains("The agent does not allow this", services);
+        Assert.DoesNotContain("/settings/connections", services);            // the agent's own refusal is not a matter of the connection to JulOS
         Assert.Contains("backup-job", await Page("/prozesse?host=" + FakeJulos.Heim));
     }
 

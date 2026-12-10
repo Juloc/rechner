@@ -95,8 +95,8 @@ public sealed class ProcessesPage(ReadProcesses read) : Page
     public override void Define(PageBody page)
     {
         page.Title("proc.title").Sub("proc.sub");
-        if (!ProblemView.AboutJulos(_list.Machines.Problem)) page.Add(new MachineBar(_list.Machines, "/prozesse"));
-        if (_list.Machines.Failed) { page.Add(ProblemView.For(_list.Machines.Problem)); return; }
+        if (_list.Machines.All.Count > 0) page.Add(new MachineBar(_list.Machines, "/prozesse"));
+        if (_list.Machines.Failed) { page.Add(ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null)); return; }
         var host = _list.Machines.Selected!;
         var index = HostIndex(host);
         IReadOnlyList<ProcessInfo> rows = _list.Rows;

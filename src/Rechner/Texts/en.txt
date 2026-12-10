@@ -345,3 +345,5 @@ attn.memhigh.t = {host}: memory {n} % in use
 attn.memhigh.d = When it runs short, the machine gets slow or ends processes.
 attn.down.t = {host} is not reporting
 attn.down.d = The agent is not connected or missing.
+problem.agentdenies = The agent does not allow this
+problem.agentdenies_text = The agent on this machine refuses this request. What it allows is in its permission file on the machine (for the services the word services); Rechner never changes it.

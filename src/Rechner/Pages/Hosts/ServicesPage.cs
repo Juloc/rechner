@@ -47,8 +47,8 @@ public sealed class ServicesPage(ReadServices read) : Page
     public override void Define(PageBody page)
     {
         page.Title("svc.title").Sub("svc.sub");
-        if (!ProblemView.AboutJulos(_list.Machines.Problem)) page.Add(new MachineBar(_list.Machines, "/dienste"));
-        if (_list.Machines.Failed) { page.Add(ProblemView.For(_list.Machines.Problem)); return; }
+        if (_list.Machines.All.Count > 0) page.Add(new MachineBar(_list.Machines, "/dienste"));
+        if (_list.Machines.Failed) { page.Add(ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null)); return; }
         var host = _list.Machines.Selected!;
         IComponent empty = host.Online ? new EmptyState(Ic.Search, "svc.none", "svc.none_text") : new EmptyState("power", "host.is_off", "host.is_off_text");
         page.Add(new Table<MachineService>(_list.Rows, Columns, "svc.none")

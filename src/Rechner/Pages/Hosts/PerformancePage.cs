@@ -94,8 +94,8 @@ public sealed class PerformancePage(ReadPerformance read) : Page
     public override void Define(PageBody page)
     {
         page.Title("perf.title").Sub("perf.sub");
-        if (!ProblemView.AboutJulos(_view.Machines.Problem)) page.Add(new MachineBar(_view.Machines, "/leistung"));
-        if (_view.Machines.Failed || _view.Data is null) { page.Add(ProblemView.For(_view.Machines.Problem is HostProblem.None ? HostProblem.Unreadable : _view.Machines.Problem)); return; }
+        if (_view.Machines.All.Count > 0) page.Add(new MachineBar(_view.Machines, "/leistung"));
+        if (_view.Machines.Failed || _view.Data is null) { page.Add(ProblemView.For(_view.Machines.Problem is HostProblem.None ? HostProblem.Unreadable : _view.Machines.Problem, _view.Machines.Selected is not null)); return; }
         var data = _view.Data;
         if (!data.Host.Online) { page.Add(new Card(null, new EmptyState("power", "host.is_off", "host.is_off_text"))); return; }
         page.Add(new PerfTiles(data, _tile, "/leistung"));

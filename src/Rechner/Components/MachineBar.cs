@@ -40,7 +40,7 @@ public sealed class MachineBar(Machines machines, string path) : IComponent
             Item(ref h, "mb.count", ("on", on.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("off", (machines.All.Count - on).ToString(System.Globalization.CultureInfo.InvariantCulture)));
         }
         h.Open(Tag.Span); h.Class("grow"u8); h.Close(Tag.Span);
-        h.Open(Tag.Span); h.Class("mb-live"u8); h.Open(Tag.I); h.Close(Tag.I); h.T("mb.live"); h.Close(Tag.Span);
+        if (machines.Selected is not { Problem: not HostProblem.None }) { h.Open(Tag.Span); h.Class("mb-live"u8); h.Open(Tag.I); h.Close(Tag.I); h.T("mb.live"); h.Close(Tag.Span); }
         if (machines.Selected is { Online: true })
         {
             h.Open(Tag.Span); h.Class("mb-ic"u8);

@@ -183,6 +183,13 @@ public sealed class JulosHosts : IHostSource, IDisposable
     private async Task<Snapshot> Build(CancellationToken ct)
     {
         var now = _time.GetUtcNow();
+        _round = [];
+        try { return await BuildRound(now, ct); }
+        finally { _warned = _round; }
+    }
+
+    private async Task<Snapshot> BuildRound(DateTimeOffset now, CancellationToken ct)
+    {
         var (door, sub, problem) = await Connection(ct);
         if (door is null || sub is null) return new(now, problem, []);
         var list = await Send(door, sub, HttpMethod.Get, "/api/hosts/v1", null, TimeSpan.FromSeconds(10), ct);
@@ -216,8 +223,15 @@ public sealed class JulosHosts : IHostSource, IDisposable
         return new(now, HostProblem.None, final);
     }
 
-    private void Warn(HostProblem problem, int? machine = null) =>
-        _log.LogWarning("JulOS machines: {Problem}{Machine}", problem, machine is { } n ? " (machine " + (n + 1).ToString(CultureInfo.InvariantCulture) + ")" : "");
+    private HashSet<string> _warned = [], _round = [];
+
+    /// <summary>Says a problem once while it lasts (a page asks every few seconds): a word of the problem and the number of the machine in the list, nothing else.</summary>
+    private void Warn(HostProblem problem, int? machine = null)
+    {
+        var text = problem + (machine is { } n ? " (machine " + (n + 1).ToString(CultureInfo.InvariantCulture) + ")" : "");
+        _round.Add(text);
+        if (!_warned.Contains(text)) _log.LogWarning("JulOS machines: {Problem}", text);
+    }
 
     private void Push(string host, string key, double value)
     {
