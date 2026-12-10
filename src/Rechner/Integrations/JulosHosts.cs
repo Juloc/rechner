@@ -72,7 +72,7 @@ public sealed class JulosHosts : IHostSource, IDisposable
     // ---- the calls to JulOS ----------------------------------------------------------------------------------------------------------------------
 
     /// <summary>http only to this machine or an address inside a private network, https anywhere (the same rule as the base's for a hub address). The key never goes to anything else.</summary>
-    internal static bool UrlOk(Uri uri)
+    public static bool UrlOk(Uri uri)
     {
         if (uri.UserInfo.Length > 0 || uri.Fragment.Length > 0) return false;
         if (uri.Scheme == Uri.UriSchemeHttps) return true;
@@ -429,7 +429,7 @@ public sealed class JulosHosts : IHostSource, IDisposable
             tiles.Add(new("temp", Metric.Temperature, null, hot, 0, 0, hot >= 75, Series(hostId, "temp")));
             facts["temp"] = [new("fact.temp", FactKind.Celsius, hot, Big: true)];
         }
-        var cores = s.CpuCores.Select((p, i) => new CoreLoad(i + 1, Math.Round(p, 0), Series(hostId, "core" + i))).ToList();
+        var cores = s.CpuCores.Select((p, i) => new CoreLoad(i + 1, Math.Round(p, 0, MidpointRounding.AwayFromZero), Series(hostId, "core" + i))).ToList();
         var top = procs.OrderByDescending(p => p.Cpu).ThenBy(p => p.Name).Take(5).Select(p => new Consumer(p.Name, p.Pid, p.Cpu)).ToList();
         return new(host, tiles, cores, top, facts);
     }

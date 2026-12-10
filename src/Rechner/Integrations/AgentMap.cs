@@ -141,7 +141,7 @@ public static class AgentMap
     {
         if (parent is null || r.Pid == 1 || r.Ppid == 2) return new(OriginKind.System, "");
         if (r.Name.StartsWith("containerd-shim", StringComparison.Ordinal)) return new(OriginKind.Container, ContainerId(r.Cmd));
-        if (r.Name is "cron" or "CRON" or "crond") return parent.Pid == 1 ? new(OriginKind.Service, r.Name) : new(OriginKind.Schedule, "cron");
+        if (parent.Name is "cron" or "CRON" or "crond") return new(OriginKind.Schedule, "cron");
         if (parent.Name.StartsWith("sshd", StringComparison.Ordinal) && r.User != "root") return new(OriginKind.User, r.User);
         if (parent.Pid == 1) return new(OriginKind.Service, r.Name);
         return inherited;
