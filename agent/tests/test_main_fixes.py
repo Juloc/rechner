@@ -209,5 +209,59 @@ class PermissionWolTests(unittest.TestCase):
             agent.parse_permissions("wol bad\n")
 
 
+class PermissionFileTests(unittest.TestCase):
+    """C7: die Rechte-Datei wird einmal geoeffnet (ohne Link), geprueft wird dieser Deskriptor, gelesen wird aus ihm."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.path = os.path.join(self.dir, "permissions")
+        self.me = (os.getuid(),)
+
+    def put(self, text, mode=0o644, path=None):
+        with open(path or self.path, "w") as f:
+            f.write(text)
+        os.chmod(path or self.path, mode)
+
+    def test_a_good_file_is_read_and_no_descriptor_is_left_open(self):
+        self.put("updates\nlogs\n")
+        before = len(os.listdir("/proc/self/fd"))
+        self.assertEqual(agent.read_permission_text(self.path, self.me), "updates\nlogs\n")
+        self.assertEqual(agent.read_permission_text(self.path, (os.getuid() + 1,)), "")
+        self.assertEqual(len(os.listdir("/proc/self/fd")), before)
+
+    def test_a_link_is_never_followed_even_to_a_good_file(self):
+        real = os.path.join(self.dir, "real")
+        self.put("updates\n", path=real)
+        os.symlink(real, self.path)
+        self.assertEqual(agent.read_permission_text(self.path, self.me), "")
+
+    def test_only_the_descriptor_is_checked_there_is_no_second_look_at_the_name(self):
+        self.put("updates\n")
+        with mock.patch.object(agent.os, "stat", side_effect=AssertionError("os.stat")), mock.patch.object(agent, "read_text", side_effect=AssertionError("read_text")):
+            self.assertEqual(agent.read_permission_text(self.path, self.me), "updates\n")
+
+    def test_the_checks_apply_to_the_opened_file(self):
+        self.put("updates\n", 0o664)
+        self.assertEqual(agent.read_permission_text(self.path, self.me), "")             # fuer die Gruppe beschreibbar
+        os.chmod(self.path, 0o644)
+        self.assertEqual(agent.read_permission_text(self.path, self.me), "updates\n")
+
+    def test_a_fifo_and_a_directory_are_refused_without_waiting(self):
+        fifo = os.path.join(self.dir, "fifo")
+        os.mkfifo(fifo)
+        result = []
+        t = threading.Thread(target=lambda: result.append(agent.read_permission_text(fifo, self.me)), daemon=True)
+        t.start()
+        t.join(5)
+        self.assertEqual(result, [""])
+        self.assertEqual(agent.read_permission_text(self.dir, self.me), "")
+
+    def test_no_file_and_a_long_file(self):
+        self.assertEqual(agent.read_permission_text(self.path, self.me), "")
+        self.put("# " + "x" * 6000 + "\n")
+        self.assertEqual(len(agent.read_permission_text(self.path, self.me)), 4096)
+
+
 if __name__ == "__main__":
     unittest.main()

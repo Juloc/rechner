@@ -657,13 +657,20 @@ def read_permission_text(path=None, trusted_uids=(0,)):
     der Agent selbst (eigener Benutzer) kann sich so keine Rechte geben. Sonst ''."""
     path = path or PERMISSIONS_FILE
     try:
-        st = os.stat(path)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))      # einmal oeffnen, kein Link, kein Warten auf eine FIFO
     except OSError:
         return ""
-    if st.st_uid not in trusted_uids or st.st_mode & 0o022 or not stat.S_ISREG(st.st_mode):
-        log.warning("Rechte-Datei %s ignoriert: sie muss root gehoeren und darf nur root beschreibbar sein.", path)
+    try:
+        st = os.fstat(fd)                                  # Besitzer und Rechte dieser geoeffneten Datei, nicht eines Namens, der inzwischen woanders hinzeigt
+        if st.st_uid not in trusted_uids or st.st_mode & 0o022 or not stat.S_ISREG(st.st_mode):
+            log.warning("Rechte-Datei %s ignoriert: sie muss root gehoeren und darf nur root beschreibbar sein.", path)
+            return ""
+        with os.fdopen(fd, "r", encoding="utf-8", errors="replace", closefd=False) as f:
+            return f.read(4096)
+    except OSError:
         return ""
-    return read_text(path, 4096)
+    finally:
+        os.close(fd)
 
 
 def read_permissions(path=None, trusted_uids=(0,)):
