@@ -42,9 +42,12 @@ public static class SampleMath
 
     public static DateTimeOffset DeleteCutoff(DateTimeOffset now) => now - KeepAll;
 
+    /// <summary>The minutes a row weighs: what it really holds, or its step when that is not told.</summary>
+    public static int Covered(Sample row) => row.Minutes > 0 ? row.Minutes : row.Step;
+
     /// <summary>
-    /// Folds rows into buckets of <paramref name="minutes"/> minutes, per machine, oldest first. A value is the mean of its rows weighted by the minutes each row covers (a 5-minute row counts five times a minute row);
-    /// the temperature is the mean of the rows that have one, none when no row has. The result covers as many minutes as the widest row or the bucket, whichever is more.
+    /// Folds rows into buckets of <paramref name="minutes"/> minutes, per machine, oldest first. A value is the mean of its rows weighted by the minutes each row covers (a 5-minute row of five minutes counts five times a minute row, one of three minutes three times);
+    /// the temperature is the mean of the rows that have one, none when no row has. The step of the result is the widest row or the bucket, whichever is more; its <c>Minutes</c> are the minutes the rows really hold (at most the step), so a partial bucket stays partial when it is folded again.
     /// </summary>
     public static List<Sample> Bucket(IEnumerable<Sample> rows, int minutes)
     {
@@ -55,12 +58,12 @@ public static class SampleMath
             var step = minutes;
             foreach (var r in group)
             {
-                double w = r.Step;
+                double w = Covered(r);
                 weight += w; cpu += w * r.Cpu; mem += w * r.Mem; read += w * r.DiskRead; write += w * r.DiskWrite; input += w * r.NetIn; output += w * r.NetOut;
                 if (r.Temp is { } t) { temp += w * t; tempWeight += w; }
                 step = Math.Max(step, r.Step);
             }
-            result.Add(new(group.Key.HostId, group.Key.Start, step, cpu / weight, mem / weight, read / weight, write / weight, input / weight, output / weight, tempWeight > 0 ? temp / tempWeight : null));
+            result.Add(new(group.Key.HostId, group.Key.Start, step, cpu / weight, mem / weight, read / weight, write / weight, input / weight, output / weight, tempWeight > 0 ? temp / tempWeight : null, Math.Clamp((int)Math.Round(weight), 1, step)));
         }
         return result;
     }

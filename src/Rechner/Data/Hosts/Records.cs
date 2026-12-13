@@ -102,6 +102,6 @@ public sealed record OverviewData(IReadOnlyList<HostSummary> Hosts, IReadOnlyLis
 
 /// <summary>
 /// One reading of a machine for the history: the minute it stands for (UTC, whole minute), how many minutes the row covers (1 = one minute, 5 = a folded row), the loads in per cent, the rates in MB/s, and the temperature when the machine has a sensor.
-/// Disk and network are the machine's total.
+/// Disk and network are the machine's total. <c>Minutes</c> is how many minutes the row really holds (a folded row may hold fewer than its step); 0 means "as many as the step" (<see cref="SampleMath.Covered"/>).
 /// </summary>
-public sealed record Sample(string HostId, DateTimeOffset Minute, int Step, double Cpu, double Mem, double DiskRead, double DiskWrite, double NetIn, double NetOut, double? Temp);
+public sealed record Sample(string HostId, DateTimeOffset Minute, int Step, double Cpu, double Mem, double DiskRead, double DiskWrite, double NetIn, double NetOut, double? Temp, int Minutes = 0);

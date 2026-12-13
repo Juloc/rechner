@@ -7,7 +7,7 @@ namespace Rechner.Hosts;
 /// </summary>
 public static class SampleLog
 {
-    private const string Columns = "host_id, minute, step, cpu, mem, disk_read, disk_write, net_in, net_out, temp";
+    private const string Columns = "host_id, minute, step, cpu, mem, disk_read, disk_write, net_in, net_out, temp, minutes";
 
     /// <summary>Writes rows (a row of a machine and minute that exists is replaced). One statement for all of them.</summary>
     public static async ValueTask Write(SqlTx tx, IReadOnlyList<Sample> rows, CancellationToken ct)
@@ -15,13 +15,13 @@ public static class SampleLog
         if (rows.Count == 0) return;
         await tx.ExecAsync($"""
             insert into samples ({Columns})
-            select * from unnest($1::text[], $2::timestamptz[], $3::smallint[], $4::float8[], $5::float8[], $6::float8[], $7::float8[], $8::float8[], $9::float8[], $10::float8[])
+            select * from unnest($1::text[], $2::timestamptz[], $3::smallint[], $4::float8[], $5::float8[], $6::float8[], $7::float8[], $8::float8[], $9::float8[], $10::float8[], $11::smallint[])
             on conflict (host_id, minute) do update set step = excluded.step, cpu = excluded.cpu, mem = excluded.mem, disk_read = excluded.disk_read, disk_write = excluded.disk_write,
-                net_in = excluded.net_in, net_out = excluded.net_out, temp = excluded.temp
+                net_in = excluded.net_in, net_out = excluded.net_out, temp = excluded.temp, minutes = excluded.minutes
             """, ct,
             rows.Select(r => r.HostId).ToArray(), rows.Select(r => r.Minute.UtcDateTime).ToArray(), rows.Select(r => (short)r.Step).ToArray(),
             rows.Select(r => r.Cpu).ToArray(), rows.Select(r => r.Mem).ToArray(), rows.Select(r => r.DiskRead).ToArray(), rows.Select(r => r.DiskWrite).ToArray(),
-            rows.Select(r => r.NetIn).ToArray(), rows.Select(r => r.NetOut).ToArray(), rows.Select(r => r.Temp).ToArray());
+            rows.Select(r => r.NetIn).ToArray(), rows.Select(r => r.NetOut).ToArray(), rows.Select(r => r.Temp).ToArray(), rows.Select(r => (short)SampleMath.Covered(r)).ToArray());
     }
 
     /// <summary>
@@ -42,7 +42,7 @@ public static class SampleLog
     }
 
     public static Sample Read(Npgsql.NpgsqlDataReader r) =>
-        new(r.GetString(0), r.Time(1).ToUniversalTime(), r.GetInt16(2), r.GetDouble(3), r.GetDouble(4), r.GetDouble(5), r.GetDouble(6), r.GetDouble(7), r.GetDouble(8), r.IsDBNull(9) ? null : r.GetDouble(9));
+        new(r.GetString(0), r.Time(1).ToUniversalTime(), r.GetInt16(2), r.GetDouble(3), r.GetDouble(4), r.GetDouble(5), r.GetDouble(6), r.GetDouble(7), r.GetDouble(8), r.IsDBNull(9) ? null : r.GetDouble(9), r.GetInt16(10));
 
     /// <summary>The columns of <see cref="Read"/>, for a read service's own statement.</summary>
     public const string ReadColumns = Columns;

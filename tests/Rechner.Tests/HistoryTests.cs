@@ -84,6 +84,22 @@ public sealed class HistoryTests
     }
 
     [Fact]
+    public void A_partial_row_weighs_by_the_minutes_it_really_holds()
+    {
+        var t = new DateTimeOffset(2026, 3, 9, 10, 0, 0, TimeSpan.Zero);
+        var partial = Row("a", t, 10, step: 5) with { Minutes = 2 };       // a 5-minute row made of two minutes only
+        var full = Row("a", t.AddMinutes(5), 40, step: 5);
+        var hour = Assert.Single(SampleMath.Bucket([partial, full], 60));
+        Assert.Equal((2 * 10 + 5 * 40) / 7.0, hour.Cpu, 6);              // not (5 * 10 + 5 * 40) / 10
+        Assert.Equal(7, hour.Minutes);
+
+        var five = Assert.Single(SampleMath.Bucket([Row("a", t, 10), Row("a", t.AddMinutes(1), 20), Row("a", t.AddMinutes(2), 30)], 5));
+        Assert.Equal(3, five.Minutes);                                      // three minutes of five were there
+        Assert.Equal(5, five.Step);
+        Assert.Equal(1, SampleMath.Bucket([Row("a", t, 10), Row("a", t, 20)], 1).Single().Minutes);   // readings of one minute are one minute
+    }
+
+    [Fact]
     public void Folding_twice_gives_what_folding_once_gives()
     {
         var t = new DateTimeOffset(2026, 3, 9, 0, 0, 0, TimeSpan.Zero);
@@ -280,6 +296,21 @@ public sealed class HistoryTests
         Assert.Equal(12, await kit.CountSamplesAsync("step = 5"));
 
         Assert.Equal((0, 0), await sampler.MaintainAsync(now, default));       // a second round has nothing to do
+    }
+
+    [Fact]
+    public async Task A_folded_row_keeps_the_minutes_it_was_made_of_and_a_minute_row_is_one()
+    {
+        await using var kit = await AppKit.StartAsync(background: false);
+        var sampler = kit.App.Services.GetRequiredService<Sampler>();
+        var now = new DateTimeOffset(2026, 3, 10, 12, 34, 20, TimeSpan.Zero);
+        var old = new DateTimeOffset(2026, 3, 8, 10, 0, 0, TimeSpan.Zero);
+        await kit.WriteSamplesAsync([Row("heim", old, 10), Row("heim", old.AddMinutes(1), 20), Row("heim", old.AddMinutes(2), 30), Row("heim", old.AddMinutes(5), 1)]);
+        Assert.Equal(4, await kit.CountSamplesAsync("minutes = 1"));
+
+        await sampler.MaintainAsync(now, default);
+        Assert.Equal(1, await kit.CountSamplesAsync("step = 5 and minutes = 3"));       // minutes 0 to 2 of five
+        Assert.Equal(1, await kit.CountSamplesAsync("step = 5 and minutes = 1"));
     }
 
     [Fact]
