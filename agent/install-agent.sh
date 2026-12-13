@@ -165,7 +165,9 @@ words_in_file() {
 LEGACY_WORDS=$(words_in_file "$LEGACY_ETC/permissions" "$LEGACY_ETC" "$LEGACY_TRUST" "set the words again with --allow")
 # The words an earlier run of this script left in the permission file: a re-run keeps them (it only ever adds; to take a word away edit the file as root)
 INSTALLED_WORDS=$(words_in_file "$ETC_DIR/permissions" "$ETC_DIR" "$ETC_TRUST" "set the words again with --allow")
-ALLOW_WORDS="$ALLOW_WORDS $LEGACY_WORDS $INSTALLED_WORDS"
+# NAMED_WORDS: what this run asks for (--allow, and what is carried over from the old agent): only these need root in a desktop re-run. INSTALLED_WORDS only keeps what is there.
+NAMED_WORDS="$ALLOW_WORDS $LEGACY_WORDS"
+ALLOW_WORDS="$NAMED_WORDS $INSTALLED_WORDS"
 
 # The allowed words: only known ones, each once
 WORDS=""
@@ -312,11 +314,22 @@ else
   fi
 fi
 
-if [ "$DRY" = 0 ] && [ "$IS_ROOT" = 0 ] && [ "$UNINSTALL" = 0 ]; then
+# check_root_needs: a real run without root. A host agent always needs root. A desktop agent needs it only for words this run names (--allow, or carried over from the
+# old agent); words that an earlier run left in the permission file are kept as they are: that file and the root helper are not touched (one note line).
+check_root_needs() {
+  [ "$DRY" = 0 ] && [ "$IS_ROOT" = 0 ] && [ "$UNINSTALL" = 0 ] || return 0
   if [ "$MODE" = host ]; then die "needs root: run it with sudo (or add --dry-run to only look)"; fi
-  if [ "$NEED_HELPER" = 1 ] || [ -n "$WORDS" ]; then die "needs root for --allow (the permission file and the root helper belong to root): run it with sudo (or add --dry-run to only look)"; fi
+  case "$NAMED_WORDS" in
+    *[![:space:]]*) die "needs root for --allow (the permission file and the root helper belong to root): run it with sudo (or add --dry-run to only look)" ;;
+    *) ;;
+  esac
+  if [ "$NEED_HELPER" = 1 ] || [ -n "$WORDS" ]; then
+    say "note: not root: the words an earlier run set ($WORDS) stay as they are; the permission file and the root helper are left untouched (run it with sudo to change them)"
+    NEED_HELPER=0
+  fi
   [ "$DESK_USER" = "$(id -un)" ] || die "needs root to set up the agent for another user: run it with sudo (or add --dry-run to only look)"
-fi
+}
+check_root_needs
 
 # ----------------------------------------------------------------------------------------------- run as the agent's user
 # as_user command args...: as the agent's user (the desktop user, or the service account), without a shell login
