@@ -156,6 +156,25 @@ public sealed class HistoryTests
         Assert.Single(sampler.LiveMinute(FakeHosts.Heim));                     // the next minute has begun
     }
 
+    [Theory]
+    [InlineData(12, 0, 0, 0, 5)]        // on an edge: the whole interval
+    [InlineData(12, 0, 1, 0, 4)]
+    [InlineData(12, 0, 4, 900, 0.1)]
+    [InlineData(12, 0, 59, 0, 1)]
+    public void The_wait_ends_on_the_next_edge_of_the_interval(int hour, int minute, int second, int millisecond, double seconds)
+    {
+        var now = new DateTimeOffset(2026, 3, 10, hour, minute, second, millisecond, TimeSpan.Zero);
+        Assert.Equal(TimeSpan.FromSeconds(seconds), Sampler.UntilEdge(now, Sampler.Fast));
+    }
+
+    [Fact]
+    public void A_slow_round_waits_only_for_the_rest_of_the_minute()
+    {
+        var late = new DateTimeOffset(2026, 3, 10, 12, 0, 47, 500, TimeSpan.Zero);          // the round began on the edge and took 47.5 s
+        Assert.Equal(TimeSpan.FromSeconds(12.5), Sampler.UntilEdge(late, Sampler.Slow));
+        Assert.Equal(Sampler.Slow, Sampler.UntilEdge(new DateTimeOffset(2026, 3, 10, 12, 1, 0, TimeSpan.Zero), Sampler.Slow));
+    }
+
     static async Task Exec(AppKit kit, string sql)
     {
         await using var cmd = kit.App.Services.GetRequiredService<Npgsql.NpgsqlDataSource>().CreateCommand(sql);
