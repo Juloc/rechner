@@ -107,7 +107,7 @@ public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSou
                     if (now - lastUpkeep >= Upkeep) { await MaintainAsync(now, stoppingToken); lastUpkeep = now; }
                 }
                 catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning(e, "The history of the curves could not be updated; the next round tries again."); }
-                await Task.Delay(UntilEdge(time.GetUtcNow(), view.Looking ? Fast : Slow), time, stoppingToken);
+                await view.WaitAsync(UntilEdge(time.GetUtcNow(), view.Looking ? Fast : Slow), stoppingToken);
             }
         }
         catch (OperationCanceledException) { /* the app stops */ }

@@ -11,7 +11,30 @@ public sealed class ViewTracker(TimeProvider time)
 
     private long _last = long.MinValue;
 
-    public void Touch() => Interlocked.Exchange(ref _last, time.GetUtcNow().UtcTicks);
+    private TaskCompletionSource _wake = NewWake();
+
+    private static TaskCompletionSource NewWake() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Tells that somebody looks. When nobody did until now, it also wakes <see cref="WaitAsync"/>, so the fast rounds start at once and not after the rest of a minute.</summary>
+    public void Touch()
+    {
+        var was = Looking;
+        Interlocked.Exchange(ref _last, time.GetUtcNow().UtcTicks);
+        if (!was) _wake.TrySetResult();
+    }
+
+    /// <summary>Waits for <paramref name="delay"/>, or less when <see cref="Touch"/> starts somebody's looking meanwhile. A cancel throws <see cref="OperationCanceledException"/>.</summary>
+    public async Task WaitAsync(TimeSpan delay, CancellationToken ct)
+    {
+        var wake = _wake;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        try { await await Task.WhenAny(Task.Delay(delay, time, stop.Token), wake.Task.WaitAsync(stop.Token)); }
+        finally
+        {
+            await stop.CancelAsync();
+            if (wake.Task.IsCompleted) Interlocked.CompareExchange(ref _wake, NewWake(), wake);
+        }
+    }
 
     public bool Looking => Interlocked.Read(ref _last) is var last && last != long.MinValue && time.GetUtcNow().UtcTicks - last < Window.Ticks;
 }

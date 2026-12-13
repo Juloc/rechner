@@ -175,6 +175,26 @@ public sealed class HistoryTests
         Assert.Equal(Sampler.Slow, Sampler.UntilEdge(new DateTimeOffset(2026, 3, 10, 12, 1, 0, TimeSpan.Zero), Sampler.Slow));
     }
 
+    [Fact]
+    public async Task A_first_look_wakes_the_wait_but_a_second_one_does_not()
+    {
+        var view = new ViewTracker(TimeProvider.System);
+        var wait = view.WaitAsync(TimeSpan.FromMinutes(1), default);
+        await Task.Delay(50);
+        Assert.False(wait.IsCompleted);
+        view.Touch();
+        await wait.WaitAsync(TimeSpan.FromSeconds(10));               // woken at once, not after a minute
+
+        var again = view.WaitAsync(TimeSpan.FromMinutes(1), default);
+        view.Touch();                                                  // somebody was looking already: no wake
+        await Task.Delay(100);
+        Assert.False(again.IsCompleted);
+        using var cancel = new CancellationTokenSource();
+        var stopped = view.WaitAsync(TimeSpan.FromMinutes(1), cancel.Token);
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stopped);
+    }
+
     static async Task Exec(AppKit kit, string sql)
     {
         await using var cmd = kit.App.Services.GetRequiredService<Npgsql.NpgsqlDataSource>().CreateCommand(sql);
