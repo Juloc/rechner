@@ -501,5 +501,34 @@ class ProcessReasonTests(test_actions.AgentActionBase):
             self.assertEqual((status, res["reason"]), (409, reason if n == 0 else "refused"))
 
 
+class UnitHelperTests(unittest.TestCase):
+    """C14: _unit(body) fuer act_service und act_logs_unit, wie _container fuer die Container."""
+
+    def test_the_checks_in_their_order(self):
+        for body in ({}, {"unit": 5}, {"unit": "x"}, {"unit": "-x.service"}, {"unit": "a.service\n"}, {"unit": "a b.service"}):
+            self.assertEqual(agent._unit(body), (None, (400, {"error": "invalid_request", "field": "unit"})), repr(body))
+        with mock.patch.object(agent, "systemd_running", lambda: False):
+            self.assertEqual(agent._unit({"unit": "a.service"}), (None, (404, {"error": "unsupported"})))
+        with mock.patch.object(agent, "systemd_running", lambda: True), mock.patch.object(agent, "known_units", lambda: None):
+            self.assertEqual(agent._unit({"unit": "a.service"}), (None, (500, {"error": "systemctl_failed"})))
+        with mock.patch.object(agent, "systemd_running", lambda: True), mock.patch.object(agent, "known_units", lambda: {"a.service": {}}):
+            self.assertEqual(agent._unit({"unit": "b.service"}), (None, (404, {"error": "unknown_target"})))
+            self.assertEqual(agent._unit({"unit": "a.service"}), ("a.service", None))
+
+    def test_both_actions_use_it_and_keep_their_own_steps(self):
+        calls = []
+        ctx = mock.Mock()
+        with mock.patch.object(agent, "_unit", lambda body: (None, (404, {"error": "unknown_target"}))), mock.patch.object(agent, "helper_call", side_effect=AssertionError("helper")):
+            self.assertEqual(agent.act_service("stop")({"unit": "a.service"}, ctx), (404, {"error": "unknown_target"}))
+            self.assertEqual(agent.act_logs_unit({"unit": "a.service"}, ctx), (404, {"error": "unknown_target"}))
+        with mock.patch.object(agent, "_unit", lambda body: ("a.service", None)), mock.patch.object(agent, "protected_unit", lambda u: True), \
+                mock.patch.object(agent, "helper_call", lambda req, *a, **k: calls.append(req) or {"ok": True}):
+            self.assertEqual(agent.act_service("stop")({"unit": "a.service"}, ctx), (409, {"error": "protected_unit"}))
+            self.assertEqual(calls, [])
+            self.assertEqual(agent.act_service("start")({"unit": "a.service"}, ctx)[0], 200)
+            self.assertEqual(agent.act_logs_unit({"unit": "a.service", "lines": 50}, ctx)[0], 200)
+        self.assertEqual(calls, [{"verb": "service", "op": "start", "unit": "a.service"}, {"verb": "journal", "unit": "a.service", "lines": 50}])
+
+
 if __name__ == "__main__":
     unittest.main()

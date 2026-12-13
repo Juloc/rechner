@@ -2196,18 +2196,26 @@ def wol_send(body, now=time.monotonic, sock_factory=socket.socket, text=None):
     return 200, res
 
 
+def _unit(body):
+    """(Name, None) fuer einen Dienst aus der eigenen Liste, sonst (None, Fehlerantwort); wie _container fuer Container."""
+    unit = body.get("unit")
+    if not isinstance(unit, str) or not UNIT_RE.match(unit):
+        return None, err(400, "invalid_request", field="unit")
+    if not systemd_running():
+        return None, err(404, "unsupported")
+    units = known_units()
+    if units is None:
+        return None, err(500, "systemctl_failed")
+    if unit not in units:
+        return None, err(404, "unknown_target")                        # nur Dienste aus der gemeldeten Liste
+    return unit, None
+
+
 def act_service(op):
     def run(body, ctx):
-        unit = body.get("unit")
-        if not isinstance(unit, str) or not UNIT_RE.match(unit):
-            return err(400, "invalid_request", field="unit")
-        if not systemd_running():
-            return err(404, "unsupported")
-        units = known_units()
-        if units is None:
-            return err(500, "systemctl_failed")
-        if unit not in units:
-            return err(404, "unknown_target")                          # nur Dienste aus der gemeldeten Liste
+        unit, bad = _unit(body)
+        if bad:
+            return bad
         if op != "start" and protected_unit(unit):
             return err(409, "protected_unit")
         ctx.line("systemctl %s %s" % (op, unit))
@@ -2216,16 +2224,9 @@ def act_service(op):
 
 
 def act_logs_unit(body, ctx):
-    unit = body.get("unit")
-    if not isinstance(unit, str) or not UNIT_RE.match(unit):
-        return err(400, "invalid_request", field="unit")
-    if not systemd_running():
-        return err(404, "unsupported")
-    units = known_units()
-    if units is None:
-        return err(500, "systemctl_failed")
-    if unit not in units:
-        return err(404, "unknown_target")
+    unit, bad = _unit(body)
+    if bad:
+        return bad
     n = int_in(body.get("lines"), LOG_LINES_MIN, LOG_LINES_MAX, LOG_LINES_DEFAULT)
     return from_helper(helper_call({"verb": "journal", "unit": unit, "lines": n}, None, 60), unit=unit)
 
