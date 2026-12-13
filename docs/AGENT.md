@@ -1,11 +1,11 @@
 # The Rechner agent
 
-Source: `agent/`. It began as the JulOS agent (agent 0.13.0, copied from JulOS `next/src/JulOS/AgentFiles`, branch `dev`) and became the Rechner agent with 0.14.0.
+Source: `agent/`. It began as the JulOS agent (agent 0.13.0, copied from JulOS `next/src/JulOS/AgentFiles`, branch `dev`) and became the Rechner agent with 0.14.0; 0.15.0 adds process actions.
 Decision and the steps A1 to A5: [DESIGN.md](DESIGN.md), "The Rechner agent".
 
 ## What it does
 One agent per machine, two groups of abilities in one process, one enrolment, one outbound WebSocket link (`/api/agent-link`):
-- **Host abilities** (every mode): `GET /v1/host/sysinfo|updates|services|docker|processes` read only; confirmed actions (updates, reboot, services, containers, logs, SMART, files as root) only with a permission word.
+- **Host abilities** (every mode): `GET /v1/host/sysinfo|updates|services|docker|processes` read only; confirmed actions (updates, reboot, services, containers, logs, SMART, files as root, process actions) only with a permission word.
 - **Desktop abilities** (a machine with a graphical session): windows, programs, mode, photo, file and clipboard.
 - Modes: `--host` (system service `rechner-agent`, own user, standard library only) and `--desktop` (the user's own process in the session, never root). The installer decides; an existing installation decides first.
 
@@ -39,5 +39,23 @@ Run `install-agent.sh` on a machine that has the JulOS agent; no new code is nee
 - `--dry-run` shows every step. Not covered by tests: the real run (needs root and systemd).
 
 ## Reading what the machine runs (0.14.0)
-- `GET /v1/host/processes`: `{processes:[{pid, ppid, name, user, state, cpu, rss, threads, start, nice, cmd}], count, truncated, windowMs}` from `/proc`. `cpu` is percent of one core over a short window of two readings (about 0.4 s); `rss` in bytes; `start` is seconds since the epoch; `cmd` is capped at 200 characters; at most 800 processes (the busiest by CPU, then by memory). Read only: no permission word. Process actions are not part of this version (V1.1, a new word `processes`).
+- `GET /v1/host/processes`: `{processes:[{pid, ppid, name, user, state, cpu, rss, threads, start, nice, cmd}], count, truncated, windowMs}` from `/proc`. `cpu` is percent of one core over a short window of two readings (about 0.4 s); `rss` in bytes; `start` is seconds since the epoch; `cmd` is capped at 200 characters; at most 800 processes (the busiest by CPU, then by memory). Read only: no permission word. Ending or re-prioritising a process is a separate action behind the word `processes`, see below.
 - `GET /v1/host/sysinfo` carries `cpuCores` (and `cpuPercent` for all cores): percent per core over the same kind of window.
+
+## Process actions (0.15.0, word `processes`)
+Behind the word `processes` (never on by default; the installer only adds it with `--allow processes`, and installs the root helper for it). Three confirmed actions, each a job like the others (`POST` with a `job` id; one write action at a time; the result is kept in `GET /v1/host/jobs`):
+| Path | Body | What happens |
+| --- | --- | --- |
+| `POST /v1/host/process/end` | `{pid, start?}` | SIGTERM (ask the process to end) |
+| `POST /v1/host/process/kill` | `{pid, start?}` | SIGKILL (force-end) |
+| `POST /v1/host/process/renice` | `{pid, nice, start?}` | nice value `0..19` for the process and all its threads (only less important than normal, never more) |
+
+`start` is the `start` of the process as `GET /v1/host/processes` showed it (seconds since the epoch). When it is given and the process now has another start time (more than 2 s apart), the pid belongs to a new process and nothing happens.
+Answers: `200 {ok, pid}`; `404 {error:"gone"}` (no such process any more); `409 {error:"refused", reason}`; `400 invalid_request` (form: `pid` not a whole number, `nice` outside `0..19`, `start` not a number); `403 not_permitted` (word missing); `503 helper_unavailable`.
+Guards (the agent checks the form and itself, the root helper checks everything again, because it runs as root). Refused with `reason`:
+- `pid`: pid 1 or lower, or above the kernel's maximum;
+- `protected`: the helper, the agent on this connection (socket peer) and all their parents;
+- `kernel_thread`: no `/proc/<pid>/exe`, or the parent is pid 2;
+- `nice`: outside `0..19`;
+- `start_changed`: see above;
+- `denied`: the kernel said no.
