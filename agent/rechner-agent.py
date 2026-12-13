@@ -645,9 +645,10 @@ def parse_permissions(text):
     out = set()
     for line in text.splitlines():
         word = line.split("#", 1)[0].strip().lower()
-        first = word.split()[0] if word else ""
-        if word in CONTROL_RIGHTS or first == "wol":      # "wol" allein oder eine Zeile "wol NAME MAC [BROADCAST]", auch mit Tabs (Ziele: parse_wol_targets)
-            out.add("wol" if first == "wol" else word)
+        if word in CONTROL_RIGHTS:
+            out.add(word)
+    if parse_wol_targets(text, warn=False):      # das Recht wol auch durch eine Zeile "wol NAME MAC [BROADCAST]": nur eine, die parse_wol_targets annimmt (eine kaputte Zeile gibt nichts frei)
+        out.add("wol")
     return out
 
 
@@ -2030,7 +2031,7 @@ _WOL_LOCK = threading.Lock()      # Pruefung und Vormerken der Zeit in einem Sch
 WOL_ANY_KEY = "*"            # alle MACs ausserhalb der Datei teilen eine Sperre (kein Eintrag je MAC: der Speicher waechst nicht)
 
 
-def parse_wol_targets(text):
+def parse_wol_targets(text, warn=True):
     """Zeilen 'wol NAME MAC [BROADCAST]' (NAME klein, MAC aa:bb:cc:dd:ee:ff, BROADCAST eine IPv4-Adresse, Vorgabe 255.255.255.255). Ungueltige Zeilen werden ignoriert
     (mit Warnung), hoechstens WOL_MAX_TARGETS; der erste Name gilt. Ergebnis: Liste (name, mac, broadcast) in Dateireihenfolge."""
     out = []
@@ -2042,10 +2043,11 @@ def parse_wol_targets(text):
         bc = parts[3] if len(parts) > 3 else LIMITED_BROADCAST
         try:
             ok = len(parts) <= 4 and WOL_NAME_RE.match(name) and MAC_RE.match(mac) and socket.inet_aton(bc) and bc.count(".") == 3 and not any(t[0] == name for t in out)
-        except OSError:
+        except (OSError, ValueError):               # ValueError: ein NUL-Zeichen in der Adresse
             ok = False
         if not ok:
-            log.warning("wol-Zeile ignoriert (Form: wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]).")
+            if warn:
+                log.warning("wol-Zeile ignoriert (Form: wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]).")
             continue
         if len(out) < WOL_MAX_TARGETS:
             out.append((name, mac, bc))

@@ -186,5 +186,28 @@ class WolNetworkTests(test_wol.WolBase):
         self.assertEqual(self.send({"target": "pc"})[0], 200)
 
 
+class PermissionWolTests(unittest.TestCase):
+    """C6: das Recht wol gibt nur das einzelne Wort oder eine Zeile frei, die parse_wol_targets annimmt."""
+
+    def test_a_good_line_or_the_bare_word_grants_wol(self):
+        self.assertEqual(agent.parse_permissions("wol nas 00:00:5e:00:53:20 192.0.2.255\n"), {"wol"})
+        self.assertEqual(agent.parse_permissions("wol\tnas 00:00:5E:00:53:20\n"), {"wol"})
+        self.assertEqual(agent.parse_permissions("wol # alle\n"), {"wol"})
+        self.assertEqual(agent.parse_permissions("updates\nwol\n"), {"updates", "wol"})
+
+    def test_a_broken_wol_line_grants_nothing(self):
+        for text in ("wol nas\n", "wol nas 00:00:5e:00:53\n", "wol nas zz:zz:zz:zz:zz:zz\n", "wol a! 00:00:5e:00:53:20\n", "wol nas 00:00:5e:00:53:20 999.1.1.1\n",
+                     "wol nas 00:00:5e:00:53:20 192.0.2.255 extra\n", "wol nas 00:00:5e:00:53:20 192.0.2.255\x00\n", "wolf nas 00:00:5e:00:53:20\n", "wol-any\n"):
+            self.assertNotIn("wol", agent.parse_permissions(text), repr(text))
+
+    def test_the_words_still_work_and_a_good_line_beside_a_broken_one_grants(self):
+        self.assertEqual(agent.parse_permissions("wol-any\nwol bad\n"), {"wol-any"})
+        self.assertEqual(agent.parse_permissions("wol bad\nwol nas 00:00:5e:00:53:20\n"), {"wol"})
+
+    def test_a_broken_line_adds_no_warning_noise_to_the_permission_check(self):
+        with self.assertNoLogs(agent.log, "WARNING"):
+            agent.parse_permissions("wol bad\n")
+
+
 if __name__ == "__main__":
     unittest.main()
