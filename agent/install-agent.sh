@@ -22,8 +22,9 @@
 #                      Every action also needs your confirmation in the app each time and the "Aktionen" level for this host there. updates: install updates, refresh package lists (apt only);
 #                      reboot: reboot and power off; services: list/start/stop/restart systemd services; docker: start/stop/restart containers, pull images (needs Docker socket access:
 #                      see --docker-group); logs: read bounded logs of services and containers; disks: read the SMART health of the disks (read only, through the root helper);
-#                      files-root: the Files app may list, read, write, rename and delete files on this machine AS ROOT (only with the level "Alles" for this host in the app; every action
-#                      and every read is confirmed there and recorded; the agent's own files stay protected). That is almost as much as root itself: allow it only where you accept that.
+#                      files-root: EQUALS root. The Files app may list, read, write, rename and delete files on this machine AS ROOT (only with the level "Alles" for this host in the
+#                      app; every action and every read is confirmed there and recorded). Whoever can use it can read /etc/shadow and write any file (cron, units, ssh keys), so it
+#                      is root itself. The agent's own files and the folders above them stay protected from the Files app, but that is a guard rail, not a limit. Allow it only where you accept that.
 #                      processes: end, force-end and re-prioritise a process (through the root helper; never pid 1, the agent itself or a kernel thread);
 #                      listing processes needs no word;
 #                      wol: send a Wake-on-LAN packet (needs no root helper) for a target you name in /etc/rechner-agent/permissions with a line "wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]"
@@ -561,7 +562,7 @@ install_permissions() {
 #   docker     start, stop, restart containers, pull images (also needs access to the Docker socket)
 #   logs       read bounded logs of services and containers
 #   disks      read the SMART health of the disks (read only, through the root helper)
-#   files-root the Files app may list, read, write, rename and delete files as ROOT (needs the level "Alles" for this host in the app)
+#   files-root EQUALS root: the Files app may list, read, write, rename and delete any file as ROOT (needs the level "Alles" for this host in the app)
 #   processes  end, force-end and re-prioritise a process (through the root helper; never pid 1, the agent itself or a kernel thread)
 #   wol        send Wake-on-LAN packets for the targets named in lines "wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]" below (at most 4; the caller only picks a name)
 #   wol-any    also for any hardware address the caller gives, but only into this machine's own networks (the caller never names an address)

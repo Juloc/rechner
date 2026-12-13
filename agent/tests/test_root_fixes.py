@@ -194,5 +194,49 @@ class ProcessGuardTests(unittest.TestCase):            # D3, D9: Wegwerf-/proc, 
         self.refused(self.call(h, "kill", pid=2), "kernel_thread")
 
 
+class FilesProtectionTests(TmpCase):
+    def setUp(self):
+        super().setUp()
+        self.ops = helper.FileOps(self.tmp)
+        os.makedirs(self.p("etc", "rechner-agent"))
+        os.makedirs(self.p("opt", "rechner-agent"))
+        os.makedirs(self.p("usr", "local", "libexec", "rechner-agent"))
+        os.makedirs(self.p("var", "lib", "rechner-agent"))
+
+    def run_verb(self, verb, req):
+        try:
+            return getattr(self.ops, verb)(req)
+        except helper.ProtectedPath:
+            return {"ok": False, "code": "protected_path"}
+
+    def test_a_folder_above_a_protected_entry_is_never_changed(self):                         # D4
+        for path in ("/etc", "/opt", "/usr", "/usr/local", "/usr/local/libexec", "/var", "/var/lib", "/etc/", "//etc/./"):
+            for verb, req in (("delete", {"path": path}), ("rmdir", {"path": path}), ("mkdir", {"path": path}), ("rename", {"from": path, "to": "/zz"}),
+                              ("rename", {"from": "/zz", "to": path, "overwrite": True})):
+                self.assertIn(self.run_verb(verb, req).get("code"), ("protected_path", "root_forbidden"), (verb, path))
+        for d in ("etc/rechner-agent", "opt/rechner-agent", "usr/local/libexec/rechner-agent", "var/lib/rechner-agent"):
+            self.assertTrue(os.path.isdir(self.p(d)), d)
+
+    def test_a_link_to_a_folder_above_does_not_get_around_it(self):                           # D4
+        os.makedirs(self.p("srv"))
+        os.symlink(self.p("etc"), self.p("srv", "e"))
+        self.assertEqual(self.run_verb("rename", {"from": "/srv/e/../etc", "to": "/zz"}).get("code"), "invalid_path")
+        for verb, req in (("rename", {"from": "/etc", "to": "/srv/zz"}), ("delete", {"path": "/etc"})):
+            self.assertEqual(self.run_verb(verb, req).get("code"), "protected_path")
+        self.assertTrue(os.path.isdir(self.p("etc", "rechner-agent")))
+
+    def test_the_neighbours_stay_changeable(self):                                            # D4: kein Schutz ueber das Noetige hinaus
+        os.makedirs(self.p("etcetera"))
+        os.makedirs(self.p("etc", "other"))
+        for path in ("/etcetera", "/etc/other"):
+            self.assertEqual(self.run_verb("rmdir", {"path": path}), {"ok": True}, path)
+        self.assertEqual(self.run_verb("mkdir", {"path": "/etc/neu"}), {"ok": True})              # ein neuer Ordner NEBEN dem geschuetzten
+
+    def test_docs_and_the_installer_say_that_files_root_is_root(self):                        # D4
+        agent_md = read(os.path.join(ROOT, "..", "docs", "AGENT.md"))
+        self.assertRegex(agent_md, r"(?i)`files-root` (is|equals) root")
+        self.assertRegex(SCRIPT_TEXT, r"files-root: .*EQUALS root")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,7 @@ the shared folder `~/julos-uploads` (socket and clipboard exchange with a server
 ## Permission words
 `/etc/rechner-agent/permissions`, owned by root, one word per line, empty by default (the agent can only read). The agent cannot change it. Words: `updates reboot services docker logs disks files-root processes wol wol-any`.
 `wol` also stands for lines `wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]` (the targets, see Wake-on-LAN below); a file that holds such a line has the word.
+`files-root` is root: the Files app may then read and write any file as root (`/etc/shadow`, cron, unit files, ssh keys), so whoever can use it can reach everything root can. The helper keeps the agent's own files (`/etc/rechner-agent`, `/usr/local/libexec/rechner-agent`, `/opt/rechner-agent`, `/var/lib/rechner-agent`) and every folder above them (`/etc`, `/opt`, `/usr/local`, `/var/lib`, `/`) from being renamed or deleted through the Files app, but that is a guard rail, not a limit. Allow the word only where you accept that.
 The root helper (`/usr/local/libexec/rechner-agent/rechner-agent-helper.py`, socket `/run/rechner-agent-helper.sock`) is installed only when a word that needs root is set, and re-reads the file at every request.
 The installer only adds words (`--allow a,b`); it never removes one. Updates sent through the link replace only `rechner-agent.py` and never switch a word on.
 

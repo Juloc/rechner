@@ -22,7 +22,8 @@ Verben (jedes verlangt sein Wort in /etc/rechner-agent/permissions, das nur zaeh
                             bei renice nice 0..19, nie niedriger als der Prozess jetzt hat. Nie pid 1, nie eine Thread-Nummer, nie ein Zombie, nie der Helfer, der Agent und deren Eltern, nie ein Kernel-Thread, nie ein Prozess mit anderer Startzeit (pid wiederverwendet).
                             Antwort: ok, "gone" (es gibt ihn nicht mehr) oder "refused" mit "reason".
   files.*        files-root Dateien als root (docs/FILES.md, "Root"): list, stat, read (Bloecke), create + write (Bloecke, nur in eine neue Datei .rechner-*.part), rename, delete, rmdir, mkdir.
-                            Nie ueber einen Link hinweg schreiben oder loeschen, Pfade nur absolut ohne "..", nie die Dateien des Agenten selbst (/etc/rechner-agent, sein Ordner) veraendern.
+                            Nie ueber einen Link hinweg schreiben oder loeschen, Pfade nur absolut ohne "..", nie die Dateien des Agenten selbst (/etc/rechner-agent, sein Ordner) und keinen Ordner darueber (/etc, /opt, /usr/local, /var/lib ...) veraendern.
+                            Das Wort files-root ist root: wer es hat, kann mit gelesenen und geschriebenen Dateien (/etc/shadow, Dienst-Dateien, cron) alles erreichen; der Schutz ist eine Leitplanke, keine Grenze.
 Nur die Python-Standardbibliothek.
 """
 import base64
@@ -232,6 +233,12 @@ def protected(path):
     return any(path == p or path.startswith(p + "/") for p in PROTECTED)
 
 
+def protected_or_above(path):
+    """Wie protected(), und auch ein Ordner ueber einem geschuetzten Eintrag ("/etc", "/opt", "/usr/local", "/var/lib", "/"): ihn umzubenennen oder zu loeschen nimmt den geschuetzten
+    Eintrag mit (ein Umbenennen von /etc setzt /etc/rechner-agent an einen Ort ohne Schutz). Dateien als root sind so maechtig wie root, aber nicht ueber diesen Umweg."""
+    return protected(path) or path == "/" or any(p.startswith(path.rstrip("/") + "/") for p in PROTECTED)
+
+
 def perm_text(mode):
     return "".join(c if mode & bit else "-" for c, bit in zip("rwxrwxrwx", (0o400, 0o200, 0o100, 0o040, 0o020, 0o010, 0o004, 0o002, 0o001)))
 
@@ -280,7 +287,7 @@ class FileOps:
         path = norm_path(req.get(key))
         if path is None:
             return None, None, {"ok": False, "code": "invalid_path"}
-        if mutating and (path == "/" or protected(path)):
+        if mutating and (path == "/" or protected_or_above(path)):
             return None, None, {"ok": False, "code": "protected_path" if path != "/" else "root_forbidden"}
         return path, os.path.dirname(path), None
 
@@ -294,7 +301,7 @@ class FileOps:
             else:
                 rel = os.path.relpath(real, os.path.realpath(self.root))
                 logical = "/" if rel == "." else "/" + rel
-            if protected(logical) or protected(logical.rstrip("/") + "/" + name):
+            if protected(logical) or protected_or_above(logical.rstrip("/") + "/" + name):
                 raise ProtectedPath()
         return os.open(real, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
 
