@@ -203,10 +203,13 @@ public sealed class HistoryTests
         view.Touch();
         await wait.WaitAsync(TimeSpan.FromSeconds(10));               // woken at once, not after a minute
 
-        var again = view.WaitAsync(TimeSpan.FromMinutes(1), default);
+        using var end = new CancellationTokenSource();
+        var again = view.WaitAsync(TimeSpan.FromMinutes(1), end.Token);
         view.Touch();                                                  // somebody was looking already: no wake
         await Task.Delay(100);
         Assert.False(again.IsCompleted);
+        await end.CancelAsync();                                       // no timer is left running
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => again);
         using var cancel = new CancellationTokenSource();
         var stopped = view.WaitAsync(TimeSpan.FromMinutes(1), cancel.Token);
         await cancel.CancelAsync();
@@ -335,6 +338,23 @@ public sealed class HistoryTests
         await sampler.MaintainAsync(now, default);
         Assert.Equal(1, await kit.CountSamplesAsync("step = 5 and minutes = 3"));       // minutes 0 to 2 of five
         Assert.Equal(1, await kit.CountSamplesAsync("step = 5 and minutes = 1"));
+    }
+
+    [Fact]
+    public async Task A_minute_row_that_comes_late_joins_the_folded_row_of_its_bucket()
+    {
+        await using var kit = await AppKit.StartAsync(background: false);
+        var sampler = kit.App.Services.GetRequiredService<Sampler>();
+        var now = new DateTimeOffset(2026, 3, 10, 12, 34, 20, TimeSpan.Zero);
+        var old = new DateTimeOffset(2026, 3, 8, 10, 0, 0, TimeSpan.Zero);
+        await kit.WriteSamplesAsync([Row("heim", old, 10), Row("heim", old.AddMinutes(1), 20), Row("heim", old.AddMinutes(2), 30)]);
+        await sampler.MaintainAsync(now, default);
+        Assert.Equal(1, await kit.CountSamplesAsync("step = 5 and minutes = 3"));
+
+        await kit.WriteSamplesAsync([Row("heim", old.AddMinutes(3), 100)]);          // late
+        Assert.Equal((1, 0), await sampler.MaintainAsync(now, default));
+        Assert.Equal(1, await kit.CountSamplesAsync());
+        Assert.Equal(1, await kit.CountSamplesAsync("step = 5 and minutes = 4 and abs(cpu - 40) < 1e-9"));      // (3 * 20 + 100) / 4
     }
 
     [Fact]
