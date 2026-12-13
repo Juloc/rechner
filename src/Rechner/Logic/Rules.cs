@@ -106,7 +106,7 @@ public static class ServiceRules
 
     /// <summary>Failed ones first (they are why a person looks), then the others in the order the machine lists them.</summary>
     public static List<MachineService> Rows(IReadOnlyList<MachineService> all, string filter, string search) =>
-        all.Where(s => InFilter(s, filter) && (search.Length == 0 || s.Name.Contains(search, StringComparison.OrdinalIgnoreCase))).ToList();
+        all.Where(s => InFilter(s, filter) && (search.Length == 0 || s.Name.Contains(search, StringComparison.OrdinalIgnoreCase))).OrderBy(s => s.State == ServiceState.Fail ? 0 : 1).ToList();    // OrderBy is stable
 }
 
 public static class UpdateRules
