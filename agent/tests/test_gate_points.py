@@ -3,12 +3,13 @@ Der Installer selbst wird nie echt gestartet (nur Trockenlauf oder aus dem Skrip
 import io
 import json
 import os
+import socket
 import threading
 import unittest
 from unittest import mock
 
 import test_process_actions as tpa
-from test_actions import helper
+from test_actions import agent, helper
 from test_root_fixes import TmpCase, sh, shell_function
 
 
@@ -47,6 +48,44 @@ class RootNeedsOfADesktopReRunTests(TmpCase):                       # Punkt 2
         body = 'DRY=1 UNINSTALL=0 IS_ROOT=0 MODE=host NAMED_WORDS="x" WORDS="x" NEED_HELPER=1\ndie() { exit 1; }\n'
         rc, out, err = sh(body + shell_function("check_root_needs") + '\ncheck_root_needs')
         self.assertEqual(rc, 0, err)
+
+
+class PeerRefusedTests(TmpCase):                                     # Punkt 9: der Agent spricht mit einem echten Socket; peer_refused des Helfers ist fuer ihn "Helfer nicht da"
+    def serve_once(self, reply):
+        path = self.p("h.sock")
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(path)
+        srv.listen(1)
+        self.addCleanup(srv.close)
+
+        def run():
+            c, _ = srv.accept()
+            with c:
+                c.makefile("rb").readline()
+                c.sendall(json.dumps({"r": reply}).encode() + b"\n")
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        self.addCleanup(t.join, 5)
+        return path
+
+    def test_peer_refused_is_helper_unavailable(self):
+        path = self.serve_once({"ok": False, "code": "peer_refused"})
+        r = agent.helper_call({"verb": "apt.refresh"}, None, 5, path=path)
+        self.assertIsNone(r)
+        self.assertEqual(agent.from_helper(r), (503, {"error": "helper_unavailable"}))
+
+    def test_another_answer_is_not_changed(self):
+        path = self.serve_once({"ok": False, "code": "not_permitted"})
+        self.assertEqual(agent.helper_call({"verb": "apt.refresh"}, None, 5, path=path), {"ok": False, "code": "not_permitted"})
+
+    def test_the_agent_refuses_every_operation_on_its_own_units(self):
+        ctx = mock.Mock()
+        for unit in ("rechner-agent.service", "rechner-agent-helper@1.service", "rechner-agentx.service"):
+            for op in ("start", "stop", "restart"):
+                with mock.patch.object(agent, "_unit", lambda body, u=unit: (u, None)), mock.patch.object(agent, "helper_call", side_effect=AssertionError("helper")):
+                    self.assertEqual(agent.act_service(op)({"unit": unit}, ctx), (409, {"error": "protected_unit"}), (op, unit))
+        self.assertTrue(agent.protected_unit("rechner-agent.service"))
+        self.assertFalse(agent.protected_unit("nginx.service"))
 
 
 class LegacyUserTests(TmpCase):                                      # Punkt 8

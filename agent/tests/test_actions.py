@@ -321,8 +321,8 @@ class BusyAndWayBackTests(AgentActionBase):
 
 
 class ServiceAndDockerRuleTests(AgentActionBase):
-    def test_the_agent_and_its_helper_cannot_be_stopped_or_restarted_but_their_logs_can_be_read(self):
-        for op in ("stop", "restart"):
+    def test_the_agent_and_its_helper_cannot_be_started_stopped_or_restarted_but_their_logs_can_be_read(self):
+        for op in ("start", "stop", "restart"):
             self.assertEqual(self.post("/v1/host/service/" + op, {"unit": "rechner-agent.service"}, job=os.urandom(16).hex())[1]["error"], "protected_unit")
         self.nothing_ran()
         self.assertEqual(self.post("/v1/host/logs/unit", {"unit": "rechner-agent.service"}, job="9" * 32)[0], 200)

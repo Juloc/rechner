@@ -1715,6 +1715,8 @@ def helper_call(request, on_line=None, timeout=3600, path=None):
             elif msg.get("a"):
                 return {"ok": True, "accepted": True}
             elif isinstance(msg.get("r"), dict):
+                if msg["r"].get("code") == "peer_refused":
+                    return None                                  # der Helfer antwortet diesem Benutzer nicht (seine Unit nennt einen anderen): fuer den Agenten ist er nicht da
                 return msg["r"]
         return {"ok": False, "code": "timeout"}
     except (OSError, socket.timeout):
@@ -1906,7 +1908,7 @@ def known_containers():
 
 
 def protected_unit(unit):
-    """Dienste, die der Agent nicht stoppen oder neu starten darf: er selbst und sein Helfer (sonst waere die Verbindung weg und niemand koennte ihn wieder starten)."""
+    """Dienste, mit denen der Agent nichts tun darf (keine Operation, auch nicht start): er selbst und sein Helfer, alles was mit rechner-agent beginnt (sonst waere die Verbindung weg oder eine Dienstdatei umgeleitet)."""
     return unit.startswith("rechner-agent") or unit == UNIT_NAME
 
 
@@ -2215,8 +2217,8 @@ def act_service(op):
         unit, bad = _unit(body)
         if bad:
             return bad
-        if op != "start" and protected_unit(unit):
-            return err(409, "protected_unit")
+        if protected_unit(unit):
+            return err(409, "protected_unit")                       # jede Operation, auch start (dieselbe Regel wie im Helfer)
         ctx.line("systemctl %s %s" % (op, unit))
         return from_helper(helper_call({"verb": "service", "op": op, "unit": unit}, None, 120), unit=unit)
     return run

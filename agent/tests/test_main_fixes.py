@@ -555,9 +555,12 @@ class UnitHelperTests(unittest.TestCase):
                 mock.patch.object(agent, "helper_call", lambda req, *a, **k: calls.append(req) or {"ok": True}):
             self.assertEqual(agent.act_service("stop")({"unit": "a.service"}, ctx), (409, {"error": "protected_unit"}))
             self.assertEqual(calls, [])
-            self.assertEqual(agent.act_service("start")({"unit": "a.service"}, ctx)[0], 200)
+            self.assertEqual(agent.act_service("start")({"unit": "a.service"}, ctx), (409, {"error": "protected_unit"}))      # jede Operation, auch start
             self.assertEqual(agent.act_logs_unit({"unit": "a.service", "lines": 50}, ctx)[0], 200)
-        self.assertEqual(calls, [{"verb": "service", "op": "start", "unit": "a.service"}, {"verb": "journal", "unit": "a.service", "lines": 50}])
+        self.assertEqual(calls, [{"verb": "journal", "unit": "a.service", "lines": 50}])
+        with mock.patch.object(agent, "_unit", lambda body: ("a.service", None)), mock.patch.object(agent, "helper_call", lambda req, *a, **k: calls.append(req) or {"ok": True}):
+            self.assertEqual(agent.act_service("start")({"unit": "a.service"}, ctx)[0], 200)
+        self.assertEqual(calls[-1], {"verb": "service", "op": "start", "unit": "a.service"})
 
 
 class PullStartTests(unittest.TestCase):
