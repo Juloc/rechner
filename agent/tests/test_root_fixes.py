@@ -602,13 +602,13 @@ class MigrationCopyTests(TmpCase):                    # D13
             self.assertFalse(os.path.exists(self.dest), (src, owner))
 
     def test_the_desktop_copy_refuses_a_link_and_copies_a_plain_file_private(self):
-        body = ('RUN_USER=%s\nwarn() { printf "warning: %%s\\n" "$*" >&2; }\n' % self.me + shell_function("desk_migrate_token") + '\ndesk_migrate_token "%s" "%s"')
+        body = ('RUN_USER=%s\nwarn() { printf "warning: %%s\\n" "$*" >&2; }\n' % self.me + shell_function("desk_migrate_token") + '\ndesk_migrate_token "SRC" "DST"')
         link = self.p("l.json")
         os.symlink(self.src, link)
-        rc, out, err = sh(body % (link, self.dest))
+        rc, out, err = sh(body.replace("SRC", link).replace("DST", self.dest))
         self.assertIn("NOT copied", err)
         self.assertFalse(os.path.exists(self.dest))
-        rc, out, err = sh(body % (self.src, self.dest))
+        rc, out, err = sh(body.replace("SRC", self.src).replace("DST", self.dest))
         self.assertEqual((rc, read(self.dest), stat_mode(self.dest)), (0, '{"token":"t"}\n', 0o600))
 
     def test_the_installer_has_no_recursive_chown_left(self):
