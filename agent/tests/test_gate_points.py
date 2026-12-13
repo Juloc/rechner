@@ -10,7 +10,7 @@ from unittest import mock
 
 import test_process_actions as tpa
 from test_actions import agent, helper
-from test_root_fixes import TmpCase, sh, shell_function
+from test_root_fixes import TmpCase, read, sh, shell_function
 
 
 class RootNeedsOfADesktopReRunTests(TmpCase):                       # Punkt 2
@@ -48,6 +48,31 @@ class RootNeedsOfADesktopReRunTests(TmpCase):                       # Punkt 2
         body = 'DRY=1 UNINSTALL=0 IS_ROOT=0 MODE=host NAMED_WORDS="x" WORDS="x" NEED_HELPER=1\ndie() { exit 1; }\n'
         rc, out, err = sh(body + shell_function("check_root_needs") + '\ncheck_root_needs')
         self.assertEqual(rc, 0, err)
+
+
+class InstallerPythonTests(TmpCase):                                 # Punkt 10: der Installer verlangt Python 3.9
+    def dry_with(self, version_ok):
+        from test_installer import run, SERVER, CODE
+        os.makedirs(self.p("bin"), exist_ok=True)
+        with open(self.p("bin", "python3"), "w") as f:                  # nur die Versionsfrage: Ausgang 0 (neu genug) oder 1; das Skript fragt mit "(3, 9)" im Text
+            f.write('#!/bin/sh\ncase "$*" in *"(3, 9)"*) exit %d ;; *) exit 0 ;; esac\n' % (0 if version_ok else 1))
+        os.chmod(self.p("bin", "python3"), 0o755)
+        env = dict(os.environ, PATH=self.p("bin") + os.pathsep + os.environ["PATH"])
+        return run("--dry-run", "--host", "--server", SERVER, "--code", CODE, env=env)
+
+    def test_python_older_than_3_9_is_refused(self):
+        rc, out, err = self.dry_with(False)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("older than 3.9", err)
+
+    def test_a_new_enough_python_passes(self):
+        rc, out, err = self.dry_with(True)
+        self.assertEqual(rc, 0, err)
+
+    def test_the_minimum_stands_once_as_3_9(self):
+        text = read(os.path.join(os.path.dirname(__file__), "..", "install-agent.sh"))
+        self.assertIn("sys.version_info >= (3, 9)", text)
+        self.assertNotIn("(3, 8)", text)
 
 
 class PeerRefusedTests(TmpCase):                                     # Punkt 9: der Agent spricht mit einem echten Socket; peer_refused des Helfers ist fuer ihn "Helfer nicht da"
@@ -253,7 +278,7 @@ class RequirePeerTests(unittest.TestCase):                           # Punkt 5
         self.assertEqual((r["code"], ran), ("peer_refused", []))
 
     def test_the_real_start_requires_the_peer(self):
-        text = open(os.path.join(os.path.dirname(__file__), "..", "rechner-agent-helper.py"), encoding="utf-8").read()
+        text = read(os.path.join(os.path.dirname(__file__), "..", "rechner-agent-helper.py"))
         self.assertIn("Helper(agent_uid=parse_agent_uid(sys.argv[1:])), require_peer=True)", text)
 
 

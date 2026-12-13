@@ -472,10 +472,10 @@ if [ -n "$CODE" ]; then
 fi
 
 if [ -z "$PYTHON" ]; then
-  if [ "$DRY" = 1 ]; then warn "python3 is missing (install it first: apt install python3)"; else die "python3 is missing: apt install python3 (3.8 or newer)"; fi
+  if [ "$DRY" = 1 ]; then warn "python3 is missing (install it first: apt install python3)"; else die "python3 is missing: apt install python3 (3.9 or newer)"; fi
   PYTHON=/usr/bin/python3
-elif ! "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)'; then
-  die "python3 is older than 3.8"
+elif ! "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'; then
+  die "python3 is older than 3.9 (the process actions need pidfd: Python 3.9 and kernel 5.3)"
 fi
 FETCH=""
 if have curl; then FETCH=curl; elif have wget; then FETCH=wget; fi
