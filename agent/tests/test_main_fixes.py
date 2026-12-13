@@ -407,6 +407,20 @@ class CancelTests(unittest.TestCase):
                 link.do_pull(12, agent.MAX_IMAGE)
             self.assertEqual((link.cancelled, link.pulls), (set(), set()))
 
+    def test_check_and_add_of_a_cancel_and_the_cleanup_cannot_interleave(self):
+        link = self.link()
+        link.pulls.add(21)
+        link.pull_lock.acquire()
+        t = threading.Thread(target=lambda: link.on_text({"t": "cancel", "id": 21}), daemon=True)
+        t.start()
+        t.join(0.2)
+        self.assertTrue(t.is_alive())                                  # der Abbruch wartet auf die Sperre des Aufraeumens
+        self.assertEqual(link.cancelled, set())
+        link.pulls.discard(21)                                         # das Aufraeumen des Abrufs (unter der Sperre) ...
+        link.pull_lock.release()
+        t.join(5)
+        self.assertEqual((link.cancelled, link.pulls), (set(), set()))     # ... der Abbruch sieht danach die Nummer nicht mehr: nichts bleibt liegen
+
     def test_a_pull_refused_for_too_many_workers_is_not_remembered(self):
         link = self.link()
         for _ in range(6):

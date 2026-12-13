@@ -3151,6 +3151,7 @@ class Link:
         self.put = None                       # die gerade ankommende Uebertragung
         self.cancelled = set()                # Nummern laufender Abrufe, die der Server abgebrochen hat (nur solche, nie beliebige Nummern)
         self.pulls = set()                    # Nummern der gerade laufenden Abrufe (pull)
+        self.pull_lock = threading.Lock()     # Pruefen+Vormerken eines Abbruchs und das Aufraeumen des Abrufs in einem Schritt (Link-Thread gegen Arbeitsthread)
         self.workers = threading.BoundedSemaphore(6)
         self.updating = threading.Lock()
         self.last_error = ""
@@ -3288,14 +3289,18 @@ class Link:
                 limit = int(m.get("max") or MAX_IMAGE)       # vor dem Vormerken: ein Fehler hier laesst keine Nummer zurueck
             except (ValueError, TypeError, OverflowError):
                 return self.reply(id, 400, {"error": "max ungueltig"})
-            self.pulls.add(id)
+            with self.pull_lock:
+                self.pulls.add(id)
             if not self.background(id, lambda: self.do_pull(id, limit)):
-                self.pulls.discard(id)
+                with self.pull_lock:
+                    self.pulls.discard(id)
         elif t == "cancel" and isinstance(id, int):
             if self.put and self.put["id"] == id:
                 self.abort_put()
-            elif id in self.pulls:
-                self.cancelled.add(id)                       # eine unbekannte Nummer wird vergessen: die Menge waechst nicht
+            else:
+                with self.pull_lock:
+                    if id in self.pulls:
+                        self.cancelled.add(id)               # eine unbekannte Nummer wird vergessen: die Menge waechst nicht
 
     def on_binary(self, data):
         p = self.put
@@ -3407,8 +3412,9 @@ class Link:
                 self.ws.send_frame(0x2, head + data[off:off + CHUNK])
             self.reply(id, 200, {})
         finally:
-            self.pulls.discard(id)
-            self.cancelled.discard(id)
+            with self.pull_lock:
+                self.pulls.discard(id)
+                self.cancelled.discard(id)
 
 
 def restart_agent():
