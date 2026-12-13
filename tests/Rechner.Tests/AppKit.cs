@@ -116,6 +116,21 @@ internal sealed class AppKit : IAsyncDisposable
         await tx.CommitAsync(default);
     }
 
+    /// <summary>Writes one line of a person's history through the app's own logic.</summary>
+    public async Task WriteActionAsync(Guid owner, string hostId, string hostName, Rechner.Hosts.ActionKind kind, string target, string result)
+    {
+        await using var tx = await Base.Data.SqlTx.BeginAsync(_data, default);
+        await Rechner.Hosts.ActionLog.Write(tx, owner, hostId, hostName, kind, target, DateTimeOffset.UtcNow, result, default);
+        await tx.CommitAsync(default);
+    }
+
+    /// <summary>The lines of a person's history (the newest first), read through the app's own logic.</summary>
+    public async Task<IReadOnlyList<Rechner.Hosts.ActionRow>> ActionsAsync(Guid owner, int limit = 50)
+    {
+        await using var scope = new Base.Data.SqlScope(_data);
+        return await Rechner.Hosts.ActionLog.Recent(scope, owner, limit, default);
+    }
+
     /// <summary>Runs one statement of a script of this test project (a file next to the test binary) with the person's id as $1.</summary>
     public async Task SeedAsync(string file, Guid person)
     {
