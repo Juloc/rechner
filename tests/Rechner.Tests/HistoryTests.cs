@@ -222,6 +222,22 @@ public sealed class HistoryTests
     }
 
     [Fact]
+    public async Task Flushing_writes_the_minute_in_progress_and_leaves_nothing_in_memory()
+    {
+        await using var kit = await AppKit.StartAsync(background: false);
+        var sampler = kit.App.Services.GetRequiredService<Sampler>();
+        var t = new DateTimeOffset(2026, 3, 10, 12, 0, 5, TimeSpan.Zero);
+        await sampler.TickAsync(t, default);
+        await sampler.TickAsync(t.AddSeconds(5), default);
+        Assert.Equal(0, await kit.CountSamplesAsync());
+
+        Assert.Equal(3, await sampler.FlushAsync(default));      // one row per machine that is on, the mean of its two readings
+        Assert.Equal(3, await kit.CountSamplesAsync("step = 1 and minute = '2026-03-10 12:00:00+00'"));
+        Assert.Empty(sampler.LiveMinute(FakeHosts.Heim));
+        Assert.Equal(0, await sampler.FlushAsync(default));
+    }
+
+    [Fact]
     public async Task The_sampler_reads_the_union_of_the_machines_of_all_people_each_machine_once()
     {
         const string Mine = "00000000-0000-7000-8000-0000000000c1", SecondSub = "person-sub-0002";

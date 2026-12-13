@@ -84,6 +84,17 @@ public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSou
         return batch.Length;
     }
 
+    /// <summary>Finishes the minute in progress now, whatever the clock says, and writes it with every minute still waiting. Used when the app stops, so the readings of the last minute are not lost. Returns how many rows it wrote.</summary>
+    public async Task<int> FlushAsync(CancellationToken ct)
+    {
+        lock (_gate)
+        {
+            foreach (var cur in _live.Values) _pending.AddRange(SampleMath.Bucket(cur.Readings, 1));
+            _live.Clear();
+        }
+        return await WritePendingAsync(ct);
+    }
+
     /// <summary>Folds and cleans (see the class). Returns how many minute rows were folded and how many rows deleted.</summary>
     public async Task<(int Folded, int Deleted)> MaintainAsync(DateTimeOffset now, CancellationToken ct)
     {
@@ -113,5 +124,11 @@ public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSou
             }
         }
         catch (OperationCanceledException) { /* the app stops */ }
+        try
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await FlushAsync(limit.Token);
+        }
+        catch (Exception e) { log.LogWarning(e, "The last minute of the history could not be written when the app stopped."); }
     }
 }
