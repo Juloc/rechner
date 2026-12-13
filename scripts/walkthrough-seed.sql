@@ -70,8 +70,8 @@ from (select id from users order by created_at limit 1) as u;
 
 -- The history of the curves (docs/DESIGN.md, slice 2): seven days of made-up readings of the three machines that are on, in the shape the app keeps them: minute rows for the last 24 hours, 5-minute rows before.
 -- The levels are those of the stand-in machines (Integrations/FakeHosts.cs): a day that rises in the afternoon, slow waves, noise and now and then a stretch of more load. Dev only: a real installation fills the table by itself.
-insert into samples (host_id, minute, step, cpu, mem, disk_read, disk_write, net_in, net_out, temp)
-select h.id, g.t, g.step,
+insert into samples (host_id, minute, step, minutes, cpu, mem, disk_read, disk_write, net_in, net_out, temp)
+select h.id, g.t, g.step, g.step,
   greatest(0.5, least(100, h.cpu + h.cpu_swing * (0.5 * d.day + 0.3 * sin(d.n / 30.0 + h.k) + 0.2 * (random() * 2 - 1) + case when sin(d.n / 20.0 * 1.7 + h.k * 3) > 0.9 then 2.5 else 0 end))),
   greatest(1, least(99, h.mem + h.mem_swing * (0.6 * sin(2 * pi() * d.n / 4320.0 + h.k) + 0.3 * sin(d.n / 60.0 + h.k) + 0.1 * (random() * 2 - 1)))),
   h.disk * greatest(0.1, 0.55 + 0.35 * d.day + 0.2 * (random() * 2 - 1)) * 0.6,
