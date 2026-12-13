@@ -1996,8 +1996,8 @@ def act_process(op):
         isint = lambda v: isinstance(v, int) and not isinstance(v, bool)       # noqa: E731
         if not isint(pid):
             return err(400, "invalid_request", field="pid")
-        if start is not None and not (isint(start) and start >= 0):
-            return err(400, "invalid_request", field="start")
+        if not (isint(start) and start >= 0):
+            return err(400, "invalid_request", field="start")            # der Helfer verlangt die Startzeit immer (sonst koennte die Nummer schon einem anderen Prozess gehoeren)
         if op == "renice" and not (isint(nice) and NICE_LOW <= nice <= NICE_HIGH):
             return err(400, "invalid_request", field="nice")
         if pid <= 1 or pid > PID_MAX:
@@ -2005,9 +2005,7 @@ def act_process(op):
         if pid == os.getpid() or pid == os.getppid():
             return err(409, "refused", reason="protected", pid=pid)
         ctx.line("%s %d" % (op, pid))
-        request = {"verb": "process", "op": verb_op, "pid": pid}
-        if start is not None:
-            request["start"] = start
+        request = {"verb": "process", "op": verb_op, "pid": pid, "start": start}
         if op == "renice":
             request["nice"] = nice
         r = helper_call(request, None, 30)
@@ -2015,6 +2013,7 @@ def act_process(op):
             if r.get("code") == "gone":
                 return err(404, "gone", pid=pid)
             if r.get("code") == "refused":
+                # die Gruende des Helfers (pid, protected, kernel_thread, thread, zombie, nice, no_pidfd, start_changed, denied) gehen durch; freier Text nie
                 reason = r.get("reason") if isinstance(r.get("reason"), str) and CODE_RE.match(r["reason"]) else "refused"
                 return err(409, "refused", reason=reason, pid=pid)
         return from_helper(r, pid=pid, **({"nice": nice} if op == "renice" else {}))

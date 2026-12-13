@@ -527,7 +527,7 @@ class ProcessReasonTests(test_actions.AgentActionBase):
     def test_a_reason_with_a_line_break_is_replaced(self):
         for n, reason in enumerate(("kernel_thread", "kernel_thread\n", "x" * 40)):
             self.rec.helper_reply = {"ok": False, "code": "refused", "reason": reason}
-            status, res = self.post("/v1/host/process/end", {"pid": 4242}, job="%032x" % (n + 1))
+            status, res = self.post("/v1/host/process/end", {"pid": 4242, "start": 5}, job="%032x" % (n + 1))
             self.assertEqual((status, res["reason"]), (409, reason if n == 0 else "refused"))
 
 

@@ -54,12 +54,12 @@ The installer writes and installs in the user's folder only as that user (a plan
 Behind the word `processes` (never on by default; the installer only adds it with `--allow processes`, and installs the root helper for it). Three confirmed actions, each a job like the others (`POST` with a `job` id; one write action at a time; the result is kept in `GET /v1/host/jobs`):
 | Path | Body | What happens |
 | --- | --- | --- |
-| `POST /v1/host/process/end` | `{pid, start?}` | SIGTERM (ask the process to end) |
-| `POST /v1/host/process/kill` | `{pid, start?}` | SIGKILL (force-end) |
-| `POST /v1/host/process/renice` | `{pid, nice, start?}` | nice value `0..19` for the process and all its threads (only less important than normal, never more) |
+| `POST /v1/host/process/end` | `{pid, start}` | SIGTERM (ask the process to end) |
+| `POST /v1/host/process/kill` | `{pid, start}` | SIGKILL (force-end) |
+| `POST /v1/host/process/renice` | `{pid, nice, start}` | nice value `0..19` for the process and all its threads (only less important than normal, never more) |
 
-`start` is the `start` of the process as `GET /v1/host/processes` showed it (seconds since the epoch). The root helper requires it (the agent must always send it): when the process now has another start time (more than 2 s apart), the pid belongs to a new process and nothing happens. The helper opens a pidfd first, checks the process through `/proc`, and sends the signal through that pidfd (`pidfd_send_signal`), so a pid that was reused meanwhile is never hit; without pidfd support (Python before 3.9, kernel before 5.3) it refuses with `no_pidfd`.
-Answers: `200 {ok, pid}`; `404 {error:"gone"}` (no such process any more); `409 {error:"refused", reason}`; `400 invalid_request` (form: `pid` not a whole number, `nice` outside `0..19`, `start` not a number); `403 not_permitted` (word missing); `503 helper_unavailable`.
+`start` (required) is the `start` of the process as `GET /v1/host/processes` showed it (seconds since the epoch). The root helper requires it (the agent must always send it): when the process now has another start time (more than 2 s apart), the pid belongs to a new process and nothing happens. The helper opens a pidfd first, checks the process through `/proc`, and sends the signal through that pidfd (`pidfd_send_signal`), so a pid that was reused meanwhile is never hit; without pidfd support (Python before 3.9, kernel before 5.3) it refuses with `no_pidfd`.
+Answers: `200 {ok, pid}`; `404 {error:"gone"}` (no such process any more); `409 {error:"refused", reason}`; `400 invalid_request` (form: `pid` not a whole number, `nice` outside `0..19`, `start` missing or not a number); `403 not_permitted` (word missing); `503 helper_unavailable`.
 Guards (the agent checks the form and itself, the root helper checks everything again, because it runs as root). Refused with `reason`:
 - `pid`: pid 1 or lower, or above the kernel's maximum;
 - `protected`: the helper, the agent on this connection (socket peer) and all their parents;

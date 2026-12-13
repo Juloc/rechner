@@ -227,7 +227,7 @@ class AgentProcessTests(AgentActionBase):
 
     def test_each_path_sends_exactly_its_request_to_the_helper(self):
         self.reply(ok=True)
-        cases = [("end", {"pid": 4242}, {"verb": "process", "op": "term", "pid": 4242}),
+        cases = [("end", {"pid": 4242, "start": 9}, {"verb": "process", "op": "term", "pid": 4242, "start": 9}),
                  ("kill", {"pid": 4242, "start": 1700000123}, {"verb": "process", "op": "kill", "pid": 4242, "start": 1700000123}),
                  ("renice", {"pid": 4242, "nice": 10, "start": 7}, {"verb": "process", "op": "renice", "pid": 4242, "nice": 10, "start": 7})]
         for n, (path, body, request) in enumerate(cases):
@@ -240,38 +240,46 @@ class AgentProcessTests(AgentActionBase):
 
     def test_the_agent_refuses_the_obvious_before_the_helper_hears_of_it(self):
         for pid in (1, 0, -3):
-            status, res = self.post("/v1/host/process/kill", {"pid": pid}, job="%032x" % (pid + 10))
+            status, res = self.post("/v1/host/process/kill", {"pid": pid, "start": 5}, job="%032x" % (pid + 10))
             self.assertEqual((status, res["error"], res["reason"]), (409, "refused", "pid"), pid)
-        status, res = self.post("/v1/host/process/end", {"pid": os.getpid()}, job="%032x" % 99)
+        status, res = self.post("/v1/host/process/end", {"pid": os.getpid(), "start": 5}, job="%032x" % 99)
         self.assertEqual((status, res["error"], res["reason"]), (409, "refused", "protected"))
         self.nothing_ran()
 
     def test_malformed_bodies_are_400(self):
         for n, (path, body, field) in enumerate([("end", {}, "pid"), ("end", {"pid": "5"}, "pid"), ("end", {"pid": True}, "pid"), ("kill", {"pid": 5.5}, "pid"),
-                                                 ("kill", {"pid": 5, "start": "x"}, "start"), ("renice", {"pid": 5}, "nice"), ("renice", {"pid": 5, "nice": -5}, "nice"),
-                                                 ("renice", {"pid": 5, "nice": 20}, "nice"), ("renice", {"pid": 5, "nice": "3"}, "nice")]):
+                                                 ("kill", {"pid": 5, "start": "x"}, "start"), ("renice", {"pid": 5, "start": 5}, "nice"), ("renice", {"pid": 5, "start": 5, "nice": -5}, "nice"),
+                                                 ("renice", {"pid": 5, "start": 5, "nice": 20}, "nice"), ("renice", {"pid": 5, "start": 5, "nice": "3"}, "nice"),
+                                                 ("end", {"pid": 5}, "start"), ("kill", {"pid": 5, "start": None}, "start"), ("renice", {"pid": 5, "nice": 3}, "start"),
+                                                 ("end", {"pid": 5, "start": -1}, "start"), ("end", {"pid": 5, "start": True}, "start")]):
             status, res = self.post("/v1/host/process/" + path, body, job="%032x" % (n + 1))
             self.assertEqual((status, res["error"], res["field"]), (400, "invalid_request", field), (path, body))
         self.nothing_ran()
 
     def test_gone_and_refused_come_back_with_their_own_words(self):
         self.reply(ok=False, code="gone")
-        status, res = self.post("/v1/host/process/end", {"pid": 4242}, job=JOB)
+        status, res = self.post("/v1/host/process/end", {"pid": 4242, "start": 5}, job=JOB)
         self.assertEqual((status, res["error"]), (404, "gone"))
         self.reply(ok=False, code="refused", reason="kernel_thread")
-        status, res = self.post("/v1/host/process/end", {"pid": 4242}, job="%032x" % 5)
+        status, res = self.post("/v1/host/process/end", {"pid": 4242, "start": 5}, job="%032x" % 5)
         self.assertEqual((status, res["error"], res["reason"]), (409, "refused", "kernel_thread"))
         self.reply(ok=False, code="refused", reason="Permission denied: /root/x")                    # nie freier Text des Helfers
-        self.assertEqual(self.post("/v1/host/process/end", {"pid": 4242}, job="%032x" % 6)[1]["reason"], "refused")
+        self.assertEqual(self.post("/v1/host/process/end", {"pid": 4242, "start": 5}, job="%032x" % 6)[1]["reason"], "refused")
         self.reply(ok=False, code="not_permitted")
-        self.assertEqual(self.post("/v1/host/process/end", {"pid": 4242}, job="%032x" % 7)[0], 403)
+        self.assertEqual(self.post("/v1/host/process/end", {"pid": 4242, "start": 5}, job="%032x" % 7)[0], 403)
         self.rec.helper_reply = None                                                                # kein Helfer
-        status, res = self.post("/v1/host/process/end", {"pid": 4242}, job="%032x" % 8)
+        status, res = self.post("/v1/host/process/end", {"pid": 4242, "start": 5}, job="%032x" % 8)
         self.assertEqual((status, res["error"]), (503, "helper_unavailable"))
+
+    def test_the_reasons_of_the_helper_go_through_as_they_are(self):
+        for n, reason in enumerate(("thread", "zombie", "no_pidfd", "start_changed", "protected", "nice", "denied")):
+            self.reply(ok=False, code="refused", reason=reason)
+            status, res = self.post("/v1/host/process/end", {"pid": 4242, "start": 5}, job="%032x" % (n + 20))
+            self.assertEqual((status, res["error"], res["reason"]), (409, "refused", reason))
 
     def test_the_target_of_the_job_is_the_pid(self):
         self.reply(ok=True)
-        self.post("/v1/host/process/end", {"pid": 4242}, job=JOB)
+        self.post("/v1/host/process/end", {"pid": 4242, "start": 5}, job=JOB)
         self.assertEqual(agent.public_jobs()["jobs"][0]["target"], "4242")
 
     def test_the_version_is_0_16_0(self):
