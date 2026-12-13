@@ -18,12 +18,11 @@ namespace Base.Web.Pages;
 [Budget(Calls = 3, Trips = 5)]
 [Page("/settings/connections", BasePermissions.Settings, MaxBody = 8192)]
 internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings saveHub, SetHubSecret setSecret, CheckHubSignIn checkHub, SaveAiAddress saveAi, SetAiKey setKey, CheckAiConnection checkAi, SaveAiOwnAddress saveOwn, SaveAiConnection saveOwnAll, RemoveAiOwnConnection removeOwn,
-    SaveInstallationSettings saveLevel, AppRoles roles, TimeProvider clock, ShellInfo? shell = null, ShownPages? pages = null) : Page
+    SaveInstallationSettings saveLevel, AppRoles roles, ShellInfo? shell = null, ShownPages? pages = null) : Page
 {
     public const string Address = "/settings/connections";
 
     private ConnectionsView _view = new(new HubSettingsDto(null, null, false, false, null), new HubConnectionDto(null, false, null, null), new Dictionary<string, string>());
-    private bool _fresh;
     private string _origin = "";
     private HubCheckDto? _hubChecked;
     private Error? _hubCheckError;
@@ -33,7 +32,6 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
 
     public override async ValueTask Load(PageContext c)
     {
-        _fresh = StepUpRule.IsFresh(c.Caller!.ConfirmedAt, clock.GetUtcNow());
         _origin = c.Origin;
         var view = await c.Run(read, default);
         if (!view.Ok) { c.Fail(view.Error!); return; }
@@ -44,7 +42,6 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
-        _fresh = StepUpRule.IsFresh(c.Caller!.ConfirmedAt, clock.GetUtcNow());
         _origin = c.Origin;
         switch (form.Get("do"))
         {
@@ -175,7 +172,6 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
         var hub = _view.Hub;
         var ai = _view.Ai;
         var level = _view.Level;
-        IComponent confirmFirst = _fresh ? new Nothing() : new Notice("warn", new T("conn.confirm_first"), new Text(" "), new LinkButtonText(StepUpRule.ConfirmPath + "?purpose=conn&next=" + Uri.EscapeDataString(Address), "stepup.confirm"));
 
         // ---- the hub for signing in ----
         var hubCheckNotice = _hubCheckError is not null ? (IComponent)new ProblemNotice(_hubCheckError) : _hubChecked is not null ? new Notice("ok", new Say("hub.check_ok", ("name", _hubChecked.Name))) : new Nothing();
@@ -187,12 +183,11 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
                 new FormControl("hub_client_id", "hub.client_id", Form, maxLength: 100, start: hub.ClientId ?? "").Hints("off").Raw(),
                 Masked(new FormControl("hub_secret", "hub.secret", Form, ControlKind.Password, maxLength: 200).Hint(hub.SecretSet ? "hub.secret_kept" : "hub.secret_hint").Hints("off").NoEcho(), hub.SecretSet),
                 new FormSwitch("hub_enabled", "hub.enabled", Form, hub.Enabled, "hub.enabled_hint"),
-                confirmFirst,
                 hubCheckNotice,
                 new El(Tag.Div,
                     new Button("common.save") { Name = "do", Value = "hub-save", IconName = Ic.Check },
                     new Button("hub.check", ButtonKind.Outline) { Name = "do", Value = "hub-check", IconName = Ic.CheckCircle },
-                    hub.Url is null ? new Nothing() : new LinkButton(Address + "/hub/remove", "hub.remove", ButtonKind.QuietDanger) { IconName = Ic.Trash }).Class("form-actions").Class("reverse"))));
+                    hub.Url is null ? new Nothing() : new LinkButton(Address + "/hub/remove", "hub.remove", ButtonKind.QuietDanger) { IconName = Ic.Trash }).Class("form-actions").Class("reverse")) { Confirms = "hub.secret" }));
         page.Add(new Card("hub.enter",
             new EnterLine("hub.return_address", _origin + HubPaths.Callback),
             new EnterLine("hub.signed_out_address", _origin + HubPaths.SignedOut),
@@ -206,7 +201,7 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
                 messages.Connected ? new Notice("ok", new T("hubmsg.state_ready")) : new Notice("warn", new T("hubmsg.state_off")),
                 new El(Tag.P, new Say("hubmsg.waiting", ("count", messages.Waiting.ToString(System.Globalization.CultureInfo.InvariantCulture)))),
                 messages.LastCode is { } code ? new El(Tag.P, new Say("hubmsg.last", ("code", code))) : new Nothing(),
-                messages.Connected ? new Nothing() : new El(Tag.Div, new LinkButton(ConnectAskPage.Address, "hubmsg.connect", ButtonKind.Outline)).Class("form-actions")));
+                messages.Connected ? new Nothing() : new El(Tag.Div, new LinkButton(ConnectAskPage.Address, "hubmsg.connect", ButtonKind.Outline) { IconName = Ic.Link }).Class("form-actions")));
 
         if (pages is not null && !pages.Set.HasFlag(BasePageSet.Ai)) return;     // an app that is itself the AI gateway: no AI through the centre
 
@@ -225,12 +220,11 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
                 new FormControl("ai_url", "conn.url", Form, maxLength: 200, start: ai.Url ?? "").Hint("conn.url_hint").Hints("off").Raw(),
                 new FormControl("ai_inner_url", "conn.inner_url", Form, maxLength: 200, start: ai.InnerUrl ?? "").Hint("conn.inner_url_hint").Hints("off").Raw(),
                 Masked(new FormControl("ai_key", "conn.key", Form, ControlKind.Password, maxLength: 300).Hint(ai.KeySet ? "conn.key_kept" : "conn.key_hint").Hints("off").NoEcho(), ai.KeySet),
-                confirmFirst,
                 aiCheckNotice,
                 new El(Tag.Div,
                     new Button("common.save") { Name = "do", Value = "ai-save", IconName = Ic.Check },
                     new Button("conn.check", ButtonKind.Outline) { Name = "do", Value = "ai-check", IconName = Ic.CheckCircle },
-                    ai.Url is null ? new Nothing() : new LinkButton(Address + "/ai/remove", "conn.remove", ButtonKind.QuietDanger) { IconName = Ic.Trash }).Class("form-actions").Class("reverse"))));
+                    ai.Url is null ? new Nothing() : new LinkButton(Address + "/ai/remove", "conn.remove", ButtonKind.QuietDanger) { IconName = Ic.Trash }).Class("form-actions").Class("reverse")) { Confirms = "ai.key" }));
 
         // ---- the AI at an address of its own (1.0.3) ----
         var ownState = !ownOn ? new Notice("", new T("own.state_off")) : !own.KeySet ? new Notice("warn", new T("conn.state_no_key")) : new Notice("ok", new Say("conn.state_ready", ("host", own.Host ?? "")));
@@ -243,12 +237,11 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
                 new FormControl("own_url", "own.url", Form, maxLength: 200, start: own.Url ?? "").Hint("own.url_hint").Hints("off").Raw(),
                 new FormControl("own_inner_url", "own.inner_url", Form, maxLength: 200, start: own.InnerUrl ?? "").Hint("own.inner_url_hint").Hints("off").Raw(),
                 Masked(new FormControl("own_key", "own.key", Form, ControlKind.Password, maxLength: 300).Hint(own.KeySet ? "conn.key_kept" : "own.key_hint").Hints("off").NoEcho(), own.KeySet),
-                confirmFirst,
                 CheckNotice(true),
                 new El(Tag.Div,
                     new Button("common.save") { Name = "do", Value = "own-save", IconName = Ic.Check },
                     new Button("conn.check", ButtonKind.Outline) { Name = "do", Value = "own-check", IconName = Ic.CheckCircle },
-                    ownOn ? new LinkButton(Address + "/ai-own/remove", "own.remove", ButtonKind.QuietDanger) { IconName = Ic.Trash } : new Nothing()).Class("form-actions").Class("reverse"))));
+                    ownOn ? new LinkButton(Address + "/ai-own/remove", "own.remove", ButtonKind.QuietDanger) { IconName = Ic.Trash } : new Nothing()).Class("form-actions").Class("reverse")) { Confirms = "ai.key" }));
 
         // ---- the level of the AI ----
         level.TryGetValue(HubAi.CapKey, out var cap);
@@ -263,6 +256,8 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
                 new FormControl("ai_cap", "conn.cap", Form, ControlKind.Number, start: cap ?? "").Hint("conn.cap_hint").Range("1", "1000").Placeholder("conn.cap_placeholder"),
                 new FormSwitch("ai_person_header", "conn.person_header", Form, !(level.TryGetValue(HubAi.PersonHeaderKey, out var ph) && ph == "false"), "conn.person_header_hint"),
                 new El(Tag.Div, new Button("conn.save_level") { Name = "do", Value = "level-save", IconName = Ic.Check }).Class("form-actions"))));
+        // the other pages of connecting stand under this one (decision 488): linking to another app, the apps that may use this one, outside accounts; each only where this app has it
+        page.Add(new SettingsAreas { Parent = Address });
     }
 
     /// <summary>A secret that is stored shows only dots as its placeholder (the field itself stays empty and is never filled from the store).</summary>
@@ -277,15 +272,6 @@ internal sealed class ConnectionsPage(ReadConnections read, SaveHubSettings save
     [
         new("", "conn.effort_default"), new("minimal", "conn.effort.minimal"), new("low", "conn.effort.low"), new("medium", "conn.effort.medium"), new("high", "conn.effort.high"), new("xhigh", "conn.effort.xhigh"),
     ];
-}
-
-/// <summary>A link that stands inside a line of text (a notice that leads on): the label is a text key, the address a path of this server.</summary>
-internal sealed class LinkButtonText(string href, string labelKey) : IComponent
-{
-    public void Write(ref Html h)
-    {
-        h.Open(Tag.A); h.Set(Attr.Href, href); h.T(labelKey); h.Close(Tag.A);
-    }
 }
 
 /// <summary>Nothing: a place where a part of a page is left out (a notice that is not needed now) writes no markup at all.</summary>

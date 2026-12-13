@@ -97,7 +97,7 @@ internal sealed class AiToolPage(ReadFreedTools read, FreeTool free, UnfreeTool 
         {
             new ProblemNotice(Form.Problem),
             new Words(t),
-            new Form(AiToolsPage.Address + "/" + Uri.EscapeDataString(t?.Name ?? ""), new FormSegmented("mode", "aitools.mode", Form, [.. choices], t?.State ?? AiToolState.Ask)) { Id = id },
+            new Form(AiToolsPage.Address + "/" + Uri.EscapeDataString(t?.Name ?? ""), new FormSegmented("mode", "aitools.mode", Form, [.. choices], t?.State ?? AiToolState.Ask)) { Id = id, Confirms = FreeTool.Purpose },
             new Muted("aitools.mode_hint"),
         };
         if (t is { HasUndo: true }) body.Add(new Muted("aitools.undo_hint"));
@@ -151,7 +151,7 @@ internal sealed class AiActivityPage(ReadToolActivity read, ReadToolUndo readUnd
     {
         public void Write(ref Html h)
         {
-            h.Moment(r.At); h.Text(" · "); h.Text(r.Client);
+            h.Stamp(r.At); h.Text(" · "); h.Text(r.Client);
             if (r.Mode == AiToolState.DoAndTell && !r.Undone) { h.Text(" · "); h.T("aiact.did_and_told"); }
         }
     }
@@ -244,7 +244,7 @@ internal sealed class AiActivityPage(ReadToolActivity read, ReadToolUndo readUnd
         public void Write(ref Html h)
         {
             var title = new Inline<AiChangeRow>(static (ref Html w, AiChangeRow row) => { KindWord(ref w, row.Kind); w.Text(" · "); EntityWord(ref w, row.Entity); }, r);
-            var sub = new Inline<AiChangeRow>(static (ref Html w, AiChangeRow row) => { w.Moment(row.At); w.Text(" · "); AiToolsPage.Title(ref w, row.Tool); }, r);
+            var sub = new Inline<AiChangeRow>(static (ref Html w, AiChangeRow row) => { w.Stamp(row.At); w.Text(" · "); AiToolsPage.Title(ref w, row.Tool); }, r);
             var state = new Inline<AiChangeRow>(static (ref Html w, AiChangeRow row) =>
             {
                 if (row.ArchiveId is null) return;
@@ -338,7 +338,7 @@ internal sealed class AiChangePage(ReadAiChange read, ReadToolUndo readUndo, Rea
             var change = d.Change;
             body.Add(new ValuesBox(
                 new ValueLine(new T("aiact.fact.tool"), new Inline<string>(AiToolsPage.Title, change.Tool)),
-                new ValueLine(new T("aiact.fact.when"), new Inline<DateTimeOffset>(static (ref Html h, DateTimeOffset at) => h.Moment(at), change.At)),
+                new ValueLine(new T("aiact.fact.when"), new Inline<DateTimeOffset>(static (ref Html h, DateTimeOffset at) => h.Stamp(at), change.At)),
                 new ValueLine(new T("aiact.fact.kind"), new Inline<string>(AiActivityPage.KindWord, change.Kind)),
                 new ValueLine(new T("aiact.fact.thing"), new Inline<string>(AiActivityPage.EntityWord, change.Entity))));
             body.Add(new Side("aiact.before", change.Before));
@@ -360,16 +360,22 @@ internal sealed class Inline<T>(Inline<T>.Writer write, T value) : IComponent
     public void Write(ref Html h) => write(ref h, value);
 }
 
-/// <summary>The three pages of a person about their AI, one bar of tabs over them (the person menu has one entry, "AI", and the pages are its tabs). The tokens tab is there only where the app shows the settings pages, which map that page.</summary>
-internal static class AiTabs
+/// <summary>
+/// The pages of a person about their AI, one bar of tabs over them (the person menu has one entry, "AI", and the pages are its tabs). The tokens tab is there only where the app shows the settings pages, which map that page.
+/// An app's own tab (<see cref="BaseAppOptions.AiTab"/>) stands first; its page writes this bar too, with its own address as <paramref name="current"/> (decision 439).
+/// </summary>
+public static class AiTabs
 {
+    /// <summary>The bar of tabs of the AI area, <paramref name="current"/> marked.</summary>
     public static IComponent Bar(BaseAppOptions options, string current)
     {
-        var items = new List<NavLink>
+        var items = new List<NavLink>();
+        if (options.AiTab is { } tab) items.Add(new NavLink(tab.Path, tab.TextKey, current == tab.Path, tab.Icon));
+        items.AddRange(new List<NavLink>
         {
             new(AiToolsPage.Address, "aimenu.tools", current == AiToolsPage.Address, Ic.Bolt),
             new(AiActivityPage.Address, "aimenu.activity", current == AiActivityPage.Address, Ic.Activity),
-        };
+        });
         if (options.BaseApp.HasFlag(BasePageSet.Settings)) items.Add(new NavLink(AccessTokensPage.Address, "aimenu.tokens", current == AccessTokensPage.Address, Ic.Key));
         return new Tabs("aimenu.title", [.. items]);
     }

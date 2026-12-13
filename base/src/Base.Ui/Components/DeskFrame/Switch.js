@@ -48,6 +48,11 @@ class BSwitch extends HTMLElement {
     this.#work.addEventListener('scroll', this.#scrolled, { passive: true });
     this.#observer = new MutationObserver(() => this.#fit());
     this.#observer.observe(this.#work, { childList: true });
+    addEventListener('popstate', this.#pop);
+    document.addEventListener('pointerdown', this.#edgeDown);
+    document.addEventListener('pointerup', this.#edgeUp);
+    document.addEventListener('pointercancel', this.#edgeCancel);
+    this.#guard();
   }
 
   disconnectedCallback() {
@@ -63,7 +68,58 @@ class BSwitch extends HTMLElement {
     document.removeEventListener('click', this.#launcher);
     this.#work?.removeEventListener('scroll', this.#scrolled);
     this.#observer?.disconnect();
+    removeEventListener('popstate', this.#pop);
+    document.removeEventListener('pointerdown', this.#edgeDown);
+    document.removeEventListener('pointerup', this.#edgeUp);
+    document.removeEventListener('pointercancel', this.#edgeCancel);
   }
+
+  // ---- Back on a phone (decision 467) ----
+
+  // the page's own entry is marked "base" and an entry "top" is put on it; the person always stands on "top", so Back lands on "base" and never on the page before (a sign-in, say)
+  #guard() {
+    if (!this.#phone || history.state?.bdesk) return;
+    history.replaceState({ ...(history.state ?? {}), bdesk: 'base' }, '');
+    history.pushState({ bdesk: 'top' }, '');
+  }
+
+  #pop = () => {
+    if (!this.#phone || history.state?.bdesk !== 'base') return;
+    this.#back();
+    history.pushState({ bdesk: 'top' }, '');
+  };
+
+  // what Back does, like the Pixel: the panel that is open, else the program in front or the cards: the home screen shows and the program stays in the overview (it is hidden, not closed); nothing at the home screen
+  #back() {
+    const panel = [...document.querySelectorAll(':popover-open')].at(-1);
+    if (panel) { panel.hidePopover(); return; }
+    if (this.#mode) this.#leave();
+  }
+
+  // "close all": every program goes, then the cards, and the home screen shows
+  #clearAll() {
+    const all = this.#phone ? this.#desk.windows() : this.#windows();
+    for (const win of all) this.#closeCard(win, false);
+    const home = () => { if (this.#mode === 'sw-cards') this.#leave(); };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) home(); else setTimeout(home, CLOSE_MS + 40);
+  }
+
+  // on the home screen a swipe up from the bottom edge opens the cards (the strip is `.l-edge` of the launcher)
+  #edge = null;
+
+  #edgeDown = (e) => {
+    if (!this.#phone || !(e.target instanceof Element) || !e.target.closest('.l-edge')) return;
+    this.#edge = { id: e.pointerId, y: e.clientY };
+  };
+
+  #edgeUp = (e) => {
+    const p = this.#edge;
+    if (!p || p.id !== e.pointerId) return;
+    this.#edge = null;
+    if (p.y - e.clientY > 24) this.#enter('sw-cards');
+  };
+
+  #edgeCancel = () => { this.#edge = null; };
 
   // ---- the windows ----
 
@@ -99,6 +155,7 @@ class BSwitch extends HTMLElement {
       const item = document.createElement('div');
       item.className = 'd-at' + (i === this.#pick ? ' sel' : '') + (win.classList.contains('st-min') ? ' min' : '');
       item.setAttribute('role', 'option');
+      item.dataset.i = String(i);
       item.setAttribute('aria-selected', i === this.#pick ? 'true' : 'false');
       const icon = win.querySelector('.d-wbar .ico');
       if (icon) item.append(icon.cloneNode(true));
@@ -247,6 +304,11 @@ class BSwitch extends HTMLElement {
       if (this.#open) { e.preventDefault(); this.#close(); } else if (this.#mode === 'sw-over' || this.#mode === 'sw-cards') { e.preventDefault(); this.#leave(); }
       return;
     }
+    // the open strip (K04): Enter picks the chosen window, the arrows move the choice; a press on a tile picks it (below)
+    if (this.#open && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); this.#commit(); return; }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); this.#step(e.key === 'ArrowRight' ? 1 : -1); return; }
+    }
     if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'Tab' || e.code === 'Backquote')) {
       e.preventDefault();
       e.stopPropagation();
@@ -270,12 +332,19 @@ class BSwitch extends HTMLElement {
   };
 
   #click = (e) => {
+    if (this.#open) {
+      // a click on a tile of the strip picks that window; a click anywhere else leaves it (K04: the strip never stays stuck)
+      const tile = e.target.closest('.d-at');
+      e.preventDefault();
+      if (tile && tile.dataset.i !== undefined) { this.#pick = Number(tile.dataset.i); this.#commit(); } else this.#close();
+      return;
+    }
     const control = e.target.closest('[data-switch]');
     if (control) {
       e.preventDefault();
       const what = control.dataset.switch;
       if (what === 'overview') this.#toggleOverview();
-      else if (what === 'clear') for (const win of this.#windows()) this.#closeCard(win, false);
+      else if (what === 'clear') this.#clearAll();
       else if (what === 'home') { if (this.#quiet) this.#quiet = false; else this.#home(); }
       return;
     }
@@ -284,7 +353,7 @@ class BSwitch extends HTMLElement {
     if (this.#quiet) { this.#quiet = false; return; }
     if (e.target.closest('[data-act]')) return;           // the close button of a thumbnail is the desk's own
     const win = e.target.closest('.d-work > .d-win');
-    if (win) { e.preventDefault(); this.#activate(win); } else if (!e.target.closest('.d-bar, .d-dock, .d-switch')) this.#leave();
+    if (win) { e.preventDefault(); this.#activate(win); } else if (!e.target.closest('.d-dock, .d-switch')) this.#leave();
   };
 
   // on a phone: the recents button opens the cards instead of its popover, and a program of the launcher opens in a window

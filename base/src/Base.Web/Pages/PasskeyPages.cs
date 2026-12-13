@@ -17,9 +17,9 @@ internal sealed class PasskeysCard(IReadOnlyList<PasskeyRow> passkeys, bool avai
     {
         public void Write(ref Html h)
         {
-            h.T("passkey.created", ("date", h.When(p.CreatedAt)));
+            h.T("passkey.created", ("date", h.StampText(p.CreatedAt)));
             h.Text(" · ");
-            if (p.LastUsedAt is { } used) h.T("passkey.used", ("when", h.When(used))); else h.T("passkey.never");
+            if (p.LastUsedAt is { } used) h.T("passkey.used", ("when", h.StampText(used))); else h.T("passkey.never");
             if (p.Synced) { h.Text(" · "); h.T("passkey.synced"); }
         }
     }
@@ -101,5 +101,5 @@ internal sealed class PasskeyRemovePage(ReadPasskey read, RemovePasskey remove) 
 
     public override void Define(PageBody page) =>
         page.Title("passkey.remove_title").AddDialog(new ConfirmDialog("passkey.remove_title",
-            [new Muted(new El(Tag.Strong, new Text(_passkey?.Name ?? ""))), new Muted("passkey.remove_text")], "passkey.remove", $"/account/passkeys/{_passkey?.Id}/remove", "/account"));
+            [new Muted(new El(Tag.Strong, new Text(_passkey?.Name ?? ""))), new Muted("passkey.remove_text")], "passkey.remove", $"/account/passkeys/{_passkey?.Id}/remove", "/account") { Confirms = "passkey.remove" });
 }

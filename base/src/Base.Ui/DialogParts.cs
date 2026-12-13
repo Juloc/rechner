@@ -19,8 +19,13 @@ public sealed class ProblemNotice(Error? problem) : IComponent
 /// </summary>
 public sealed class ConfirmDialog(string titleKey, IComponent[] question, string confirmKey, string action, string cancelHref, bool danger = true, string icon = Ic.Trash, Error? problem = null) : IComponent
 {
+    internal string CancelHref => cancelHref;
+
     /// <summary>The id of the form the button names (<c>form="..."</c>); two questions on one page (a catalogue) need two ids.</summary>
     public string Id { get; init; } = "confirm-form";
+
+    /// <summary>The purpose of the step the button posts to: the button is then the step's confirmation (<see cref="Form.Confirms"/>, decision 465).</summary>
+    public string? Confirms { get; init; }
 
     public void Write(ref Html h)
     {
@@ -29,7 +34,7 @@ public sealed class ConfirmDialog(string titleKey, IComponent[] question, string
         var body = new IComponent[question.Length + 2];
         body[0] = new ProblemNotice(problem);
         for (var i = 0; i < question.Length; i++) body[i + 1] = question[i];
-        body[^1] = new Form(action) { Id = id, Layout = "" };
+        body[^1] = new Form(action) { Id = id, Layout = "", Confirms = Confirms };
         new DialogCard(titleKey, cancelHref, body, [],
             [new LinkButton(cancelHref, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button(confirmKey, danger ? ButtonKind.Danger : ButtonKind.Primary) { FormId = id, IconName = icon }],
             size: 's').Write(ref h);

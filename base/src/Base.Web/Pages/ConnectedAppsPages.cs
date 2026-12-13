@@ -21,7 +21,7 @@ internal sealed class ConnectedAppsPage(ListConnectedApps list) : Page
         new("connect.col.name", static (ref Html h, ConnectedApp a) => h.Text(a.Name)),
         new("connect.col.origin", static (ref Html h, ConnectedApp a) => h.Text(a.Origin)),
         new("connect.col.scopes", static (ref Html h, ConnectedApp a) => h.Text(string.Join(", ", a.Scopes))) { PhoneHide = true },
-        new("connect.col.linked", static (ref Html h, ConnectedApp a) => h.Moment(a.LinkedAt)) { PhoneHide = true },
+        new("connect.col.linked", static (ref Html h, ConnectedApp a) => h.Stamp(a.LinkedAt)) { PhoneHide = true },
         new("connect.col.state", static (ref Html h, ConnectedApp a) =>
         {
             if (a.RevokedAt is null) Badge.Write(ref h, "connect.state.live", "ok");
@@ -77,5 +77,5 @@ internal sealed class ConnectedAppRevokePage(ListConnectedApps list, RevokeConne
     public override void Define(PageBody page) =>
         page.Title("connect.revoke_title").AddDialog(new ConfirmDialog("connect.revoke_title",
             [new Muted(new El(Tag.Strong, new Text(_app.Name))), new Muted(new Text(_app.Origin)), new Muted("connect.revoke_text")],
-            "connect.revoke", $"{ConnectedAppsPage.Address}/{_app.Id}/revoke", ConnectedAppsPage.Address, problem: Form.Problem));
+            "connect.revoke", $"{ConnectedAppsPage.Address}/{_app.Id}/revoke", ConnectedAppsPage.Address, problem: Form.Problem) { Confirms = "connect.revoke" });
 }
