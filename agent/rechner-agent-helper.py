@@ -18,6 +18,9 @@ Verben (jedes verlangt sein Wort in /etc/rechner-agent/permissions, das nur zaeh
   service        services   systemctl start | stop | restart  <Dienst>  (nicht den Agenten selbst)
   journal        logs       journalctl --unit=<Dienst> -n <N>  (hoechstens 200 Zeilen)
   smart.health   disks      LESEND: smartctl -H -A -j /dev/<name> fuer die Platten, die der Helfer selbst mit lsblk findet (nie ein Name vom Agenten)
+  process        processes  os.kill (SIGTERM | SIGKILL) oder setpriority fuer EINEN Prozess: op term | kill | renice, pid, optional start (Sekunden seit 1970, wie GET /v1/host/processes),
+                            bei renice nice 0..19. Nie pid 1, nie der Helfer, der Agent und deren Eltern, nie ein Kernel-Thread, nie ein Prozess mit anderer Startzeit (pid wiederverwendet).
+                            Antwort: ok, "gone" (es gibt ihn nicht mehr) oder "refused" mit "reason".
   files.*        files-root Dateien als root (docs/FILES.md, "Root"): list, stat, read (Bloecke), create + write (Bloecke, nur in eine neue Datei .rechner-*.part), rename, delete, rmdir, mkdir.
                             Nie ueber einen Link hinweg schreiben oder loeschen, Pfade nur absolut ohne "..", nie die Dateien des Agenten selbst (/etc/rechner-agent, sein Ordner) veraendern.
 Nur die Python-Standardbibliothek.
@@ -30,14 +33,16 @@ import os
 import re
 import select
 import signal
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import time
 
 PERMISSIONS_FILE = "/etc/rechner-agent/permissions"       # absichtlich keine Umgebungsvariable: dieser Helfer laeuft als root
 RIGHTS = ("updates", "reboot", "services", "docker", "logs", "disks", "files-root", "processes")
-VERB_RIGHT = {"apt.refresh": "updates", "apt.upgrade": "updates", "apt.repair": "updates", "power": "reboot", "service": "services", "journal": "logs", "smart.health": "disks",
+VERB_RIGHT = {"apt.refresh": "updates", "apt.upgrade": "updates", "apt.repair": "updates", "power": "reboot", "process": "processes", "service": "services", "journal": "logs", "smart.health": "disks",
               "files.list": "files-root", "files.stat": "files-root", "files.read": "files-root", "files.create": "files-root", "files.write": "files-root",
               "files.rename": "files-root", "files.delete": "files-root", "files.rmdir": "files-root", "files.mkdir": "files-root"}
 PKG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9+.\-]*[a-z0-9+.])?(?::[a-z0-9]+)?\Z")       # kein '-' am Ende: "paket-" hiesse bei apt "entfernen"
@@ -83,6 +88,48 @@ def read_permissions(path=PERMISSIONS_FILE, trusted_uids=(0,)):
     except OSError:
         return set()
     return {w for w in (line.split("#", 1)[0].strip().lower() for line in text.splitlines()) if w in RIGHTS}
+
+
+PID_MAX = 4194304                       # kernel.pid_max kann nicht groesser sein
+PROC_ROOT = "/proc"
+START_SLACK = 2                         # Sekunden: btime und die Startzeit eines Prozesses werden getrennt gelesen und gerundet
+
+
+def proc_stat(proc, pid):
+    """(ppid, Start in Ticks nach dem Hochfahren) aus /proc/<pid>/stat, None wenn es den Prozess nicht gibt. Der Name steht in Klammern: ab der LETZTEN ')' lesen."""
+    try:
+        with open(os.path.join(proc, str(pid), "stat"), encoding="utf-8", errors="replace") as f:
+            text = f.read(4096)
+        f = text[text.rfind(")") + 1:].split()
+        return int(f[1]), int(f[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def proc_start_seconds(proc, ticks):
+    """Startzeit in Sekunden seit 1970 wie der Agent sie in GET /v1/host/processes nennt (btime + Ticks // CLK_TCK); None, wenn btime fehlt."""
+    try:
+        with open(os.path.join(proc, "stat"), encoding="utf-8", errors="replace") as f:
+            m = re.search(r"^btime\s+(\d+)", f.read(262144), re.M)
+        clk = os.sysconf("SC_CLK_TCK") or 100
+    except (OSError, ValueError):
+        return None
+    return int(m.group(1)) + ticks // clk if m else None
+
+
+def peer_pid(rfile):
+    """Die Prozess-Nummer des Agenten, der an dieser Verbindung haengt (SO_PEERCRED); None, wenn rfile kein Socket ist (Tests)."""
+    try:
+        s = socket.fromfd(rfile.fileno(), socket.AF_UNIX, socket.SOCK_STREAM)
+    except (AttributeError, OSError, ValueError):
+        return None
+    try:
+        pid, _uid, _gid = struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+        return pid if pid > 0 else None
+    except (OSError, struct.error):
+        return None
+    finally:
+        s.close()
 
 
 def real_run(argv, on_line, timeout):
@@ -439,8 +486,9 @@ class FileOps:
 class Helper:
     """run, sleep und permissions sind einsetzbar, damit Tests nie ein echtes Programm starten."""
 
-    def __init__(self, run=real_run, sleep=time.sleep, permissions=read_permissions, fs_root="/"):
-        self.run, self.sleep, self.permissions = run, sleep, permissions
+    def __init__(self, run=real_run, sleep=time.sleep, permissions=read_permissions, fs_root="/", proc=PROC_ROOT):
+        self.run, self.sleep, self.permissions, self.proc = run, sleep, permissions, proc
+        self.peer = None                                    # Prozess-Nummer des Agenten an dieser Verbindung (serve setzt sie)
         self.files = FileOps(fs_root)
 
     def handle(self, req, send):
@@ -546,6 +594,69 @@ class Helper:
         r, _ = self._run(["systemctl", op], send, 60)
         return r
 
+    def protected_pids(self):
+        """Der Helfer, der Agent an dieser Verbindung und alle ihre Eltern bis zur 1 (plus die 1 selbst): diese Prozesse beendet und verstellt der Helfer nie."""
+        out = {1}
+        for pid in (os.getpid(), self.peer):
+            for _ in range(64):
+                if not isinstance(pid, int) or pid <= 1 or pid in out:
+                    break
+                out.add(pid)
+                st = proc_stat(self.proc, pid)
+                pid = st[0] if st else 0
+        return out
+
+    def verb_process(self, req, send):
+        """Einen Prozess beenden (term), hart beenden (kill) oder ihm eine niedrigere Prioritaet geben (renice, nice 0..19). Alle Pruefungen hier, der Agent ist nicht vertrauenswuerdig genug."""
+        op, pid, start, nice = req.get("op"), req.get("pid"), req.get("start"), req.get("nice")
+        isint = lambda v: isinstance(v, int) and not isinstance(v, bool)           # noqa: E731
+        if op not in ("term", "kill", "renice") or not isint(pid) or (start is not None and not isint(start)) or (op == "renice" and not isint(nice)):
+            return {"ok": False, "code": "invalid_request"}
+        refuse = lambda reason: {"ok": False, "code": "refused", "reason": reason}  # noqa: E731
+        if pid <= 1 or pid > PID_MAX:
+            return refuse("pid")                           # 0 und negative Nummern wuerden eine ganze Prozessgruppe treffen
+        if op == "renice" and not 0 <= nice <= 19:
+            return refuse("nice")                          # nur weniger wichtig machen, nie wichtiger als normal
+        st = proc_stat(self.proc, pid)
+        if st is None:
+            return {"ok": False, "code": "gone"}
+        if pid in self.protected_pids():
+            return refuse("protected")
+        try:
+            os.readlink(os.path.join(self.proc, str(pid), "exe"))
+        except OSError:
+            return refuse("kernel_thread")                 # Kernel-Threads haben kein Programm (und Zombies sind nicht zu beenden)
+        if st[0] == 2 or pid == 2:
+            return refuse("kernel_thread")
+        if start is not None:
+            seen = proc_start_seconds(self.proc, st[1])
+            if seen is None or abs(seen - start) > START_SLACK:
+                return refuse("start_changed")             # die Nummer gehoert inzwischen einem anderen Prozess
+        try:
+            if op == "renice":
+                tids = [pid]
+                try:
+                    tids += sorted(int(t) for t in os.listdir(os.path.join(self.proc, str(pid), "task"))[:4096] if t.isdigit() and int(t) != pid)
+                except OSError:
+                    pass
+                done = 0
+                for tid in tids:                           # setpriority gilt je Thread: alle Threads des Prozesses
+                    try:
+                        os.setpriority(os.PRIO_PROCESS, tid, nice)
+                        done += 1
+                    except ProcessLookupError:
+                        if tid == pid:
+                            return {"ok": False, "code": "gone"}
+                return {"ok": True, "pid": pid, "nice": nice, "threads": done}
+            os.kill(pid, signal.SIGTERM if op == "term" else signal.SIGKILL)
+        except ProcessLookupError:
+            return {"ok": False, "code": "gone"}
+        except PermissionError:
+            return refuse("denied")
+        except OSError:
+            return {"ok": False, "code": "failed"}
+        return {"ok": True, "pid": pid}
+
     def verb_service(self, req, send):
         op, unit = req.get("op"), req.get("unit")
         if op not in ("start", "stop", "restart") or not isinstance(unit, str) or not UNIT_RE.match(unit):
@@ -635,6 +746,9 @@ def serve(rfile, wfile, helper=None, read_timeout=REQUEST_TIMEOUT):
     if not isinstance(req, dict):
         send({"r": {"ok": False, "code": "invalid_request"}})
         return
+    peer = peer_pid(rfile)
+    if peer:
+        helper.peer = peer
     try:
         result = helper.handle(req, send)
     except Exception:  # noqa: BLE001  # nie mit einem Absturztext antworten

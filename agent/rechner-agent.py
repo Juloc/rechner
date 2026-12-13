@@ -1538,7 +1538,12 @@ WRITE_ROUTES = {
     "/v1/host/docker/pull": ("docker", "docker.pull"),
     "/v1/host/logs/unit": ("logs", "logs.unit"),
     "/v1/host/logs/container": ("logs", "logs.container"),
+    "/v1/host/process/end": ("processes", "process.end"),          # seit 0.15.0: ein Prozess (pid), ueber den root-Helfer
+    "/v1/host/process/kill": ("processes", "process.kill"),
+    "/v1/host/process/renice": ("processes", "process.renice"),
 }
+PID_MAX = 4194304
+NICE_LOW, NICE_HIGH = 0, 19      # nur weniger wichtig machen (siehe docs/AGENT.md)
 WRITE_LOCK = threading.Lock()
 _JOBS = None
 
@@ -1925,6 +1930,41 @@ def act_power(op):
     return run
 
 
+def act_process(op):
+    """Einen Prozess beenden (end: SIGTERM), hart beenden (kill: SIGKILL) oder weniger wichtig machen (renice). Der Agent prueft die Form und sich selbst; alles andere (pid 1, Eltern des Helfers
+    und des Agenten, Kernel-Threads, Startzeit) prueft der root-Helfer noch einmal. Antwort: 200 ok, 404 gone (den Prozess gibt es nicht mehr), 409 refused (mit reason)."""
+    verb_op = {"end": "term", "kill": "kill", "renice": "renice"}[op]
+
+    def run(body, ctx):
+        pid, start, nice = body.get("pid"), body.get("start"), body.get("nice")
+        isint = lambda v: isinstance(v, int) and not isinstance(v, bool)       # noqa: E731
+        if not isint(pid):
+            return err(400, "invalid_request", field="pid")
+        if start is not None and not (isint(start) and start >= 0):
+            return err(400, "invalid_request", field="start")
+        if op == "renice" and not (isint(nice) and NICE_LOW <= nice <= NICE_HIGH):
+            return err(400, "invalid_request", field="nice")
+        if pid <= 1 or pid > PID_MAX:
+            return err(409, "refused", reason="pid", pid=pid)
+        if pid == os.getpid() or pid == os.getppid():
+            return err(409, "refused", reason="protected", pid=pid)
+        ctx.line("%s %d" % (op, pid))
+        request = {"verb": "process", "op": verb_op, "pid": pid}
+        if start is not None:
+            request["start"] = start
+        if op == "renice":
+            request["nice"] = nice
+        r = helper_call(request, None, 30)
+        if isinstance(r, dict) and not r.get("ok"):
+            if r.get("code") == "gone":
+                return err(404, "gone", pid=pid)
+            if r.get("code") == "refused":
+                reason = r.get("reason") if isinstance(r.get("reason"), str) and re.match(r"^[a-z_]{1,32}\Z", r["reason"]) else "refused"
+                return err(409, "refused", reason=reason, pid=pid)
+        return from_helper(r, pid=pid, **({"nice": nice} if op == "renice" else {}))
+    return run
+
+
 def act_service(op):
     def run(body, ctx):
         unit = body.get("unit")
@@ -2083,6 +2123,9 @@ ACTIONS = {
     "docker.pull": act_docker_pull,
     "logs.unit": act_logs_unit,
     "logs.container": act_logs_container,
+    "process.end": act_process("end"),
+    "process.kill": act_process("kill"),
+    "process.renice": act_process("renice"),
 }
 KEEP_BUSY_AFTER = {"power.reboot", "power.poweroff"}       # der Rechner faehrt herunter: bis dahin keine weitere schreibende Aktion
 
@@ -2090,7 +2133,7 @@ KEEP_BUSY_AFTER = {"power.reboot", "power.poweroff"}       # der Rechner faehrt 
 def target_label(action, body):
     if action == "updates.install":
         return "all" if body.get("all") is True else ",".join(str(p) for p in (body.get("packages") if isinstance(body.get("packages"), list) else [])[:MAX_PACKAGES_PER_ACTION])[:200]
-    return clean(body.get("unit") or body.get("id") or "", 100)
+    return clean(body.get("unit") or body.get("id") or body.get("pid") or "", 100)
 
 
 def perform(action, body, emit=None):
