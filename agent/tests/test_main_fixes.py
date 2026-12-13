@@ -352,5 +352,68 @@ class UpdateVersionTests(unittest.TestCase):
         fetch.assert_called_once()
 
 
+class CancelTests(unittest.TestCase):
+    """C11: cancel merkt sich nur die Nummer eines laufenden Abrufs oder bricht die laufende Uebertragung ab; sonst nichts."""
+
+    def link(self):
+        link = agent.Link({"server": "http://127.0.0.1:1", "token": "jat_x"}, handler=agent.api, transfers=True)
+        link.replies = []
+        link.reply = lambda id, status, body: link.replies.append((id, status, body))
+        return link
+
+    def test_cancels_of_unknown_numbers_leave_no_trace(self):
+        link = self.link()
+        for n in range(1000):
+            link.on_text({"t": "cancel", "id": n})
+        self.assertEqual((link.cancelled, link.pulls), (set(), set()))
+
+    def test_a_cancel_of_the_current_put_aborts_it_and_other_numbers_do_not(self):
+        link = self.link()
+        aborted = []
+        link.put = {"id": 7}
+        link.abort_put = lambda: aborted.append(1)
+        link.on_text({"t": "cancel", "id": 8})
+        self.assertEqual(aborted, [])
+        link.on_text({"t": "cancel", "id": 7})
+        self.assertEqual((aborted, link.cancelled), ([1], set()))
+
+    def test_a_cancel_of_a_running_pull_stops_it_between_frames_and_the_sets_are_cleaned(self):
+        link = self.link()
+        data = b"x" * (agent.CHUNK * 3)
+        frames = []
+
+        class Ws:
+            def send_frame(self, op, payload):
+                frames.append(len(payload))
+                link.on_text({"t": "cancel", "id": 11})          # der Server bricht nach dem ersten Stueck ab
+
+        link.ws = Ws()
+        link.send = lambda obj: None
+        link.pulls.add(11)
+        with mock.patch.object(agent, "ask_clipboard_image", lambda: (200, data)):
+            link.do_pull(11, agent.MAX_IMAGE)
+        self.assertEqual(len(frames), 1)
+        self.assertEqual((link.cancelled, link.pulls), (set(), set()))
+        self.assertEqual(link.replies, [])
+
+    def test_a_pull_that_ends_normally_or_fails_leaves_nothing_behind(self):
+        link = self.link()
+        link.ws, link.send = mock.Mock(), (lambda obj: None)
+        for answer in ((200, b"abc"), (204, None), (500, "kein Bild")):
+            link.pulls.add(12)
+            with mock.patch.object(agent, "ask_clipboard_image", lambda a=answer: a):
+                link.do_pull(12, agent.MAX_IMAGE)
+            self.assertEqual((link.cancelled, link.pulls), (set(), set()))
+
+    def test_a_pull_refused_for_too_many_workers_is_not_remembered(self):
+        link = self.link()
+        for _ in range(6):
+            link.workers.acquire()
+        link.on_text({"t": "pull", "id": 13})
+        self.assertEqual((link.pulls, link.replies[-1][:2]), (set(), (13, 429)))
+        link.on_text({"t": "cancel", "id": 13})
+        self.assertEqual(link.cancelled, set())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3138,7 +3138,8 @@ class Link:
         self.transfers = transfers
         self.ws = None
         self.put = None                       # die gerade ankommende Uebertragung
-        self.cancelled = set()
+        self.cancelled = set()                # Nummern laufender Abrufe, die der Server abgebrochen hat (nur solche, nie beliebige Nummern)
+        self.pulls = set()                    # Nummern der gerade laufenden Abrufe (pull)
         self.workers = threading.BoundedSemaphore(6)
         self.updating = threading.Lock()
         self.last_error = ""
@@ -3233,7 +3234,8 @@ class Link:
     def background(self, id, fn):
         """Langsames (GTK-Hauptthread, Helfer abwarten) neben dem Empfang erledigen."""
         if not self.workers.acquire(blocking=False):
-            return self.reply(id, 429, {"error": "zu viele gleichzeitige Anfragen"})
+            self.reply(id, 429, {"error": "zu viele gleichzeitige Anfragen"})
+            return False
 
         def run():
             try:
@@ -3243,6 +3245,7 @@ class Link:
             finally:
                 self.workers.release()
         threading.Thread(target=run, daemon=True).start()
+        return True
 
     # ---- Nachrichten des Servers
     def on_text(self, m):
@@ -3270,11 +3273,14 @@ class Link:
         elif t == "update" and isinstance(id, int):
             self.background(id, lambda: self.do_update(id, m))
         elif t == "pull" and isinstance(id, int):
-            self.background(id, lambda: self.do_pull(id, int(m.get("max") or MAX_IMAGE)))
+            self.pulls.add(id)
+            if not self.background(id, lambda: self.do_pull(id, int(m.get("max") or MAX_IMAGE))):
+                self.pulls.discard(id)
         elif t == "cancel" and isinstance(id, int):
-            self.cancelled.add(id)
             if self.put and self.put["id"] == id:
                 self.abort_put()
+            elif id in self.pulls:
+                self.cancelled.add(id)                       # eine unbekannte Nummer wird vergessen: die Menge waechst nicht
 
     def on_binary(self, data):
         p = self.put
@@ -3321,7 +3327,6 @@ class Link:
             f = open(path, "xb")
         except OSError as e:
             return self.reply(id, 500, {"error": "Ordner nicht beschreibbar: %s" % e.strerror})
-        self.cancelled.discard(id)
         self.put = {"id": id, "kind": kind, "size": size, "got": 0, "f": f, "tmp": tmp, "final": final}
 
     def end_put(self, id):
@@ -3373,19 +3378,22 @@ class Link:
 
     # ---- Bild aus der Zwischenablage zum Server
     def do_pull(self, id, limit):
-        status, data = ask_clipboard_image()
-        if status != 200:
-            return self.reply(id, status, {} if status == 204 else {"error": data})
-        if len(data) > min(limit, MAX_IMAGE):
-            return self.reply(id, 500, {"error": "Bild zu gross"})
-        self.send({"t": "blob", "id": id, "size": len(data)})
-        head = struct.pack(">I", id)
-        for off in range(0, len(data), CHUNK):
-            if id in self.cancelled:
-                self.cancelled.discard(id)
-                return
-            self.ws.send_frame(0x2, head + data[off:off + CHUNK])
-        self.reply(id, 200, {})
+        try:
+            status, data = ask_clipboard_image()
+            if status != 200:
+                return self.reply(id, status, {} if status == 204 else {"error": data})
+            if len(data) > min(limit, MAX_IMAGE):
+                return self.reply(id, 500, {"error": "Bild zu gross"})
+            self.send({"t": "blob", "id": id, "size": len(data)})
+            head = struct.pack(">I", id)
+            for off in range(0, len(data), CHUNK):
+                if id in self.cancelled:
+                    return
+                self.ws.send_frame(0x2, head + data[off:off + CHUNK])
+            self.reply(id, 200, {})
+        finally:
+            self.pulls.discard(id)
+            self.cancelled.discard(id)
 
 
 def restart_agent():
