@@ -4,13 +4,13 @@ using Base.Ui;
 namespace Rechner.Hosts;
 
 /// <summary>
-/// Where every action of V1 leads: Rechner only looks in this version (the owner, 8 December: "first look, actions after"), so the buttons, icons and menus are drawn but nothing runs. The page says that the action comes with V1.1 and leads back. A form that
+/// Where every action of V1 leads: Rechner runs only restart, shut down and the services' start, stop and restart so far (ActionPage); the other buttons, icons and menus (processes, updates, logs) are drawn but nothing runs. The page says that the action comes with V1.1 and leads back. A form that
 /// is sent to it (the chosen rows of a table) only comes back here as a visit: nothing of what was chosen is used or kept.
 /// </summary>
 [Page("/soon/{what}", RechnerPermissions.Read, MaxBody = 8192)]
 public sealed class SoonPage : Page
 {
-    private static readonly HashSet<string> Known = ["end", "force", "priority", "copy", "stop", "start", "restart-service", "logs", "install", "install-one", "check", "restart", "shutdown"];
+    private static readonly HashSet<string> Known = ["end", "force", "priority", "copy", "logs", "install", "install-one", "check"];
 
     private string _what = "other";
 

@@ -23,6 +23,12 @@
 /dienste?host=cubi
 /updates?f=security
 /updates?q=ssl
+# the question before an action (a visit sends nothing): restart and shut down a machine, a service
+/aktion/reboot?host=heim&from=%2F
+/aktion/poweroff?host=cubi&from=%2Fleistung
+/aktion/stop?host=heim&unit=ssh.service&from=%2Fdienste
+/aktion/start?host=heim&unit=nfs-server.service&from=%2Fdienste
+/aktion/reboot?host=win
 /soon/end
 /soon/install
 /account

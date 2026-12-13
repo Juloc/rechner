@@ -3,7 +3,7 @@ using Base.Ui;
 
 namespace Rechner.Hosts;
 
-/// <summary>The services of one machine (decision 9 of the owner): name, state, whether it starts with the machine, how long it has run, memory and its description; fixed icons for start/stop, restart and logs (they come with V1.1), chips for running, failed and off.</summary>
+/// <summary>The services of one machine (decision 9 of the owner): name, state, whether it starts with the machine, how long it has run, memory and its description; icons for start/stop and restart (they lead to the page that asks first, ActionPage) and for logs (V1.1), chips for running, failed and off.</summary>
 [Page("/dienste", RechnerPermissions.Read)]
 public sealed class ServicesPage(ReadServices read) : Page
 {
@@ -44,6 +44,10 @@ public sealed class ServicesPage(ReadServices read) : Page
         new("svc.col.desc", static (ref Html h, MachineService s) => { h.Open(Tag.Span); h.Class("cut"u8); if (s.DescriptionKey is { } k) h.T(k); else h.Text(s.Description ?? ""); h.Close(Tag.Span); }) { From = ColumnFrom.L, OwnLine = true },
     ];
 
+    /// <summary>A service's name has dots, at signs and colons, which a row's address key may not have: the button is the base's <see cref="PostButton"/> that leads to the page that asks first (<see cref="ActionPage"/>), the name in the query.</summary>
+    private static void Act(ref Html h, string what, string hostId, string name, string labelKey, string icon) =>
+        new PostButton("", labelKey) { ConfirmHref = "/aktion/" + what + "?from=%2Fdienste&host=" + Uri.EscapeDataString(hostId) + "&unit=" + Uri.EscapeDataString(name + ".service"), Kind = ButtonKind.Quiet, IconName = icon, IconOnly = true }.Write(ref h);
+
     public override void Define(PageBody page)
     {
         page.Title("svc.title").Sub("svc.sub");
@@ -54,11 +58,11 @@ public sealed class ServicesPage(ReadServices read) : Page
         page.Add(new Table<MachineService>(_list.Rows, Columns, "svc.none")
         {
             LabelKey = "svc.title", Explorer = true, Head = Bar(), Empty = empty,
-            Actions = static (ref Html h, MachineService s) =>
+            Actions = (ref Html h, MachineService s) =>
             {
                 var running = s.State is ServiceState.Run or ServiceState.Start;
-                RowAction.Link(ref h, "/soon/", running ? "stop" : "start", "", running ? "act.stop" : "act.start", running ? "pause" : "play");
-                RowAction.Link(ref h, "/soon/", "restart-service", "", "act.restart", "refresh");
+                Act(ref h, running ? "stop" : "start", host.Id, s.Name, running ? "act.stop" : "act.start", running ? "pause" : "play");
+                Act(ref h, "restart", host.Id, s.Name, "act.restart", "refresh");
                 RowAction.Link(ref h, "/soon/", "logs", "", "act.logs", "file");
             },
             Foot = new Say("svc.shown", ("n", _list.Rows.Count.ToString(CultureInfo.InvariantCulture)), ("all", _list.Counts.All.ToString(CultureInfo.InvariantCulture))),

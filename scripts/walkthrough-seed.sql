@@ -68,6 +68,12 @@ insert into file_links (id, file_id, user_id, token_hash, created_at, expires_at
 select '00000000-0000-7000-8000-0000000000f9'::uuid, '00000000-0000-7000-8000-0000000000f1'::uuid, u.id, sha256(convert_to('seed-link-not-a-token', 'UTF8')), now() - interval '1 day', now() + interval '6 days', 5, 2
 from (select id from users order by created_at limit 1) as u;
 
+-- The history of the actions (docs/DESIGN.md, slice 5): three made-up lines of the first person, so the "Verlauf" of the overview is walked with rows (one went wrong).
+insert into actions (owner_id, host_id, host_name, kind, target, started, result)
+select u.id, v.host_id, v.host_name, v.kind, v.target, now() - v.ago, v.result
+from (select id from users order by created_at limit 1) as u,
+     (values ('heim', 'Heimserver', 'restart', 'ssh.service', interval '20 minutes', 'ok'), ('cubi', 'Cubi', 'reboot', '', interval '3 hours', 'ok'), ('pve', 'Proxmox', 'stop', 'nfs-server.service', interval '1 day 2 hours', 'notpermitted')) as v(host_id, host_name, kind, target, ago, result);
+
 -- The history of the curves (docs/DESIGN.md, slice 2): seven days of made-up readings of the three machines that are on, in the shape the app keeps them: minute rows for the last 24 hours, 5-minute rows before.
 -- The levels are those of the stand-in machines (Integrations/FakeHosts.cs): a day that rises in the afternoon, slow waves, noise and now and then a stretch of more load. Dev only: a real installation fills the table by itself.
 insert into samples (host_id, minute, step, cpu, mem, disk_read, disk_write, net_in, net_out, temp)
