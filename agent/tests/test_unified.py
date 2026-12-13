@@ -44,7 +44,7 @@ class DesktopHelloTests(unittest.TestCase):
     def test_without_any_permission_file_nothing_is_allowed(self):
         # ein Selbst-Update eines alten Desktop-Agenten legt nie eine Datei an: das neue hello nennt keine Woerter
         with tempfile.TemporaryDirectory() as d, mock.patch.object(agent, "PERMISSIONS_FILE", os.path.join(d, "permissions")):
-            self.assertEqual(agent.permissions(argparse.Namespace(allow_updates=False, allow_reboot=False)), set())
+            self.assertEqual(agent.permissions(), set())
 
 
 class RoutingTests(unittest.TestCase):

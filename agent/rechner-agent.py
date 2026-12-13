@@ -143,8 +143,6 @@ def parse_args(argv=None):
     p.add_argument("--no-socket", action="store_true", help="den lokalen Unix-Socket nicht anbieten")
     p.add_argument("--host", action="store_true", help="Host-Modus (Rechner ohne Desktop: Systemwerte, Updates, Dienste, Docker; nur Python-Standardbibliothek)")
     p.add_argument("--desktop", action="store_true", help="Desktop-Modus erzwingen (ohne GTK/Anzeige mit Fehlermeldung beenden statt in den Host-Modus zu wechseln); er beantwortet auch die Host-Anfragen")
-    p.add_argument("--allow-updates", action="store_true", help="Host-Faehigkeiten (Host-Modus und Desktop-Agent): Installieren von Updates erlauben (wirkt erst mit Stufe 3 des Host-Agenten; sonst /etc/rechner-agent/permissions)")
-    p.add_argument("--allow-reboot", action="store_true", help="Host-Faehigkeiten: Neustart erlauben (wirkt erst mit Stufe 3 des Host-Agenten)")
     p.add_argument("--docker-socket", help="Host-Faehigkeiten: Docker-Socket (Standard /var/run/docker.sock); nur lesend benutzt, ein Socket-Proxy ist besser als die Gruppe docker")
     p.add_argument("--forget", action="store_true", help="gespeicherte Einrichtung loeschen und beenden")
     p.add_argument("--yes", action="store_true", help="uninstall: ohne Rueckfrage")
@@ -677,15 +675,9 @@ def read_permissions(path=None, trusted_uids=(0,)):
     return parse_permissions(read_permission_text(path, trusted_uids))
 
 
-def permissions(args=None):
-    """Was dieser Agent lokal erlaubt: Aufrufparameter (--allow-updates, --allow-reboot) plus Datei."""
-    args = args if args is not None else ARGS
-    granted = set(read_permissions())
-    if getattr(args, "allow_updates", False):
-        granted.add("updates")
-    if getattr(args, "allow_reboot", False):
-        granted.add("reboot")
-    return granted
+def permissions():
+    """Was dieser Agent lokal erlaubt: allein die Rechte-Datei (root gehoert sie; der Installer schreibt sie). Aufrufparameter geben kein Recht."""
+    return set(read_permissions())
 
 
 # ---- Systemwerte
@@ -2493,7 +2485,7 @@ if __name__ == "__main__":
     ARGS = parse_args()
 else:
     ARGS = argparse.Namespace(command="run", server=None, code=None, allow_http=False, no_socket=False, forget=False, yes=False, keep_config=False,
-                          host=False, desktop=False, allow_updates=False, allow_reboot=False, docker_socket=None)
+                          host=False, desktop=False, docker_socket=None)
 
 SOCK_DIR = os.environ.get("RECHNER_AGENT_DIR") or os.path.join(UPLOADS, ".agent")   # im Upload-Ordner, den ein Server auf demselben Rechner einbindet
 SOCK = os.path.join(SOCK_DIR, "agent.sock")

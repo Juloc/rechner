@@ -263,5 +263,24 @@ class PermissionFileTests(unittest.TestCase):
         self.assertEqual(len(agent.read_permission_text(self.path, self.me)), 4096)
 
 
+class OldFlagsTests(unittest.TestCase):
+    """C8: --allow-updates und --allow-reboot des Agenten gibt es nicht mehr; Rechte kommen nur aus der Datei (der Installer schreibt sie)."""
+
+    def test_the_flags_are_unknown_and_the_namespace_has_no_trace(self):
+        import io
+        for flag in ("--allow-updates", "--allow-reboot"):
+            with self.assertRaises(SystemExit), mock.patch("sys.stderr", io.StringIO()):
+                agent.parse_args([flag])
+        ns = agent.parse_args(["--host"])
+        self.assertFalse(hasattr(ns, "allow_updates") or hasattr(ns, "allow_reboot"))
+        self.assertFalse(hasattr(agent.ARGS, "allow_updates") or hasattr(agent.ARGS, "allow_reboot"))
+        with open(os.path.join(os.path.dirname(agent.__file__), "rechner-agent.py"), encoding="utf-8") as f:
+            self.assertNotIn("allow_updates", f.read())
+
+    def test_permissions_takes_nothing_from_the_command_line(self):
+        with mock.patch.object(agent, "read_permissions", lambda *a, **k: {"logs"}), mock.patch.object(agent, "ARGS", agent.argparse.Namespace(allow_updates=True, allow_reboot=True)):
+            self.assertEqual(agent.permissions(), {"logs"})
+
+
 if __name__ == "__main__":
     unittest.main()

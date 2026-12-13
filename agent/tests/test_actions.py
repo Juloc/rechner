@@ -204,7 +204,7 @@ class RefusalTests(AgentActionBase):
 
     def test_no_permission_by_default(self):
         with mock.patch.object(agent, "read_permissions", lambda *a, **k: set()), mock.patch.object(agent, "permissions", ORIGINAL_PERMISSIONS):
-            self.assertEqual(agent.permissions(agent.argparse.Namespace(allow_updates=False, allow_reboot=False)), set())
+            self.assertEqual(agent.permissions(), set())
         self.assertEqual(agent.parse_permissions("# updates\n  # reboot\n"), set())
 
     def test_only_get_for_reads_and_only_post_for_actions(self):
