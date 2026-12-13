@@ -68,7 +68,8 @@ LOG_BYTES = 200 * 1024                  # und hoechstens so viel insgesamt (eine
 LOG_MAX = 200
 SMART_MAX_DEVICES = 16
 DEVICE_RE = re.compile(r"^[a-z][a-z0-9]{1,15}\Z")      # Plattenname fuer /dev/<name>; der Helfer bildet die Liste selbst, nie vom Agenten
-POWER_UNITS = ("systemd-reboot", "systemd-poweroff", "systemd-halt", "systemd-kexec", "systemd-soft-reboot")      # starten die Maschine neu oder fahren sie herunter
+POWER_UNITS = ("systemd-reboot", "systemd-poweroff", "systemd-halt", "systemd-kexec", "systemd-soft-reboot",
+               "systemd-suspend", "systemd-hibernate", "systemd-hybrid-sleep", "systemd-suspend-then-hibernate")      # starten die Maschine neu, fahren sie herunter oder legen sie schlafen (Schlaf ist Strom: das Wort reboot)
 ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C", "DEBIAN_FRONTEND": "noninteractive",
        "APT_LISTCHANGES_FRONTEND": "none", "NEEDRESTART_MODE": "l", "NEEDRESTART_SUSPEND": "1", "UCF_FORCE_CONFFOLD": "1"}      # needrestart nur melden, nie Dienste von selbst neu starten
 

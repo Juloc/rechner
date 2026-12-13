@@ -49,6 +49,34 @@ class RootNeedsOfADesktopReRunTests(TmpCase):                       # Punkt 2
         self.assertEqual(rc, 0, err)
 
 
+class SleepUnitsTests(unittest.TestCase):                            # Punkt 7
+    def setUp(self):
+        self.ran, self.words = [], {"services"}
+
+        def run(argv, on_line, timeout):
+            self.ran.append(argv)
+            return 0, ["active"]
+        self.h = helper.Helper(run=run, sleep=lambda s: None, permissions=lambda: set(self.words))
+
+    def service(self, op, unit):
+        return self.h.handle({"verb": "service", "op": op, "unit": unit}, lambda x: None)
+
+    def test_the_sleep_units_need_the_word_reboot_like_the_power_units(self):
+        units = ("systemd-suspend.service", "systemd-hibernate.service", "systemd-hybrid-sleep.service", "systemd-suspend-then-hibernate.service")
+        for unit in units:
+            for op in ("start", "stop", "restart"):
+                self.assertEqual(self.service(op, unit), {"ok": False, "code": "not_permitted"}, (op, unit))
+        self.assertEqual(self.ran, [])
+        self.words = {"services", "reboot"}
+        for unit in units:
+            self.assertTrue(self.service("start", unit)["ok"], unit)
+        self.assertEqual(len(self.ran), len(units) * 2)                                  # je Einheit start und is-active
+
+    def test_a_look_alike_is_still_a_plain_service(self):
+        self.assertTrue(self.service("restart", "systemd-suspend-x.service")["ok"])
+        self.assertTrue(self.service("restart", "my-systemd-hibernate.service")["ok"])
+
+
 class WordsTrustTests(TmpCase):                                      # Punkt 6: die Vertrauenspruefung von words_in_file (install-agent.sh)
     KNOWN = "updates reboot services docker logs disks files-root processes wol wol-any"
 
