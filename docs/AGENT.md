@@ -1,6 +1,6 @@
 # The Rechner agent
 
-Source: `agent/`. It began as the JulOS agent (agent 0.13.0, copied from JulOS `next/src/JulOS/AgentFiles`, branch `dev`) and became the Rechner agent with 0.14.0; 0.15.0 adds process actions; 0.16.0 adds the network cards (`nics`) and Wake-on-LAN; 0.17.0 closes the last gaps of the security review (see "Security fixes").
+Source: `agent/`. It began as the JulOS agent (agent 0.13.0, copied from JulOS `next/src/JulOS/AgentFiles`, branch `dev`) and became the Rechner agent with 0.14.0; 0.15.0 adds process actions; 0.16.0 adds the network cards (`nics`) and Wake-on-LAN; 0.17.0 (current) closes the last gaps of the security review (see "Security fixes").
 Decision and the steps A1 to A5: [DESIGN.md](DESIGN.md), "The Rechner agent".
 
 ## What it does
