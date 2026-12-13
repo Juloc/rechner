@@ -18,8 +18,8 @@ Verben (jedes verlangt sein Wort in /etc/rechner-agent/permissions, das nur zaeh
   service        services   systemctl start | stop | restart  <Dienst>  (nicht den Agenten selbst)
   journal        logs       journalctl --unit=<Dienst> -n <N>  (hoechstens 200 Zeilen)
   smart.health   disks      LESEND: smartctl -H -A -j /dev/<name> fuer die Platten, die der Helfer selbst mit lsblk findet (nie ein Name vom Agenten)
-  process        processes  os.kill (SIGTERM | SIGKILL) oder setpriority fuer EINEN Prozess: op term | kill | renice, pid, optional start (Sekunden seit 1970, wie GET /v1/host/processes),
-                            bei renice nice 0..19. Nie pid 1, nie der Helfer, der Agent und deren Eltern, nie ein Kernel-Thread, nie ein Prozess mit anderer Startzeit (pid wiederverwendet).
+  process        processes  pidfd_send_signal (SIGTERM | SIGKILL) oder setpriority fuer EINEN Prozess: op term | kill | renice, pid, start (Pflicht; Sekunden seit 1970, wie GET /v1/host/processes),
+                            bei renice nice 0..19, nie niedriger als der Prozess jetzt hat. Nie pid 1, nie eine Thread-Nummer, nie ein Zombie, nie der Helfer, der Agent und deren Eltern, nie ein Kernel-Thread, nie ein Prozess mit anderer Startzeit (pid wiederverwendet).
                             Antwort: ok, "gone" (es gibt ihn nicht mehr) oder "refused" mit "reason".
   files.*        files-root Dateien als root (docs/FILES.md, "Root"): list, stat, read (Bloecke), create + write (Bloecke, nur in eine neue Datei .rechner-*.part), rename, delete, rmdir, mkdir.
                             Nie ueber einen Link hinweg schreiben oder loeschen, Pfade nur absolut ohne "..", nie die Dateien des Agenten selbst (/etc/rechner-agent, sein Ordner) veraendern.
@@ -95,15 +95,47 @@ PROC_ROOT = "/proc"
 START_SLACK = 2                         # Sekunden: btime und die Startzeit eines Prozesses werden getrennt gelesen und gerundet
 
 
-def proc_stat(proc, pid):
-    """(ppid, Start in Ticks nach dem Hochfahren) aus /proc/<pid>/stat, None wenn es den Prozess nicht gibt. Der Name steht in Klammern: ab der LETZTEN ')' lesen."""
+def proc_stat(proc, pid, tid=None):
+    """(ppid, Start in Ticks nach dem Hochfahren, Zustand, nice) aus /proc/<pid>/stat (mit tid: aus task/<tid>/stat), None wenn es den Prozess nicht gibt.
+    Der Name steht in Klammern: ab der LETZTEN ')' lesen."""
+    path = [proc, str(pid)] + (["task", str(tid)] if tid is not None else []) + ["stat"]
     try:
-        with open(os.path.join(proc, str(pid), "stat"), encoding="utf-8", errors="replace") as f:
+        with open(os.path.join(*path), encoding="utf-8", errors="replace") as f:
             text = f.read(4096)
         f = text[text.rfind(")") + 1:].split()
-        return int(f[1]), int(f[19])
+        return int(f[1]), int(f[19]), f[0], int(f[16])
     except (OSError, ValueError, IndexError):
         return None
+
+
+def proc_tgid(proc, pid):
+    """Die Prozess-Nummer, zu der pid gehoert (Tgid in /proc/<pid>/status); None, wenn unlesbar. Eine Thread-Nummer hat ein anderes Tgid als sie selbst."""
+    try:
+        with open(os.path.join(proc, str(pid), "status"), encoding="utf-8", errors="replace") as f:
+            m = re.search(r"^Tgid:\s*(\d+)", f.read(8192), re.M)
+    except OSError:
+        return None
+    return int(m.group(1)) if m else None
+
+
+def pidfd_open(pid):
+    """Eine feste Verbindung zu GENAU diesem Prozess: die Nummer kann danach nicht mehr an einen anderen Prozess gehen. Ohne pidfd (Python vor 3.9, Kernel vor 5.3): OSError(ENOSYS)."""
+    if not hasattr(os, "pidfd_open"):
+        raise OSError(errno.ENOSYS, "pidfd_open")
+    return os.pidfd_open(pid)
+
+
+def pidfd_send_signal(fd, sig):
+    if not hasattr(signal, "pidfd_send_signal"):
+        raise OSError(errno.ENOSYS, "pidfd_send_signal")
+    signal.pidfd_send_signal(fd, sig)
+
+
+def pidfd_exited(fd):
+    """True, wenn der Prozess hinter fd beendet ist (der pidfd ist dann lesbar); seine Nummer kann erst nach dem Einsammeln neu vergeben werden."""
+    p = select.poll()
+    p.register(fd, select.POLLIN)
+    return bool(p.poll(0))
 
 
 def proc_start_seconds(proc, ticks):
@@ -607,31 +639,52 @@ class Helper:
         return out
 
     def verb_process(self, req, send):
-        """Einen Prozess beenden (term), hart beenden (kill) oder ihm eine niedrigere Prioritaet geben (renice, nice 0..19). Alle Pruefungen hier, der Agent ist nicht vertrauenswuerdig genug."""
+        """Einen Prozess beenden (term), hart beenden (kill) oder ihm eine niedrigere Prioritaet geben (renice, nice 0..19). Alle Pruefungen hier, der Agent ist nicht vertrauenswuerdig genug.
+        `start` ist Pflicht (die Startzeit aus GET /v1/host/processes): ohne sie koennte die Nummer schon einem anderen Prozess gehoeren. Erst wird ein pidfd geoeffnet, DANN geprueft
+        und mit pidfd_send_signal gesendet: so trifft das Signal den geprueften Prozess und keinen, der die Nummer inzwischen bekam."""
         op, pid, start, nice = req.get("op"), req.get("pid"), req.get("start"), req.get("nice")
         isint = lambda v: isinstance(v, int) and not isinstance(v, bool)           # noqa: E731
-        if op not in ("term", "kill", "renice") or not isint(pid) or (start is not None and not isint(start)) or (op == "renice" and not isint(nice)):
+        if op not in ("term", "kill", "renice") or not isint(pid) or not isint(start) or (op == "renice" and not isint(nice)):
             return {"ok": False, "code": "invalid_request"}
         refuse = lambda reason: {"ok": False, "code": "refused", "reason": reason}  # noqa: E731
         if pid <= 1 or pid > PID_MAX:
             return refuse("pid")                           # 0 und negative Nummern wuerden eine ganze Prozessgruppe treffen
         if op == "renice" and not 0 <= nice <= 19:
             return refuse("nice")                          # nur weniger wichtig machen, nie wichtiger als normal
+        try:
+            fd = pidfd_open(pid)
+        except ProcessLookupError:
+            return {"ok": False, "code": "gone"}
+        except PermissionError:
+            return refuse("denied")
+        except OSError:
+            return refuse("no_pidfd")                      # ohne pidfd gibt es keine sichere Zuordnung der Nummer: lieber nichts tun
+        try:
+            return self._process_checked(op, pid, start, nice, fd, refuse)
+        finally:
+            os.close(fd)
+
+    def _process_checked(self, op, pid, start, nice, fd, refuse):
         st = proc_stat(self.proc, pid)
         if st is None:
             return {"ok": False, "code": "gone"}
+        if proc_tgid(self.proc, pid) != pid:
+            return refuse("thread")                        # das ist die Nummer eines Threads, nicht eines Prozesses
+        if st[2] in ("Z", "X"):
+            return refuse("zombie")                        # schon beendet, nur noch nicht eingesammelt: es gibt nichts zu beenden
         if pid in self.protected_pids():
             return refuse("protected")
         try:
             os.readlink(os.path.join(self.proc, str(pid), "exe"))
         except OSError:
-            return refuse("kernel_thread")                 # Kernel-Threads haben kein Programm (und Zombies sind nicht zu beenden)
-        if st[0] == 2 or pid == 2:
+            return refuse("kernel_thread")                 # Kernel-Threads haben kein Programm
+        if st[0] == 2:
             return refuse("kernel_thread")
-        if start is not None:
-            seen = proc_start_seconds(self.proc, st[1])
-            if seen is None or abs(seen - start) > START_SLACK:
-                return refuse("start_changed")             # die Nummer gehoert inzwischen einem anderen Prozess
+        seen = proc_start_seconds(self.proc, st[1])
+        if seen is None or abs(seen - start) > START_SLACK:
+            return refuse("start_changed")                 # die Nummer gehoert inzwischen einem anderen Prozess
+        if op == "renice" and nice < st[3]:
+            return refuse("nice")                          # nie wichtiger machen, als der Prozess jetzt ist
         try:
             if op == "renice":
                 tids = [pid]
@@ -641,14 +694,17 @@ class Helper:
                     pass
                 done = 0
                 for tid in tids:                           # setpriority gilt je Thread: alle Threads des Prozesses
+                    if pidfd_exited(fd):
+                        return {"ok": False, "code": "gone"}          # beendet: seine Nummer koennte schon neu vergeben sein
+                    cur = proc_stat(self.proc, pid, tid)
                     try:
-                        os.setpriority(os.PRIO_PROCESS, tid, nice)
+                        os.setpriority(os.PRIO_PROCESS, tid, max(nice, cur[3]) if cur else nice)       # ein Thread, der schon weniger wichtig ist, wird nie wichtiger
                         done += 1
                     except ProcessLookupError:
                         if tid == pid:
                             return {"ok": False, "code": "gone"}
                 return {"ok": True, "pid": pid, "nice": nice, "threads": done}
-            os.kill(pid, signal.SIGTERM if op == "term" else signal.SIGKILL)
+            pidfd_send_signal(fd, signal.SIGTERM if op == "term" else signal.SIGKILL)
         except ProcessLookupError:
             return {"ok": False, "code": "gone"}
         except PermissionError:

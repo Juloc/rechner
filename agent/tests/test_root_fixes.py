@@ -5,10 +5,13 @@ ausgefuehrt; der Helfer bekommt Wegwerf-/proc und Wegwerf-Wurzel.
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
+import test_process_actions as tpa
 from test_actions import helper
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -101,6 +104,94 @@ class UserFolderWritesTests(TmpCase):                  # D1, D2
         for needle in ('as_user rm -f "$auto_path/rechner-agent.desktop"', 'as_user rm -f "$unit_path"'):
             self.assertIn(needle, SCRIPT_TEXT)
         self.assertIn('chown -h "$RUN_USER":"$RUN_GROUP" "$1"', shell_function("own_dir"))
+
+
+class ProcessGuardTests(unittest.TestCase):            # D3, D9: Wegwerf-/proc, pidfd und setpriority ersetzt, nie ein echtes Signal
+    PID = tpa.HelperProcessTests.PID
+    setUp = tpa.HelperProcessTests.setUp
+    make = tpa.HelperProcessTests.make
+    req = tpa.HelperProcessTests.req
+    call = tpa.HelperProcessTests.call
+    refused = tpa.HelperProcessTests.refused
+
+    def test_a_thread_id_is_refused_in_every_op(self):                                        # D3
+        h = self.make({4300: {"ppid": 100, "tgid": self.PID}})
+        for op in ("term", "kill", "renice"):
+            self.refused(self.call(h, op, pid=4300, nice=5), "thread")
+
+    def test_a_missing_or_wrong_status_never_passes_as_a_process(self):                       # D3
+        h = self.make()
+        os.unlink(os.path.join(self.tmp, str(self.PID), "status"))
+        self.refused(self.call(h, "kill"), "thread")
+
+    def test_start_is_required_in_every_op(self):                                              # D9
+        h = self.make()
+        for op in ("term", "kill", "renice"):
+            r = self.req(h, op=op, pid=self.PID, nice=5)
+            self.assertEqual(r, {"ok": False, "code": "invalid_request"}, op)
+            r = self.req(h, op=op, pid=self.PID, nice=5, start=None)
+            self.assertEqual(r, {"ok": False, "code": "invalid_request"}, op)
+        self.kill.assert_not_called()
+        self.prio.assert_not_called()
+
+    def test_the_signal_goes_through_the_pidfd_and_the_pidfd_is_closed(self):                # D9
+        h = self.make()
+        with mock.patch.object(os, "kill", side_effect=AssertionError("os.kill")) as plain:
+            self.assertTrue(self.call(h, "kill")["ok"])
+        plain.assert_not_called()
+        self.kill.assert_called_once_with(self.PID, signal.SIGKILL)
+        for fd in self.fdpid:
+            with self.assertRaises(OSError):
+                os.fstat(fd)                                                                    # geschlossen
+
+    def test_without_pidfd_nothing_is_sent(self):                                             # D9
+        h = self.make()
+        with mock.patch.object(helper, "pidfd_open", side_effect=OSError(38, "x")):
+            for op in ("term", "kill", "renice"):
+                self.refused(self.call(h, op, nice=5), "no_pidfd")
+
+    def test_the_pidfd_is_opened_before_any_check_so_a_new_owner_of_the_number_is_never_hit(self):
+        h = self.make()
+        seen = []
+        real = helper.proc_stat
+        with mock.patch.object(helper, "pidfd_open", side_effect=lambda pid: seen.append("open") or os.open(os.devnull, os.O_RDONLY)), \
+                mock.patch.object(helper, "proc_stat", side_effect=lambda *a, **k: seen.append("check") or real(*a, **k)), \
+                mock.patch.object(helper, "pidfd_send_signal", side_effect=lambda fd, sig: seen.append("send")):
+            self.assertTrue(self.call(h, "term")["ok"])
+        self.assertEqual(seen[0], "open")
+        self.assertEqual(seen[-1], "send")
+
+    def test_a_zombie_is_refused_as_zombie_not_as_kernel_thread(self):                       # D9
+        h = self.make({4400: {"ppid": 100, "state": "Z", "exe": False}})
+        for op in ("term", "kill", "renice"):
+            self.refused(self.call(h, op, pid=4400, nice=5), "zombie")
+
+    def test_a_renice_below_the_current_nice_is_refused_and_a_thread_is_never_raised(self):  # D9
+        h = self.make({self.PID: {"ppid": 100, "nice": 10, "tasks": [self.PID, 4243], "tasknice": {self.PID: 10, 4243: 15}}})
+        self.refused(self.call(h, "renice", nice=5), "nice")
+        r = self.call(h, "renice", nice=12)
+        self.assertEqual((r["ok"], r["threads"]), (True, 2))
+        self.assertEqual({c.args[1]: c.args[2] for c in self.prio.call_args_list}, {self.PID: 12, 4243: 15})     # der Thread auf 15 bleibt auf 15
+
+    def test_a_process_that_ended_meanwhile_is_not_reniced(self):                            # D9
+        h = self.make()
+        self.exited = True
+        self.assertEqual(self.call(h, "renice", nice=5), {"ok": False, "code": "gone"})
+        self.prio.assert_not_called()
+
+    def test_the_real_pidfd_functions_open_own_process_without_a_signal(self):
+        try:
+            fd = helper.pidfd_open(os.getpid())
+        except OSError:
+            self.skipTest("no pidfd on this machine")
+        self.addCleanup(os.close, fd)
+        self.assertFalse(helper.pidfd_exited(fd))
+        self.assertEqual(helper.proc_tgid("/proc", os.getpid()), os.getpid())
+
+    def test_the_dead_pid_2_clause_is_gone_but_pid_2_stays_refused(self):                    # D9
+        self.assertNotIn("or pid == 2", read(os.path.join(ROOT, "rechner-agent-helper.py")))
+        h = self.make({2: {"ppid": 0, "exe": False}})
+        self.refused(self.call(h, "kill", pid=2), "kernel_thread")
 
 
 if __name__ == "__main__":

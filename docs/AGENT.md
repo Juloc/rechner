@@ -52,13 +52,16 @@ Behind the word `processes` (never on by default; the installer only adds it wit
 | `POST /v1/host/process/kill` | `{pid, start?}` | SIGKILL (force-end) |
 | `POST /v1/host/process/renice` | `{pid, nice, start?}` | nice value `0..19` for the process and all its threads (only less important than normal, never more) |
 
-`start` is the `start` of the process as `GET /v1/host/processes` showed it (seconds since the epoch). When it is given and the process now has another start time (more than 2 s apart), the pid belongs to a new process and nothing happens.
+`start` is the `start` of the process as `GET /v1/host/processes` showed it (seconds since the epoch). The root helper requires it (the agent must always send it): when the process now has another start time (more than 2 s apart), the pid belongs to a new process and nothing happens. The helper opens a pidfd first, checks the process through `/proc`, and sends the signal through that pidfd (`pidfd_send_signal`), so a pid that was reused meanwhile is never hit; without pidfd support (Python before 3.9, kernel before 5.3) it refuses with `no_pidfd`.
 Answers: `200 {ok, pid}`; `404 {error:"gone"}` (no such process any more); `409 {error:"refused", reason}`; `400 invalid_request` (form: `pid` not a whole number, `nice` outside `0..19`, `start` not a number); `403 not_permitted` (word missing); `503 helper_unavailable`.
 Guards (the agent checks the form and itself, the root helper checks everything again, because it runs as root). Refused with `reason`:
 - `pid`: pid 1 or lower, or above the kernel's maximum;
 - `protected`: the helper, the agent on this connection (socket peer) and all their parents;
 - `kernel_thread`: no `/proc/<pid>/exe`, or the parent is pid 2;
-- `nice`: outside `0..19`;
+- `thread`: the number is a thread id (its `Tgid` is another process);
+- `zombie`: the process has ended and is only not collected yet;
+- `nice`: outside `0..19`, or below the nice value the process has now (renice never makes a process more important; a thread that is less important already keeps its value);
+- `no_pidfd`: the machine cannot hold a process by a pidfd, so nothing is done;
 - `start_changed`: see above;
 - `denied`: the kernel said no.
 
