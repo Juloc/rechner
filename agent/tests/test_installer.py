@@ -209,7 +209,7 @@ class DesktopBranchTests(unittest.TestCase):
         if "systemctl daemon-reload" in out:
             for line in ("ListenStream=/run/rechner-agent-helper.sock", "SocketMode=0600", "Accept=yes", "StandardInput=socket", "root-owned"):
                 self.assertIn(line, out)
-            user = out.split("JulOS desktop agent for ")[1].split(":")[0]
+            user = out.split("Rechner desktop agent for ")[1].split(":")[0]
             self.assertIn("SocketUser=" + user, out)
             self.assertIn("SocketGroup=", out)
             self.assertNotIn("SocketMode=0666", out)

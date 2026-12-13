@@ -584,7 +584,8 @@ class ModeTests(unittest.TestCase):
 
     def test_a_desktop_machine_without_display_does_not_silently_become_a_host(self):
         with mock.patch.object(agent, "gtk_stack_problems", lambda: []), mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("DISPLAY", None)
+            for name in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"):     # a Wayland session (WSLg) would give the Wayland message instead
+                os.environ.pop(name, None)
             self.assertEqual(agent.choose_mode(self.ns()), "desktop")
             problems, _ = agent.missing_requirements("desktop")
             self.assertTrue(any("--host" in p for p in problems))
