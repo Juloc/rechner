@@ -898,7 +898,7 @@ def serve(rfile, wfile, helper=None, read_timeout=REQUEST_TIMEOUT, send_timeout=
     try:
         raw = read_request_line(rfile, read_timeout)
         req = json.loads(raw.decode("utf-8", "replace")) if raw else None
-    except ValueError:
+    except (ValueError, RecursionError):                   # eine tief verschachtelte Zeile ("[[[[...") wirft RecursionError, nicht ValueError
         req = None
     if not isinstance(req, dict):
         send({"r": {"ok": False, "code": "invalid_request"}})

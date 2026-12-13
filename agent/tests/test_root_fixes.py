@@ -749,5 +749,16 @@ class ClipScanTests(TmpCase):                         # D16: rechner-clip.py mit
         self.clip.write_err(os.path.join(self.tmp, "nowhere", "x.err"), "grund")           # kein Ordner: kein Absturz
 
 
+class DeepJsonTests(unittest.TestCase):               # D17
+    def test_a_deeply_nested_line_is_an_invalid_request_not_a_crash(self):
+        for line in (b"[" * 100000, b'{"verb":' + b"[" * 100000, b'{"a":' * 30000):
+            out = io.BytesIO()
+            ran = []
+            h = helper.Helper(run=lambda *a: ran.append(a), sleep=lambda s: None, permissions=lambda: {"updates"})
+            helper.serve(io.BytesIO(line + b"\n"), out, h)
+            self.assertEqual(json.loads(out.getvalue()), {"r": {"ok": False, "code": "invalid_request"}})
+            self.assertEqual(ran, [])
+
+
 if __name__ == "__main__":
     unittest.main()
