@@ -8,6 +8,7 @@ import threading
 import unittest
 from unittest import mock
 
+import test_wol
 from test_host import agent
 
 
@@ -61,6 +62,62 @@ class SessionFrameTests(unittest.TestCase):
             with self.assertRaises(StopLoop):                 # erreicht: die Schleife hat den Fehler gefangen und wartet vor dem Neuverbinden
                 link.run()
         self.assertTrue(link.last_error is not None)
+
+
+class WolRateTests(test_wol.WolBase):
+    """C2 und C3: eine Sperre fuer alle fremden MACs (kein Wachstum), die Zeit wird beim Pruefen vorgemerkt."""
+    ANY = test_wol.FILE + "wol-any\n"
+
+    def test_all_macs_outside_the_file_share_one_wait_and_the_table_does_not_grow(self):
+        self.assertEqual(self.send({"mac": "00:00:5e:00:53:30"}, text=self.ANY)[0], 200)
+        for n in range(0x40, 0x70):
+            self.clock[0] += 0.01
+            self.assertEqual(self.send({"mac": "00:00:5e:00:53:%02x" % n}, text=self.ANY)[0], 429)
+        self.assertEqual(len(agent._WOL_LAST), 1)
+        self.clock[0] += 5
+        self.assertEqual(self.send({"mac": "00:00:5e:00:53:31"}, text=self.ANY)[0], 200)
+        self.assertEqual(len(agent._WOL_LAST), 1)
+
+    def test_a_target_of_the_file_keeps_its_own_wait_beside_the_shared_one(self):
+        self.assertEqual(self.send({"mac": "00:00:5e:00:53:30"}, text=self.ANY)[0], 200)
+        self.assertEqual(self.send({"target": "nas"}, text=self.ANY)[0], 200)
+        self.assertEqual(self.send({"mac": "00:00:5e:00:53:20"}, text=self.ANY)[0], 429)
+
+    def test_a_second_call_during_the_send_is_refused_because_the_time_is_taken_at_the_check(self):
+        inner = []
+        outer = self
+
+        class Reentrant(test_wol.FakeSocket):
+            def sendto(self, data, addr):
+                if not inner:
+                    inner.append(outer.send({"target": "nas"}))           # ein gleichzeitiger zweiter Aufruf, waehrend das erste Paket noch geht
+                super().sendto(data, addr)
+        status, body = self.send({"target": "nas"}, factory=Reentrant)
+        self.assertEqual(status, 200)
+        self.assertEqual((inner[0][0], inner[0][1]["error"]), (429, "rate_limited"))
+        self.assertEqual(len([s for s in test_wol.FakeSocket.made if s.sent]), 1)        # genau ein Paket ging hinaus
+
+    def test_two_threads_send_one_packet(self):
+        gate = threading.Barrier(2)
+        results = []
+
+        def call():
+            gate.wait(5)
+            results.append(self.send({"target": "nas"})[0])
+        threads = [threading.Thread(target=call) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(10)
+        self.assertEqual(sorted(results), [200, 429])
+
+    def test_a_failed_send_gives_the_reservation_back(self):
+        class Failing(test_wol.FakeSocket):
+            def sendto(self, data, addr):
+                raise OSError("Network is unreachable")
+        self.assertEqual(self.send({"mac": "00:00:5e:00:53:30"}, text=self.ANY, factory=Failing)[0], 500)
+        self.assertEqual(agent._WOL_LAST, {})
+        self.assertEqual(self.send({"mac": "00:00:5e:00:53:30"}, text=self.ANY)[0], 200)
 
 
 if __name__ == "__main__":

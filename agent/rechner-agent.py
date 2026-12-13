@@ -2026,6 +2026,8 @@ WOL_MIN_GAP = 5.0            # Sekunden zwischen zwei Paketen an dasselbe Ziel
 WOL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}\Z")
 LIMITED_BROADCAST = "255.255.255.255"
 _WOL_LAST = {}
+_WOL_LOCK = threading.Lock()      # Pruefung und Vormerken der Zeit in einem Schritt: zwei gleichzeitige Aufrufe senden nicht beide
+WOL_ANY_KEY = "*"            # alle MACs ausserhalb der Datei teilen eine Sperre (kein Eintrag je MAC: der Speicher waechst nicht)
 
 
 def parse_wol_targets(text):
@@ -2106,7 +2108,7 @@ def wol_send_own(packet, make_socket):
 
 def wol_send(body, now=time.monotonic, sock_factory=socket.socket, text=None):
     """POST /v1/host/wol: {} (das erste Ziel der Datei), {"target": "name"} oder {"mac": "aa:.."}. Antwort 200 {sent, target, mac}; 400 invalid_request / bad_mac; 403 not_permitted
-    (need: wol oder wol-any) / unknown_target; 429 rate_limited (5 s je Ziel); 500 failed. Ein Ziel der Datei geht an dessen Broadcast-Adresse aus der Datei.
+    (need: wol oder wol-any) / unknown_target; 429 rate_limited (5 s je Ziel der Datei, ueber alle MACs ausserhalb der Datei zusammen ebenfalls 5 s); 500 failed. Ein Ziel der Datei geht an dessen Broadcast-Adresse aus der Datei.
     Eine MAC im Aufruf: ist sie ein Ziel der Datei, gilt sie wie dessen Name; sonst nur mit dem Wort wol-any, dann an die eigenen Netze (target null). Eine Adresse darf der Aufrufer nie angeben."""
     if not isinstance(body, dict) or set(body) - {"target", "mac"} or ("target" in body and "mac" in body) or not isinstance(body.get("target", ""), str) or not isinstance(body.get("mac", ""), str):
         return err(400, "invalid_request")
@@ -2129,10 +2131,21 @@ def wol_send(body, now=time.monotonic, sock_factory=socket.socket, text=None):
     if hit is None and "wol-any" not in words:
         return 403, {"error": "not_permitted", "need": "wol-any"}
     name = hit[0] if hit else None
-    key = name or "mac:" + mac_in
+    key = name or WOL_ANY_KEY
     t = now()
-    if key in _WOL_LAST and t - _WOL_LAST[key] < WOL_MIN_GAP:
-        return err(429, "rate_limited")
+    with _WOL_LOCK:
+        before = _WOL_LAST.get(key)
+        if before is not None and t - before < WOL_MIN_GAP:
+            return err(429, "rate_limited")
+        _WOL_LAST[key] = t                       # vorgemerkt, bevor gesendet wird; ein Fehlschlag gibt es unten wieder frei
+
+    def release():
+        with _WOL_LOCK:
+            if _WOL_LAST.get(key) == t:
+                if before is None:
+                    del _WOL_LAST[key]
+                else:
+                    _WOL_LAST[key] = before
     make = lambda: sock_factory(socket.AF_INET, socket.SOCK_DGRAM)       # noqa: E731
     if hit:
         mac, bc = hit[1], hit[2]
@@ -2142,6 +2155,7 @@ def wol_send(body, now=time.monotonic, sock_factory=socket.socket, text=None):
             s.sendto(wol_packet(mac), (bc, WOL_PORT))
         except OSError as e:
             log.warning("wol an %s fehlgeschlagen: %s", name, clean(e, 80))
+            release()
             return err(500, "failed")
         finally:
             s.close()
@@ -2150,9 +2164,9 @@ def wol_send(body, now=time.monotonic, sock_factory=socket.socket, text=None):
         mac = mac_in
         sent = wol_send_own(wol_packet(mac), make)
         if not sent:
+            release()
             return err(500, "failed")
         res = {"sent": True, "target": None, "mac": mac, "to": sent}
-    _WOL_LAST[key] = t
     log.info("wol an %s gesendet", name or mac)
     return 200, res
 

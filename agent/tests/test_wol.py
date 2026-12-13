@@ -274,7 +274,8 @@ class WolMacTests(WolBase):
     def test_rate_limit_and_failure_for_the_any_form(self):
         self.assertEqual(self.send({"mac": MAC}, text=self.ANY)[0], 200)
         self.assertEqual(self.send({"mac": MAC}, text=self.ANY)[0], 429)
-        self.assertEqual(self.send({"mac": "00:00:5e:00:53:2b"}, text=self.ANY)[0], 200)            # eine andere MAC hat ihre eigene Wartezeit
+        self.assertEqual(self.send({"mac": "00:00:5e:00:53:2b"}, text=self.ANY)[0], 429)            # alle MACs ausserhalb der Datei teilen eine Wartezeit (C2)
+        self.clock[0] += 5
 
         class Failing(FakeSocket):
             def sendto(self, data, addr):
