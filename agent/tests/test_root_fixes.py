@@ -4,10 +4,15 @@ ausgefuehrt; der Helfer bekommt Wegwerf-/proc und Wegwerf-Wurzel.
 """
 import os
 import re
+import io
+import json
 import shutil
 import signal
+import socket
+import sys
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -272,6 +277,87 @@ class ServiceGuardTests(unittest.TestCase):            # D5
     def test_other_services_and_look_alikes_still_work(self):
         for unit in ("nginx.service", "systemd-resolved.service", "systemd-reboot-x.service", "my-systemd-reboot.service"):
             self.assertTrue(self.service("restart", unit)["ok"], unit)
+
+
+class RealRunDeadlineTests(unittest.TestCase):         # D6: ein winziges Wegwerf-Python als Kind, kein System-Programm
+    def run_child(self, code, timeout):
+        lines = []
+        t0 = time.monotonic()
+        rc, tail = helper.real_run([sys.executable, "-c", code], lines.append, timeout)
+        return rc, tail, lines, time.monotonic() - t0
+
+    def test_a_silent_program_is_stopped_at_the_deadline(self):
+        rc, tail, lines, took = self.run_child("import time; time.sleep(60)", 0.6)
+        self.assertEqual((rc, lines), (-1, []))
+        self.assertLess(took, 10)
+
+    def test_a_program_that_prints_one_line_and_then_hangs_is_stopped_at_the_deadline(self):
+        rc, tail, lines, took = self.run_child("import sys, time; print('eins', flush=True); sys.stdout.write('halb'); sys.stdout.flush(); time.sleep(60)", 0.8)
+        self.assertEqual(rc, -1)
+        self.assertEqual(lines, ["eins"])
+        self.assertLess(took, 10)
+
+    def test_a_normal_program_gives_its_lines_and_its_exit_code(self):
+        rc, tail, lines, _ = self.run_child("import sys; print('a'); print('b', file=sys.stderr); sys.stdout.write('ohne Ende'); sys.exit(3)", 20)
+        self.assertEqual(rc, 3)
+        self.assertEqual(sorted(lines), ["a", "b", "ohne Ende"])
+        self.assertEqual(lines, tail)
+
+    def test_a_program_that_closes_its_output_but_keeps_running_is_stopped_too(self):
+        rc, tail, lines, took = self.run_child("import os, time; os.close(1); os.close(2); time.sleep(60)", 0.6)
+        self.assertEqual(rc, -1)
+        self.assertLess(took, 15)
+
+    def test_a_program_that_does_not_start_is_none(self):
+        self.assertEqual(helper.real_run(["/nonexistent/prog"], lambda l: None, 5), (None, []))
+
+
+class SendTimeoutTests(unittest.TestCase):            # D6
+    def test_a_client_that_never_reads_is_dropped_and_the_action_still_runs_to_the_end(self):
+        a, b = socket.socketpair()
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        a.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        ran = []
+
+        def run(argv, on_line, timeout):
+            for n in range(400):
+                on_line("zeile %d " % n + "x" * 200)          # weit mehr, als in den Socket-Puffer passt
+            ran.append(argv)
+            return 0, ["ok"]
+        h = helper.Helper(run=run, sleep=lambda s: None, permissions=lambda: {"updates"})
+        b.sendall(b'{"verb":"apt.refresh"}\n')
+        t0 = time.monotonic()
+        rfile, wfile = a.makefile("rb"), a.makefile("wb", buffering=0)
+        helper.serve(rfile, wfile, h, send_timeout=0.3)
+        self.assertEqual(len(ran), 1)                           # die Aktion lief zu Ende
+        self.assertLess(time.monotonic() - t0, 20)              # und der Helfer haengt nicht fuer immer
+
+    def test_a_reading_client_gets_every_line_and_the_result(self):
+        a, b = socket.socketpair()
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        h = helper.Helper(run=lambda argv, on_line, t: (on_line("fertig"), (0, ["fertig"]))[1], sleep=lambda s: None, permissions=lambda: {"updates"})
+        b.sendall(b'{"verb":"apt.refresh"}\n')
+        helper.serve(a.makefile("rb"), a.makefile("wb", buffering=0), h, send_timeout=2)
+        a.shutdown(socket.SHUT_WR)
+        got = b""
+        b.settimeout(2)
+        while True:
+            chunk = b.recv(4096)
+            if not chunk:
+                break
+            got += chunk
+        msgs = [json.loads(l) for l in got.splitlines()]
+        self.assertEqual(msgs[0], {"p": "fertig"})
+        self.assertTrue(msgs[-1]["r"]["ok"])
+
+    def test_write_all_times_out_without_a_reader(self):
+        a, b = socket.socketpair()
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        with self.assertRaises(TimeoutError):
+            helper.write_all(a.fileno(), b"x" * 50_000_000, 0.2)
 
 
 if __name__ == "__main__":

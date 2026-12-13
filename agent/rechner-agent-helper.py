@@ -57,6 +57,7 @@ MAX_PATH = 4096
 MAX_RESOLVE = 200                       # Links einer Liste, deren Ziel geprueft wird
 TEMP_RE = re.compile(r"^\.rechner-[0-9a-f]{12}\.part\Z")      # die einzigen Dateien, in die dieser Helfer schreibt (create, write); alles andere ersetzt nur ein Umbenennen
 PROTECTED = ("/etc/rechner-agent", "/usr/local/libexec/rechner-agent", "/opt/rechner-agent", "/var/lib/rechner-agent")      # was den Agenten und seine Rechte ausmacht: nie veraendern
+SEND_TIMEOUT = 30                       # Sekunden ohne Fortschritt beim Schreiben der Antwort: ein Agent, der nicht liest, bekommt nichts mehr (die Aktion laeuft trotzdem zu Ende)
 REQUEST_TIMEOUT = 15                    # Sekunden bis die ganze Anfrage-Zeile da sein muss (sonst haelt ein stummer Client einen der wenigen Plaetze, MaxConnections=4, fuer immer)
 TAIL_LINES = 40                         # so viele letzte Zeilen stehen weiterhin in "output" (alte Agenten lesen nur das)
 LOG_LINES = 2000                        # das ganze Protokoll eines apt-Laufs, begrenzt: die letzten Zeilen
@@ -167,23 +168,52 @@ def peer_pid(rfile):
 
 
 def real_run(argv, on_line, timeout):
-    """Ein festes Programm ohne Shell; Ausgabe (stdout und stderr zusammen) Zeile fuer Zeile an on_line. (Rueckgabewert, letzte Zeilen bis LOG_LINES); (None, []) wenn es nicht startet, (-1, ...) bei Zeitueberschreitung."""
+    """Ein festes Programm ohne Shell; Ausgabe (stdout und stderr zusammen) Zeile fuer Zeile an on_line. (Rueckgabewert, letzte Zeilen bis LOG_LINES); (None, []) wenn es nicht startet, (-1, ...) bei Zeitueberschreitung.
+    Gelesen wird mit select bis zur Frist: ein Programm, das schweigt, haelt den Helfer nicht ueber die Frist hinaus fest (ein blockierendes readline wuerde es tun)."""
     try:
         p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=dict(ENV), close_fds=True)
     except OSError:
         return None, []
-    tail, end = collections.deque(maxlen=LOG_LINES), time.time() + timeout
+    tail, end = collections.deque(maxlen=LOG_LINES), time.monotonic() + timeout
+    fd, buf = p.stdout.fileno(), b""
+
+    def emit(raw):
+        line = clean_log(raw.decode("utf-8", "replace"))
+        if line.strip():
+            tail.append(line)
+            on_line(line)
+
+    def timed_out():
+        p.kill()
+        p.wait()
+        return -1, list(tail)
+
     try:
-        for raw in iter(p.stdout.readline, b""):
-            line = clean_log(raw.decode("utf-8", "replace"))
-            if line.strip():
-                tail.append(line)
-                on_line(line)
-            if time.time() > end:
-                p.kill()
-                p.wait()
-                return -1, list(tail)
-        return p.wait(), list(tail)
+        while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                return timed_out()
+            if not select.select([fd], [], [], left)[0]:
+                continue                                    # nichts da: die Frist oben entscheidet
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf += chunk
+            while b"\n" in buf:
+                raw, buf = buf.split(b"\n", 1)
+                emit(raw)
+            if len(buf) > 65536:                            # eine Zeile ohne Ende: abschneiden, nicht endlos sammeln
+                emit(buf)
+                buf = b""
+        if buf:
+            emit(buf)
+        try:
+            return p.wait(timeout=max(1.0, end - time.monotonic())), list(tail)      # das Ende der Ausgabe ist nicht das Ende des Programms
+        except subprocess.TimeoutExpired:
+            return timed_out()
     finally:
         try:
             p.stdout.close()
@@ -790,18 +820,41 @@ def read_request_line(rfile, timeout=REQUEST_TIMEOUT, limit=MAX_REQUEST):
     return data
 
 
-def serve(rfile, wfile, helper=None, read_timeout=REQUEST_TIMEOUT):
-    """Eine Anfrage lesen, bearbeiten, antworten. Bricht der Agent die Verbindung ab, laeuft die Aktion trotzdem zu Ende (ein halbes apt waere schlimmer als ein ungelesenes Ergebnis)."""
+def write_all(fd, data, timeout):
+    """data ganz auf den Dateideskriptor schreiben; geht eine Weile nichts mehr (der Empfaenger liest nicht), TimeoutError. Der Deskriptor wird dazu nicht blockierend gemacht."""
+    os.set_blocking(fd, False)
+    view = memoryview(data)
+    while view:
+        try:
+            n = os.write(fd, view)
+        except BlockingIOError:
+            if not select.select([], [fd], [], timeout)[1]:
+                raise TimeoutError("send")
+            continue
+        view = view[n:]
+
+
+def serve(rfile, wfile, helper=None, read_timeout=REQUEST_TIMEOUT, send_timeout=SEND_TIMEOUT):
+    """Eine Anfrage lesen, bearbeiten, antworten. Bricht der Agent die Verbindung ab oder liest er nicht mehr, laeuft die Aktion trotzdem zu Ende (ein halbes apt waere schlimmer als ein ungelesenes Ergebnis);
+    nur die Antwort faellt weg."""
     helper = helper or Helper()
     state = {"open": True}
+    try:
+        wfd = wfile.fileno()
+    except (AttributeError, OSError, ValueError):
+        wfd = None                                          # Tests mit BytesIO
 
     def send(obj):
         if not state["open"]:
             return
+        data = json.dumps(obj, separators=(",", ":")).encode() + b"\n"
         try:
-            wfile.write(json.dumps(obj, separators=(",", ":")).encode() + b"\n")
-            wfile.flush()
-        except (OSError, ValueError):
+            if wfd is None:
+                wfile.write(data)
+                wfile.flush()
+            else:
+                write_all(wfd, data, send_timeout)
+        except (OSError, ValueError):                       # TimeoutError ist ein OSError
             state["open"] = False
 
     try:
