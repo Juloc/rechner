@@ -63,7 +63,7 @@ class SessionFrameTests(unittest.TestCase):
                 mock.patch.object(agent.time, "sleep", side_effect=StopLoop):
             with self.assertRaises(StopLoop):                 # erreicht: die Schleife hat den Fehler gefangen und wartet vor dem Neuverbinden
                 link.run()
-        self.assertTrue(link.last_error is not None)
+        self.assertNotEqual(link.last_error, "")
 
 
 class WolRateTests(test_wol.WolBase):
