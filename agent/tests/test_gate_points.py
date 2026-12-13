@@ -49,6 +49,52 @@ class RootNeedsOfADesktopReRunTests(TmpCase):                       # Punkt 2
         self.assertEqual(rc, 0, err)
 
 
+class WordsTrustTests(TmpCase):                                      # Punkt 6: die Vertrauenspruefung von words_in_file (install-agent.sh)
+    KNOWN = "updates reboot services docker logs disks files-root processes wol wol-any"
+
+    def words(self, path, folder, fake_root=False):
+        env = dict(os.environ)
+        if fake_root:                                              # ein stat, das jeden Besitzer als root meldet (der Test laeuft nicht als root); Modus bleibt echt
+            os.makedirs(self.p("bin"), exist_ok=True)
+            with open(self.p("bin", "stat"), "w") as f:
+                f.write('#!/bin/sh\nif [ "$1" = -c ] && [ "$2" = %u ]; then echo 0; else exec /usr/bin/stat "$@"; fi\n')
+            os.chmod(self.p("bin", "stat"), 0o755)
+            env["PATH"] = self.p("bin") + os.pathsep + env["PATH"]
+        body = 'KNOWN_WORDS="%s"\nwarn() { printf "warning: %%s\\n" "$*" >&2; }\n%s\nwords_in_file "%s" "%s" 1 "x"' % (self.KNOWN, shell_function("words_in_file"), path, folder)
+        return sh(body, env=env)
+
+    def setUp(self):
+        super().setUp()
+        if os.getuid() == 0:
+            self.skipTest("laeuft als root")
+        os.makedirs(self.p("etc"))
+        os.chmod(self.p("etc"), 0o755)
+
+    def test_a_file_that_root_does_not_own_gives_no_word(self):
+        f = self.put("etc/permissions", "updates\nlogs\n")
+        os.chmod(f, 0o644)
+        rc, out, err = self.words(f, self.p("etc"))
+        self.assertEqual((rc, out), (0, ""))
+        self.assertIn("not owned by root", err)
+
+    def test_a_file_that_anyone_can_write_gives_no_word(self):
+        f = self.put("etc/permissions", "updates\nlogs\n")
+        os.chmod(f, 0o666)
+        rc, out, err = self.words(f, self.p("etc"), fake_root=True)
+        self.assertEqual((rc, out), (0, ""))
+        self.assertIn("can be written by others", err)
+
+    def test_a_folder_that_others_can_write_gives_no_word_and_a_safe_file_gives_its_words(self):
+        f = self.put("etc/permissions", "updates # why\nwol x aa:bb:cc:dd:ee:ff\nbogus\nupdates\n")
+        os.chmod(f, 0o644)
+        os.chmod(self.p("etc"), 0o777)
+        rc, out, err = self.words(f, self.p("etc"), fake_root=True)
+        self.assertEqual((rc, out), (0, ""))
+        os.chmod(self.p("etc"), 0o755)
+        rc, out, err = self.words(f, self.p("etc"), fake_root=True)
+        self.assertEqual((rc, out, err), (0, "updates wol", ""))                                   # jedes Wort einmal, Unbekanntes weg
+
+
 class RealThreadIdTests(unittest.TestCase):                          # Punkt 4: pidfd_open ist NICHT ersetzt, das echte /proc wird gelesen
     def test_a_thread_id_is_refused_as_thread_before_pidfd_open(self):
         if not os.path.isdir("/proc/self/task") or not hasattr(threading, "get_native_id"):
