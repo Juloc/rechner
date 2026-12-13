@@ -458,11 +458,14 @@ sha256_of() {
   fi
 }
 
-# Only from the server named with --server, no redirects, bounded size
+# Only from the server named with --server, no redirects, bounded size (curl stops at the limit; wget has no such option, so the size is checked after the download)
+MAX_DOWNLOAD=2097152
 fetch() {  # url dest
   case "$FETCH" in
-    curl) curl -fsS --max-redirs 0 --max-filesize 2097152 --connect-timeout 15 --max-time 60 -o "$2" "$1" ;;
-    wget) wget -q --max-redirect=0 --timeout=30 -O "$2" "$1" ;;
+    curl) curl -fsS --max-redirs 0 --max-filesize "$MAX_DOWNLOAD" --connect-timeout 15 --max-time 60 -o "$2" "$1" ;;
+    wget)
+      wget -q --max-redirect=0 --timeout=30 -O "$2" "$1" || return 1
+      if [ "$(wc -c < "$2")" -gt "$MAX_DOWNLOAD" ]; then rm -f "$2"; warn "the download of $1 is larger than $MAX_DOWNLOAD bytes: refused"; return 1; fi ;;
   esac
 }
 
@@ -556,6 +559,11 @@ install_files() {
   fi
 }
 
+# ensure_final_newline FILE: a word appended to a file whose last line has no newline would stick to that line ("wol x aa:..:ff" + "updates")
+ensure_final_newline() {
+  if [ -s "$1" ] && [ -n "$(tail -c 1 "$1")" ]; then printf '\n' >> "$1"; fi
+}
+
 install_permissions() {
   if [ "$IS_ROOT" = 0 ] && [ "$DRY" = 0 ]; then
     say "  not root: $ETC_DIR/permissions is left as it is (without that file the agent can only read); run it with sudo to set words"
@@ -591,6 +599,7 @@ PERMS
   fi
   chown root:root "$ETC_DIR/permissions" 2>/dev/null || true
   chmod 0644 "$ETC_DIR/permissions"
+  ensure_final_newline "$ETC_DIR/permissions"
   for w in $WORDS; do
     if ! grep -Eq "^[[:space:]]*${w}[[:space:]]*(#.*)?\$" "$ETC_DIR/permissions"; then printf '%s\n' "$w" >> "$ETC_DIR/permissions"; fi
   done

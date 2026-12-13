@@ -616,5 +616,43 @@ class MigrationCopyTests(TmpCase):                    # D13
         self.assertNotIn("cp \"$1\" \"$2\"\n  chmod", shell_function("migrate_token"))
 
 
+class PermissionsFileAndDownloadTests(TmpCase):       # D14, D15
+    def test_a_last_line_without_newline_gets_one_before_a_word_is_added(self):                # D14
+        f = self.put("permissions", "updates\nwol nas aa:bb:cc:dd:ee:ff")
+        fn = shell_function("ensure_final_newline")
+        rc, out, err = sh(fn + '\nensure_final_newline "%s"\nprintf "%%s\\n" logs >> "%s"' % (f, f))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(read(f), "updates\nwol nas aa:bb:cc:dd:ee:ff\nlogs\n")
+        rc, out, err = sh(fn + '\nensure_final_newline "%s"' % f)                              # mit Zeilenende: nichts aendert sich
+        self.assertEqual(read(f), "updates\nwol nas aa:bb:cc:dd:ee:ff\nlogs\n")
+        empty = self.put("empty", "")
+        sh(fn + '\nensure_final_newline "%s"' % empty)
+        self.assertEqual(read(empty), "")                                                       # eine leere Datei bekommt keine leere Zeile
+        self.assertIn('ensure_final_newline "$ETC_DIR/permissions"\n  for w in $WORDS', SCRIPT_TEXT)
+
+    def wget_case(self, size):
+        os.makedirs(self.p("bin"))
+        fake = os.path.join(self.p("bin"), "wget")
+        with open(fake, "w") as f:
+            f.write('#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ "$1" = -O ]; then out=$2; fi; shift; done\nhead -c %d /dev/zero > "$out"\n' % size)
+        os.chmod(fake, 0o755)
+        dest = self.p("dl")
+        env = dict(os.environ, PATH=self.p("bin") + os.pathsep + os.environ["PATH"])
+        body = 'FETCH=wget\nwarn() { printf "warning: %s\\n" "$*" >&2; }\n' + shell_function("fetch") + '\nMAX_DOWNLOAD=2097152\nfetch "https://server.example.org/x" "' + dest + '"'
+        rc, out, err = sh(body, env=env)
+        return rc, err, dest
+
+    def test_a_wget_download_over_the_limit_is_refused_and_removed(self):                      # D15
+        rc, err, dest = self.wget_case(2097153)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("larger than", err)
+        self.assertFalse(os.path.exists(dest))
+
+    def test_a_wget_download_at_the_limit_is_kept(self):
+        rc, err, dest = self.wget_case(2097152)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(os.path.getsize(dest), 2097152)
+
+
 if __name__ == "__main__":
     unittest.main()
