@@ -2,6 +2,10 @@
 
 Slices 1 (read only, stand-in machines), 2 (history of the curves) and 3 (real data through JulOS) are built. Handing over:
 
+## Pause 13 Dec 17:10 (coordinator's stop until midnight)
+- Branches, all pushed, none in `dev` yet (`dev` = the old state before base 2.0.0): `sync-base-2.0.0` (base 2.0.0), `agent-fixes` (agent 0.17.0 + review docs; built on sync-base), `v11-actions` (power and service actions, permission `rechner.act`, migration 002; build stopped while finishing the page tests; not gated), `fix-history` (B1-B8 + gate fixes, migration 003; never compiled).
+- Next after midnight: quick check of `fix-history` and `v11-actions`, Fable diff gate of `v11-actions`, then one full check of the bundle and the merge into `dev`; a dev tag for the JulOS chief (agent 0.17.0); then fixes A and E of `docs/reviews/2026-12-13-FIXES.md`.
+
 ## Done
 - Pages: Übersicht `/`, Leistung `/leistung`, Prozesse `/prozesse` (list/tree, search, filters, sort, side panel, row menu), Dienste `/dienste`, Updates `/updates` (machine as group, "Kopie vorher", selection pill), `/soon/{what}` (every action: "Kommt in V1.1"), Settings.
 - Data: `Integrations/IHostSource` with `FakeHosts` (four machines, deterministic per minute) and `JulosHosts` (slice 3). `ChosenHosts` is the registered source. Services are read only (`Service/Hosts/`).
