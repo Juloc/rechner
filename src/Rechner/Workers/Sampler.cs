@@ -16,6 +16,15 @@ public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSou
     private readonly object _gate = new();
     private readonly Dictionary<string, (long Minute, List<Sample> Readings)> _live = [];
 
+    /// <summary>Finished minutes that are not in the table yet. A row leaves the list only after its write is committed, so a failed write is tried again by the next round.</summary>
+    private readonly List<Sample> _pending = [];
+
+    /// <summary>The most rows kept while the table cannot be written (about a day of 20 machines); beyond it the oldest are dropped and logged.</summary>
+    public const int PendingLimit = 30_000;
+
+    /// <summary>How many finished rows wait for a write (a test reads it).</summary>
+    public int Pending { get { lock (_gate) return _pending.Count; } }
+
     /// <summary>The readings of the minute in progress of one machine (a copy), oldest first; empty when there are none.</summary>
     public IReadOnlyList<Sample> LiveMinute(string hostId)
     {
@@ -34,13 +43,12 @@ public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSou
             foreach (var host in (await source.Hosts(person)).Rows.Where(h => h.Online))
                 if (seen.Add(host.Id) && await source.Sample(person, host.Id) is { } reading) readings.Add(reading with { Minute = SampleMath.FloorTo(now, 1) });
 
-        List<Sample> done = [];
         lock (_gate)
         {
             // a minute that is over is finished whether or not its machine still answers
             foreach (var (id, cur) in _live.Where(e => e.Value.Minute != minute).ToList())
             {
-                done.AddRange(SampleMath.Bucket(cur.Readings, 1));
+                _pending.AddRange(SampleMath.Bucket(cur.Readings, 1));
                 _live.Remove(id);
             }
             foreach (var reading in readings)
@@ -49,11 +57,28 @@ public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSou
                 cur.Readings.Add(reading);
             }
         }
-        if (done.Count == 0) return 0;
+        return await WritePendingAsync(ct);
+    }
+
+    /// <summary>Writes every finished minute that is not in the table yet, in one transaction, and forgets them only after the commit. Returns how many rows it wrote.</summary>
+    private async Task<int> WritePendingAsync(CancellationToken ct)
+    {
+        Sample[] batch;
+        lock (_gate)
+        {
+            if (_pending.Count > PendingLimit)
+            {
+                log.LogWarning("The history is {Count} rows behind; the oldest {Dropped} are dropped.", _pending.Count, _pending.Count - PendingLimit);
+                _pending.RemoveRange(0, _pending.Count - PendingLimit);
+            }
+            batch = [.. _pending];
+        }
+        if (batch.Length == 0) return 0;
         await using var tx = await SqlTx.BeginAsync(db, ct);
-        await SampleLog.Write(tx, done, ct);
+        await SampleLog.Write(tx, batch, ct);
         await tx.CommitAsync(ct);
-        return done.Count;
+        lock (_gate) _pending.RemoveRange(0, Math.Min(batch.Length, _pending.Count));      // rows are only added at the end, so the first ones are the ones written
+        return batch.Length;
     }
 
     /// <summary>Folds and cleans (see the class). Returns how many minute rows were folded and how many rows deleted.</summary>

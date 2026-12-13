@@ -156,6 +156,32 @@ public sealed class HistoryTests
         Assert.Single(sampler.LiveMinute(FakeHosts.Heim));                     // the next minute has begun
     }
 
+    static async Task Exec(AppKit kit, string sql)
+    {
+        await using var cmd = kit.App.Services.GetRequiredService<Npgsql.NpgsqlDataSource>().CreateCommand(sql);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    [Fact]
+    public async Task A_write_that_fails_keeps_the_finished_minutes_and_the_next_round_writes_them()
+    {
+        await using var kit = await AppKit.StartAsync(background: false);
+        var sampler = kit.App.Services.GetRequiredService<Sampler>();
+        var t = new DateTimeOffset(2026, 3, 10, 12, 0, 5, TimeSpan.Zero);
+        await sampler.TickAsync(t, default);
+
+        await Exec(kit, "alter table samples rename to samples_away");
+        try { await Assert.ThrowsAnyAsync<Exception>(() => sampler.TickAsync(t.AddSeconds(60), default)); }
+        finally { await Exec(kit, "alter table samples_away rename to samples"); }
+        Assert.Equal(3, sampler.Pending);                                       // the minute is over and not written, but not lost
+        Assert.Equal(0, await kit.CountSamplesAsync());
+
+        Assert.Equal(3, await sampler.TickAsync(t.AddSeconds(65), default));    // the next round writes it
+        Assert.Equal(3, await kit.CountSamplesAsync());
+        Assert.Equal(0, sampler.Pending);
+        Assert.Equal(0, await sampler.TickAsync(t.AddSeconds(70), default));    // and only once
+    }
+
     [Fact]
     public async Task The_sampler_reads_the_union_of_the_machines_of_all_people_each_machine_once()
     {
