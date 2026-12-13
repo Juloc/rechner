@@ -2,6 +2,18 @@
 
 Slices 1 (read only, stand-in machines), 2 (history of the curves) and 3 (real data through JulOS) are built. Handing over:
 
+## Hand-over 13 Dec 18:00 (work moves to the dev VM)
+`dev` is still the state before base 2.0.0; everything new is on branches, all pushed:
+- `sync-base-2.0.0`: base 2.0.0 (from dev.47). Full check 13 Dec: build, file rules, budgets, tests green; walkthrough red only on base's own catalogue (`/base/catalog` form without script, `base-catalog-desk` layout shift at phone width; reported to the base chief). Rechner's pages: 0 faults.
+- `agent-fixes` (on sync-base): agent 0.17.0 (process actions, Wake-on-LAN, security fixes of the review), the review files `docs/reviews/2026-12-13-*.md` with the verified fix list `-FIXES.md`. Tag `v0.2.0-dev.1` (dev pre-release for the JulOS chief, who ships this agent). 439 agent tests green; installer never run as root.
+- `v11-actions` (WIP, on sync-base): restart/shut down and service start/stop/restart through the agent door, permission `rechner.act`, migration 002 `actions`, history. Stopped while finishing the page tests; not checked, not gated.
+- `fix-history` (WIP, on sync-base): fixes B1-B8 of the review plus 7 gate points, migration 003 `minutes`. Never compiled.
+- `fix-agent-main`, `fix-agent-root`, `agent-processes`, `agent-wake`: merged into `agent-fixes`, can be deleted.
+Next: quick check of `fix-history` and `v11-actions`; diff gate of `v11-actions`; bundle all into `dev` after one green full check (once base fixes its catalogue faults); then fixes A and E of the FIXES list; the stopgap switch when base dev.4 is tagged (base chief has the list); A3 install/update from the app.
+Open: the made-up machine "Cubi" in FakeHosts, the walkthrough seed and the new tests has the name of a real machine; rename it to a neutral made-up name (C-06).
+Only on the old PC: nothing needed (review notes were copied into `docs/reviews`).
+Owner decisions of 13 Dec: Rechner 1.0 only with the actions; wake through another machine on the home network (word `wol`, shape agreed with JulOS); actions first, then install/update; no release while any stopgap is in the app.
+
 ## Done
 - Pages: Übersicht `/`, Leistung `/leistung`, Prozesse `/prozesse` (list/tree, search, filters, sort, side panel, row menu), Dienste `/dienste`, Updates `/updates` (machine as group, "Kopie vorher", selection pill), `/soon/{what}` (every action: "Kommt in V1.1"), Settings.
 - Data: `Integrations/IHostSource` with `FakeHosts` (four machines, deterministic per minute) and `JulosHosts` (slice 3). `ChosenHosts` is the registered source. Services are read only (`Service/Hosts/`).
@@ -51,4 +63,6 @@ Slices 1 (read only, stand-in machines), 2 (history of the curves) and 3 (real d
 - New read paths (no permission word, behind the existing capability `sysinfo`, so the hello has no new word): `GET /v1/host/processes` and `cpuPercent`/`cpuCores` in sysinfo.
 - Mapping into the app (slice 3, done in `Integrations/AgentMap`): a real source maps the agent's process row `{pid, ppid, name, user, state, cpu, rss, threads, start, nice, cmd}` to `ProcessInfo` (`Cpu` = cpu, `RamMb` = rss / 1 MiB, `UptimeMinutes` = (now - start) / 60, `Command` = cmd, `Depth` from the parent chain, `State` from the letter) and `cpuCores` to the `CoreGrid` values of `PerformanceData`. The agent does not give `Origin` (service, container, user: derive from the parent chain or the services list), disk read/write per process, open files or a CPU series (the sampler keeps its own). Command lines may hold secrets in arguments: show them only to the signed-in person, never log them.
 - Not verified: a run on a real machine (host or desktop), the real installer run and the migration (root, systemd; only `--dry-run` is tested), the link against a JulOS server, `shellcheck` (not installed here).
-- Next: A3 (install and update from the app), A4 (link server in the app), A5 (JulOS drops its copy; needs the JulOS thread).
+- Agent 0.17.0 (13 Dec): process actions `POST /v1/host/process/end|kill|renice` (word `processes`, root helper, pidfd, start time required), Wake-on-LAN `POST /v1/host/wol` in the shape of JulOS 0.14.1 (word `wol`, named targets in the permissions file) plus `{"mac"}` with the word `wol-any` (own networks only), `nics` in sysinfo; the security fixes of the review of 13 Dec (`docs/reviews/2026-12-13-*.md`, list C and D of `-FIXES.md`). All 439 agent tests pass as a normal user. Not checked: a real installer run as root, systemd, a real signal or packet, a live link.
+- One agent source: JulOS (new) ships `rechner-agent.py` and the installer from a Rechner dev tag (agreed with the JulOS chief, 13 Dec); the old JulOS gets no agent changes. The NAS app wakes its machine through `/v1/host/wol`.
+- Next: the app's actions (branch v11-actions), then the confirmed app fixes A and E of `docs/reviews/2026-12-13-FIXES.md` (B is on branch fix-history), the stopgap switch when base dev.4 is tagged, then A3 (install and update from the app), A4 (link server in the app).
