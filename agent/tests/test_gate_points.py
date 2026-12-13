@@ -1,7 +1,12 @@
 """Tests fuer die letzten Punkte des Tores (Agent 0.17.0): Installer-Pruefungen als Shell-Funktionen, Helfer und Agent mit Wegwerf-/proc, nie ein echtes Signal, kein root.
 Der Installer selbst wird nie echt gestartet (nur Trockenlauf oder aus dem Skript geschnittene Funktionen)."""
+import os
+import threading
 import unittest
+from unittest import mock
 
+import test_process_actions as tpa
+from test_actions import helper
 from test_root_fixes import TmpCase, sh, shell_function
 
 
@@ -40,6 +45,38 @@ class RootNeedsOfADesktopReRunTests(TmpCase):                       # Punkt 2
         body = 'DRY=1 UNINSTALL=0 IS_ROOT=0 MODE=host NAMED_WORDS="x" WORDS="x" NEED_HELPER=1\ndie() { exit 1; }\n'
         rc, out, err = sh(body + shell_function("check_root_needs") + '\ncheck_root_needs')
         self.assertEqual(rc, 0, err)
+
+
+class RealThreadIdTests(unittest.TestCase):                          # Punkt 4: pidfd_open ist NICHT ersetzt, das echte /proc wird gelesen
+    def test_a_thread_id_is_refused_as_thread_before_pidfd_open(self):
+        if not os.path.isdir("/proc/self/task") or not hasattr(threading, "get_native_id"):
+            self.skipTest("kein /proc")
+        stop, ready, tid = threading.Event(), threading.Event(), []
+
+        def work():
+            tid.append(threading.get_native_id())
+            ready.set()
+            stop.wait(30)
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        self.addCleanup(t.join, 5)
+        self.addCleanup(stop.set)
+        self.assertTrue(ready.wait(10))
+        self.assertNotEqual(tid[0], os.getpid())
+        sent, prio = mock.Mock(), mock.Mock()
+        h = helper.Helper(run=tpa.boom, sleep=lambda s: None, permissions=lambda: {"processes"}, proc="/proc")
+        with mock.patch.object(helper, "pidfd_send_signal", sent), mock.patch.object(os, "setpriority", prio):
+            for op in ("term", "kill", "renice"):
+                r = h.handle({"verb": "process", "op": op, "pid": tid[0], "start": 1, "nice": 5}, lambda x: None)
+                self.assertEqual((r["ok"], r.get("code"), r.get("reason")), (False, "refused", "thread"), op)
+        sent.assert_not_called()
+        prio.assert_not_called()
+
+    def test_a_pid_that_does_not_exist_is_still_gone(self):
+        h = helper.Helper(run=tpa.boom, sleep=lambda s: None, permissions=lambda: {"processes"}, proc="/proc")
+        r = h.handle({"verb": "process", "op": "term", "pid": 4194000, "start": 1}, lambda x: None)
+        self.assertIn(r["code"], ("gone", "refused"))
+        self.assertNotEqual(r.get("reason"), "thread")
 
 
 if __name__ == "__main__":

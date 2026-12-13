@@ -723,6 +723,9 @@ class Helper:
             return refuse("pid")                           # 0 und negative Nummern wuerden eine ganze Prozessgruppe treffen
         if op == "renice" and not 0 <= nice <= 19:
             return refuse("nice")                          # nur weniger wichtig machen, nie wichtiger als normal
+        tgid = proc_tgid(self.proc, pid)
+        if tgid is not None and tgid != pid:
+            return refuse("thread")                        # die Nummer eines Threads: schon vor dem pidfd (ein Thread liesse sich je nach Kernel nicht oeffnen und gaelte als "gone")
         try:
             fd = pidfd_open(pid)
         except ProcessLookupError:
