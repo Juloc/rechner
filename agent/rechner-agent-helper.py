@@ -871,8 +871,8 @@ def write_all(fd, data, timeout):
         view = view[n:]
 
 
-def serve(rfile, wfile, helper=None, read_timeout=REQUEST_TIMEOUT, send_timeout=SEND_TIMEOUT):
-    """Eine Anfrage lesen, bearbeiten, antworten. Bricht der Agent die Verbindung ab oder liest er nicht mehr, laeuft die Aktion trotzdem zu Ende (ein halbes apt waere schlimmer als ein ungelesenes Ergebnis);
+def serve(rfile, wfile, helper=None, read_timeout=REQUEST_TIMEOUT, send_timeout=SEND_TIMEOUT, require_peer=False):
+    """Eine Anfrage lesen, bearbeiten, antworten. require_peer (der echte Start): ohne lesbares SO_PEERCRED wird nichts bearbeitet (peer_refused); nur Tests mit BytesIO lassen es aus. Bricht der Agent die Verbindung ab oder liest er nicht mehr, laeuft die Aktion trotzdem zu Ende (ein halbes apt waere schlimmer als ein ungelesenes Ergebnis);
     nur die Antwort faellt weg."""
     helper = helper or Helper()
     state = {"open": True}
@@ -895,7 +895,7 @@ def serve(rfile, wfile, helper=None, read_timeout=REQUEST_TIMEOUT, send_timeout=
             state["open"] = False
 
     cred = peer_cred(rfile)
-    if cred is not None and (helper.agent_uid is None or cred[1] != helper.agent_uid):
+    if (cred is None and require_peer) or (cred is not None and (helper.agent_uid is None or cred[1] != helper.agent_uid)):
         send({"r": {"ok": False, "code": "peer_refused"}})        # nur der Benutzer des Agenten (die Unit nennt ihn); die Rechte am Socket sind der erste Riegel, das ist der zweite
         return
     try:
@@ -917,4 +917,4 @@ def serve(rfile, wfile, helper=None, read_timeout=REQUEST_TIMEOUT, send_timeout=
 
 if __name__ == "__main__":
     signal.signal(signal.SIGPIPE, signal.SIG_IGN)
-    serve(sys.stdin.buffer, sys.stdout.buffer, Helper(agent_uid=parse_agent_uid(sys.argv[1:])))
+    serve(sys.stdin.buffer, sys.stdout.buffer, Helper(agent_uid=parse_agent_uid(sys.argv[1:])), require_peer=True)

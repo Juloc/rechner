@@ -344,7 +344,7 @@ class SendTimeoutTests(unittest.TestCase):            # D6
         self.addCleanup(b.close)
         h = helper.Helper(run=lambda argv, on_line, t: (on_line("fertig"), (0, ["fertig"]))[1], sleep=lambda s: None, permissions=lambda: {"updates"}, agent_uid=os.getuid())
         b.sendall(b'{"verb":"apt.refresh"}\n')
-        helper.serve(a.makefile("rb"), a.makefile("wb", buffering=0), h, send_timeout=2)
+        helper.serve(a.makefile("rb"), a.makefile("wb", buffering=0), h, send_timeout=2, require_peer=True)
         a.shutdown(socket.SHUT_WR)
         got = b""
         b.settimeout(2)
@@ -528,7 +528,7 @@ class PeerUidTests(unittest.TestCase):                # D12
         ran = []
         h = helper.Helper(run=lambda argv, on_line, t: (ran.append(argv), (0, ["ok"]))[1], sleep=lambda s: None, permissions=lambda: {"updates"}, agent_uid=agent_uid)
         b.sendall(b'{"verb":"apt.refresh"}\n')
-        helper.serve(a.makefile("rb"), a.makefile("wb", buffering=0), h, send_timeout=2)
+        helper.serve(a.makefile("rb"), a.makefile("wb", buffering=0), h, send_timeout=2, require_peer=True)
         a.shutdown(socket.SHUT_WR)
         b.settimeout(2)
         got = b""

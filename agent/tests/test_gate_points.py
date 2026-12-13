@@ -1,5 +1,7 @@
 """Tests fuer die letzten Punkte des Tores (Agent 0.17.0): Installer-Pruefungen als Shell-Funktionen, Helfer und Agent mit Wegwerf-/proc, nie ein echtes Signal, kein root.
 Der Installer selbst wird nie echt gestartet (nur Trockenlauf oder aus dem Skript geschnittene Funktionen)."""
+import io
+import json
 import os
 import threading
 import unittest
@@ -77,6 +79,34 @@ class RealThreadIdTests(unittest.TestCase):                          # Punkt 4: 
         r = h.handle({"verb": "process", "op": "term", "pid": 4194000, "start": 1}, lambda x: None)
         self.assertIn(r["code"], ("gone", "refused"))
         self.assertNotEqual(r.get("reason"), "thread")
+
+
+class RequirePeerTests(unittest.TestCase):                           # Punkt 5
+    def serve(self, **kw):
+        ran = []
+        h = helper.Helper(run=lambda argv, on_line, t: (ran.append(argv), (0, ["ok"]))[1], sleep=lambda s: None, permissions=lambda: {"updates"}, agent_uid=os.getuid())
+        out = io.BytesIO()
+        helper.serve(io.BytesIO(b'{"verb":"apt.refresh"}\n'), out, h, **kw)
+        return json.loads(out.getvalue().splitlines()[-1])["r"], ran
+
+    def test_a_stream_without_credentials_is_refused_when_the_peer_is_required(self):
+        r, ran = self.serve(require_peer=True)
+        self.assertEqual(r, {"ok": False, "code": "peer_refused"})
+        self.assertEqual(ran, [])
+
+    def test_tests_with_bytesio_still_work_without_it(self):
+        r, ran = self.serve(require_peer=False)
+        self.assertTrue(r["ok"])
+        self.assertEqual(len(ran), 1)
+
+    def test_a_credential_that_cannot_be_read_counts_as_none(self):
+        with mock.patch.object(helper, "peer_cred", return_value=None):
+            r, ran = self.serve(require_peer=True)
+        self.assertEqual((r["code"], ran), ("peer_refused", []))
+
+    def test_the_real_start_requires_the_peer(self):
+        text = open(os.path.join(os.path.dirname(__file__), "..", "rechner-agent-helper.py"), encoding="utf-8").read()
+        self.assertIn("Helper(agent_uid=parse_agent_uid(sys.argv[1:])), require_peer=True)", text)
 
 
 if __name__ == "__main__":
