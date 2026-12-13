@@ -616,14 +616,19 @@ WantedBy=sockets.target
 UNIT
 }
 
+# The numeric user id of the agent's account: the helper only answers this user (SO_PEERCRED), the socket's rights are the first bar and this is the second
+agent_uid() { id -u "$RUN_USER" 2>/dev/null || true; }
+
 helper_service_unit_text() {
+  uid=$(agent_uid)
+  [ -n "$uid" ] || uid="<the user id of $RUN_USER>"      # only in a dry run: the account is made before the real run gets here
   cat <<UNIT
 [Unit]
 Description=Rechner agent helper (one confirmed action, as root)
 
 [Service]
 Type=simple
-ExecStart=$HELPER_PYTHON -I $HELPER_FILE
+ExecStart=$HELPER_PYTHON -I $HELPER_FILE --agent-uid $uid
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
@@ -652,6 +657,7 @@ install_helper() {
     plan "systemctl daemon-reload; enable and start $HELPER_SOCKET_UNIT"
     return 0
   fi
+  case "$(agent_uid)" in ''|0|*[!0-9]*) die "cannot find the user id of $RUN_USER (the root helper only answers that user)" ;; *) ;; esac
   [ -x "$HELPER_PYTHON" ] || die "$HELPER_PYTHON is missing: the root helper runs with the system's python3 only (apt install python3)"
   tmp=$(mktemp -d); TMPDIRS="$TMPDIRS $tmp"
   if [ -n "$LOCAL_SRC" ]; then

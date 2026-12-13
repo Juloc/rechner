@@ -327,7 +327,7 @@ class SendTimeoutTests(unittest.TestCase):            # D6
                 on_line("zeile %d " % n + "x" * 200)          # weit mehr, als in den Socket-Puffer passt
             ran.append(argv)
             return 0, ["ok"]
-        h = helper.Helper(run=run, sleep=lambda s: None, permissions=lambda: {"updates"})
+        h = helper.Helper(run=run, sleep=lambda s: None, permissions=lambda: {"updates"}, agent_uid=os.getuid())
         b.sendall(b'{"verb":"apt.refresh"}\n')
         t0 = time.monotonic()
         rfile, wfile = a.makefile("rb"), a.makefile("wb", buffering=0)
@@ -339,7 +339,7 @@ class SendTimeoutTests(unittest.TestCase):            # D6
         a, b = socket.socketpair()
         self.addCleanup(a.close)
         self.addCleanup(b.close)
-        h = helper.Helper(run=lambda argv, on_line, t: (on_line("fertig"), (0, ["fertig"]))[1], sleep=lambda s: None, permissions=lambda: {"updates"})
+        h = helper.Helper(run=lambda argv, on_line, t: (on_line("fertig"), (0, ["fertig"]))[1], sleep=lambda s: None, permissions=lambda: {"updates"}, agent_uid=os.getuid())
         b.sendall(b'{"verb":"apt.refresh"}\n')
         helper.serve(a.makefile("rb"), a.makefile("wb", buffering=0), h, send_timeout=2)
         a.shutdown(socket.SHUT_WR)
@@ -445,15 +445,15 @@ def stat_mode(path):
 
 class HelperUnitTests(unittest.TestCase):
     def unit(self, words=""):
-        body = ('HELPER_PYTHON=/usr/bin/python3\nHELPER_FILE=/usr/local/libexec/rechner-agent/rechner-agent-helper.py\nWORDS="%s"\n'
-                'has_word() { case " $WORDS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }\n' % words + shell_function("helper_service_unit_text") + "\nhelper_service_unit_text")
+        body = ('RUN_USER=$(id -un)\nHELPER_PYTHON=/usr/bin/python3\nHELPER_FILE=/usr/local/libexec/rechner-agent/rechner-agent-helper.py\nWORDS="%s"\n'
+                'has_word() { case " $WORDS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }\n' % words + shell_function("agent_uid") + "\n" + shell_function("helper_service_unit_text") + "\nhelper_service_unit_text")
         rc, out, err = sh(body)
         self.assertEqual(rc, 0, err)
         return out
 
     def test_the_helper_runs_with_the_system_python_in_isolated_mode(self):                   # D10
         out = self.unit()
-        self.assertIn("ExecStart=/usr/bin/python3 -I /usr/local/libexec/rechner-agent/rechner-agent-helper.py", out)
+        self.assertIn("ExecStart=/usr/bin/python3 -I /usr/local/libexec/rechner-agent/rechner-agent-helper.py --agent-uid %d" % os.getuid(), out)
         self.assertNotIn("$PYTHON", SCRIPT_TEXT.split("helper_service_unit_text() {")[1].split("\n}\n")[0])
 
 
@@ -509,6 +509,52 @@ class UserAccountTests(TmpCase):                      # D11
         body = SCRIPT_TEXT.split("install_files() {")[1].split("\ninstall_permissions() {")[0]
         self.assertIn('if [ "$HOME_OURS" = 1 ]; then own_dir "$RUN_HOME"', body)
         self.assertNotIn("chown -R", body)
+
+
+class PeerUidTests(unittest.TestCase):                # D12
+    def ask(self, agent_uid):
+        a, b = socket.socketpair()                    # beide Enden gehoeren diesem Benutzer: SO_PEERCRED nennt seine Nummer
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        ran = []
+        h = helper.Helper(run=lambda argv, on_line, t: (ran.append(argv), (0, ["ok"]))[1], sleep=lambda s: None, permissions=lambda: {"updates"}, agent_uid=agent_uid)
+        b.sendall(b'{"verb":"apt.refresh"}\n')
+        helper.serve(a.makefile("rb"), a.makefile("wb", buffering=0), h, send_timeout=2)
+        a.shutdown(socket.SHUT_WR)
+        b.settimeout(2)
+        got = b""
+        while True:
+            chunk = b.recv(4096)
+            if not chunk:
+                break
+            got += chunk
+        return [json.loads(l) for l in got.splitlines()][-1]["r"], ran
+
+    def test_the_agents_own_uid_is_served(self):
+        r, ran = self.ask(os.getuid())
+        self.assertTrue(r["ok"])
+        self.assertEqual(len(ran), 1)
+
+    def test_another_uid_is_refused_before_anything_is_read_or_run(self):
+        r, ran = self.ask(os.getuid() + 1)
+        self.assertEqual(r, {"ok": False, "code": "peer_refused"})
+        self.assertEqual(ran, [])
+
+    def test_without_a_configured_uid_every_connection_is_refused(self):
+        r, ran = self.ask(None)
+        self.assertEqual(r, {"ok": False, "code": "peer_refused"})
+        self.assertEqual(ran, [])
+
+    def test_a_stream_that_is_no_socket_has_no_credentials(self):                              # Tests mit BytesIO bleiben moeglich
+        self.assertIsNone(helper.peer_cred(io.BytesIO(b"")))
+
+    def test_the_unit_names_the_uid_and_the_argument_is_strict(self):
+        self.assertEqual(helper.parse_agent_uid(["--agent-uid", "1234"]), 1234)
+        for bad in ([], ["--agent-uid"], ["--agent-uid", "-1"], ["--agent-uid", "12x"], ["--agent-uid", ""], ["--agent-uid", "1", "x"], ["1234"], ["--agent-uid", "\u0661"]):
+            self.assertIsNone(helper.parse_agent_uid(bad), bad)
+        body = SCRIPT_TEXT.split("install_helper() {")[1].split("\n}\n")[0]
+        self.assertIn("agent_uid", body)
+        self.assertIn("0|*[!0-9]*) die", body)                                                   # keine Nummer oder root: kein Helfer
 
 
 if __name__ == "__main__":

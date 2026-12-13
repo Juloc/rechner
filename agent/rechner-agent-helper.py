@@ -24,6 +24,7 @@ Verben (jedes verlangt sein Wort in /etc/rechner-agent/permissions, das nur zaeh
   files.*        files-root Dateien als root (docs/FILES.md, "Root"): list, stat, read (Bloecke), create + write (Bloecke, nur in eine neue Datei .rechner-*.part), rename, delete, rmdir, mkdir.
                             Nie ueber einen Link hinweg schreiben oder loeschen, Pfade nur absolut ohne "..", nie die Dateien des Agenten selbst (/etc/rechner-agent, sein Ordner) und keinen Ordner darueber (/etc, /opt, /usr/local, /var/lib ...) veraendern.
                             Das Wort files-root ist root: wer es hat, kann mit gelesenen und geschriebenen Dateien (/etc/shadow, Dienst-Dateien, cron) alles erreichen; der Schutz ist eine Leitplanke, keine Grenze.
+Der Helfer nimmt nur Anfragen von der Benutzer-Nummer an, die ihm die Unit mit `--agent-uid N` nennt (SO_PEERCRED); ohne sie lehnt er jede Verbindung ab.
 Nur die Python-Standardbibliothek.
 """
 import base64
@@ -153,19 +154,32 @@ def proc_start_seconds(proc, ticks):
     return int(m.group(1)) + ticks // clk if m else None
 
 
-def peer_pid(rfile):
-    """Die Prozess-Nummer des Agenten, der an dieser Verbindung haengt (SO_PEERCRED); None, wenn rfile kein Socket ist (Tests)."""
+def peer_cred(rfile):
+    """(Prozess-Nummer, Benutzer-Nummer) des Programms an dieser Verbindung (SO_PEERCRED); None, wenn rfile kein Socket ist (Tests)."""
     try:
         s = socket.fromfd(rfile.fileno(), socket.AF_UNIX, socket.SOCK_STREAM)
     except (AttributeError, OSError, ValueError):
         return None
     try:
-        pid, _uid, _gid = struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
-        return pid if pid > 0 else None
+        pid, uid, _gid = struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+        return pid, uid
     except (OSError, struct.error):
         return None
     finally:
         s.close()
+
+
+def peer_pid(rfile):
+    """Die Prozess-Nummer des Agenten, der an dieser Verbindung haengt (SO_PEERCRED); None, wenn rfile kein Socket ist (Tests)."""
+    cred = peer_cred(rfile)
+    return cred[0] if cred and cred[0] > 0 else None
+
+
+def parse_agent_uid(argv):
+    """Die Benutzer-Nummer des Agenten aus `--agent-uid N` (die Unit des Installers gibt sie mit); None, wenn sie fehlt oder keine Zahl ist. Ohne sie nimmt der Helfer keine Anfrage an."""
+    if len(argv) == 2 and argv[0] == "--agent-uid" and argv[1].isdigit() and argv[1].isascii():
+        return int(argv[1])
+    return None
 
 
 def real_run(argv, on_line, timeout):
@@ -573,8 +587,9 @@ class FileOps:
 class Helper:
     """run, sleep und permissions sind einsetzbar, damit Tests nie ein echtes Programm starten."""
 
-    def __init__(self, run=real_run, sleep=time.sleep, permissions=read_permissions, fs_root="/", proc=PROC_ROOT):
+    def __init__(self, run=real_run, sleep=time.sleep, permissions=read_permissions, fs_root="/", proc=PROC_ROOT, agent_uid=None):
         self.run, self.sleep, self.permissions, self.proc = run, sleep, permissions, proc
+        self.agent_uid = agent_uid                          # nur diese Benutzer-Nummer darf anfragen (serve prueft sie am Socket)
         self.peer = None                                    # Prozess-Nummer des Agenten an dieser Verbindung (serve setzt sie)
         self.files = FileOps(fs_root)
 
@@ -876,6 +891,10 @@ def serve(rfile, wfile, helper=None, read_timeout=REQUEST_TIMEOUT, send_timeout=
         except (OSError, ValueError):                       # TimeoutError ist ein OSError
             state["open"] = False
 
+    cred = peer_cred(rfile)
+    if cred is not None and (helper.agent_uid is None or cred[1] != helper.agent_uid):
+        send({"r": {"ok": False, "code": "peer_refused"}})        # nur der Benutzer des Agenten (die Unit nennt ihn); die Rechte am Socket sind der erste Riegel, das ist der zweite
+        return
     try:
         raw = read_request_line(rfile, read_timeout)
         req = json.loads(raw.decode("utf-8", "replace")) if raw else None
@@ -884,9 +903,8 @@ def serve(rfile, wfile, helper=None, read_timeout=REQUEST_TIMEOUT, send_timeout=
     if not isinstance(req, dict):
         send({"r": {"ok": False, "code": "invalid_request"}})
         return
-    peer = peer_pid(rfile)
-    if peer:
-        helper.peer = peer
+    if cred is not None and cred[0] > 0:
+        helper.peer = cred[0]
     try:
         result = helper.handle(req, send)
     except Exception:  # noqa: BLE001  # nie mit einem Absturztext antworten
@@ -896,4 +914,4 @@ def serve(rfile, wfile, helper=None, read_timeout=REQUEST_TIMEOUT, send_timeout=
 
 if __name__ == "__main__":
     signal.signal(signal.SIGPIPE, signal.SIG_IGN)
-    serve(sys.stdin.buffer, sys.stdout.buffer)
+    serve(sys.stdin.buffer, sys.stdout.buffer, Helper(agent_uid=parse_agent_uid(sys.argv[1:])))
