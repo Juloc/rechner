@@ -135,11 +135,11 @@ public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSou
                 var now = time.GetUtcNow();
                 // a failed round must not stop the upkeep, nor a failed upkeep the rounds: each has its own try
                 try { await TickAsync(now, stoppingToken); }
-                catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning(e, "The history of the curves could not be updated; the next round tries again."); }
+                catch (Exception e) when (!stoppingToken.IsCancellationRequested) { log.LogWarning(e, "The history of the curves could not be updated; the next round tries again."); }
                 if (now - lastUpkeep >= Upkeep)
                 {
                     try { await MaintainAsync(now, stoppingToken); lastUpkeep = now; }
-                    catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning(e, "The history of the curves could not be folded; the next round tries again."); }
+                    catch (Exception e) when (!stoppingToken.IsCancellationRequested) { log.LogWarning(e, "The history of the curves could not be folded; the next round tries again."); }
                 }
                 await view.WaitAsync(UntilEdge(time.GetUtcNow(), view.Looking ? Fast : Slow), stoppingToken);
             }
