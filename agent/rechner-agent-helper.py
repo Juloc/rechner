@@ -15,7 +15,7 @@ Verben (jedes verlangt sein Wort in /etc/rechner-agent/permissions, das nur zaeh
                             vorher prueft der Helfer `dpkg --audit`: ist die Paketdatenbank kaputt, lehnt er mit "dpkg_broken" ab
   apt.repair     updates    dpkg --configure -a, danach apt-get -f install (repariert halb eingerichtete Pakete)
   power          reboot     systemctl reboot | poweroff, nach "angenommen" und kurzer Verzoegerung
-  service        services   systemctl start | stop | restart  <Dienst>  (nicht den Agenten selbst)
+  service        services   systemctl start | stop | restart  <Dienst>  (nie den Agenten und seinen Helfer, rechner-agent*; systemd-reboot/poweroff/halt/kexec nur mit dem Wort reboot)
   journal        logs       journalctl --unit=<Dienst> -n <N>  (hoechstens 200 Zeilen)
   smart.health   disks      LESEND: smartctl -H -A -j /dev/<name> fuer die Platten, die der Helfer selbst mit lsblk findet (nie ein Name vom Agenten)
   process        processes  pidfd_send_signal (SIGTERM | SIGKILL) oder setpriority fuer EINEN Prozess: op term | kill | renice, pid, start (Pflicht; Sekunden seit 1970, wie GET /v1/host/processes),
@@ -65,6 +65,7 @@ LOG_BYTES = 200 * 1024                  # und hoechstens so viel insgesamt (eine
 LOG_MAX = 200
 SMART_MAX_DEVICES = 16
 DEVICE_RE = re.compile(r"^[a-z][a-z0-9]{1,15}\Z")      # Plattenname fuer /dev/<name>; der Helfer bildet die Liste selbst, nie vom Agenten
+POWER_UNITS = ("systemd-reboot", "systemd-poweroff", "systemd-halt", "systemd-kexec", "systemd-soft-reboot")      # starten die Maschine neu oder fahren sie herunter
 ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C", "DEBIAN_FRONTEND": "noninteractive",
        "APT_LISTCHANGES_FRONTEND": "none", "NEEDRESTART_MODE": "l", "NEEDRESTART_SUSPEND": "1", "UCF_FORCE_CONFFOLD": "1"}      # needrestart nur melden, nie Dienste von selbst neu starten
 
@@ -724,8 +725,10 @@ class Helper:
         op, unit = req.get("op"), req.get("unit")
         if op not in ("start", "stop", "restart") or not isinstance(unit, str) or not UNIT_RE.match(unit):
             return {"ok": False, "code": "invalid_request"}
-        if op != "start" and unit.startswith("rechner-agent"):
-            return {"ok": False, "code": "protected_unit"}
+        if unit.startswith("rechner-agent"):
+            return {"ok": False, "code": "protected_unit"}          # der Agent und sein Helfer: nie, auch nicht "start" (eine Haendler-Dienstdatei koennte so ersetzt oder umgeleitet werden)
+        if unit[:-len(".service")] in POWER_UNITS and "reboot" not in self.permissions():
+            return {"ok": False, "code": "not_permitted"}           # systemd-reboot.service und Verwandte fahren die Maschine herunter: das ist das Wort reboot, nicht services
         r, _ = self._run(["systemctl", op, "--no-pager", "--", unit], send, 90)
         if r["ok"]:
             rc, tail = self.run(["systemctl", "is-active", "--", unit], lambda line: None, 15)

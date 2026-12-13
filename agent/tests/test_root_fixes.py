@@ -238,5 +238,41 @@ class FilesProtectionTests(TmpCase):
         self.assertRegex(SCRIPT_TEXT, r"files-root: .*EQUALS root")
 
 
+class ServiceGuardTests(unittest.TestCase):            # D5
+    def setUp(self):
+        self.ran = []
+        self.words = {"services"}
+
+        def run(argv, on_line, timeout):
+            self.ran.append(argv)
+            on_line("active")
+            return 0, ["active"]
+        self.h = helper.Helper(run=run, sleep=lambda s: None, permissions=lambda: set(self.words))
+
+    def service(self, op, unit):
+        return self.h.handle({"verb": "service", "op": op, "unit": unit}, lambda x: None)
+
+    def test_the_power_units_need_the_word_reboot(self):
+        for unit in ("systemd-reboot.service", "systemd-poweroff.service", "systemd-halt.service", "systemd-kexec.service", "systemd-soft-reboot.service"):
+            for op in ("start", "stop", "restart"):
+                self.assertEqual(self.service(op, unit), {"ok": False, "code": "not_permitted"}, (op, unit))
+        self.assertEqual(self.ran, [])
+        self.words = {"services", "reboot"}
+        self.assertTrue(self.service("start", "systemd-reboot.service")["ok"])
+        self.assertEqual(self.ran[0][:2], ["systemctl", "start"])
+
+    def test_the_agent_and_its_helper_are_refused_for_every_op(self):
+        for unit in ("rechner-agent.service", "rechner-agent-helper@1.service", "rechner-agentx.service"):
+            for op in ("start", "stop", "restart"):
+                self.assertEqual(self.service(op, unit), {"ok": False, "code": "protected_unit"}, (op, unit))
+        self.words = {"services", "reboot"}
+        self.assertEqual(self.service("start", "rechner-agent.service")["code"], "protected_unit")      # auch mit reboot
+        self.assertEqual(self.ran, [])
+
+    def test_other_services_and_look_alikes_still_work(self):
+        for unit in ("nginx.service", "systemd-resolved.service", "systemd-reboot-x.service", "my-systemd-reboot.service"):
+            self.assertTrue(self.service("restart", unit)["ok"], unit)
+
+
 if __name__ == "__main__":
     unittest.main()
