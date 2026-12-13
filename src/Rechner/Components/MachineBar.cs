@@ -41,11 +41,11 @@ public sealed class MachineBar(Machines machines, string path) : IComponent
         }
         h.Open(Tag.Span); h.Class("grow"u8); h.Close(Tag.Span);
         if (machines.Selected is not { Problem: not HostProblem.None }) { h.Open(Tag.Span); h.Class("mb-live"u8); h.Open(Tag.I); h.Close(Tag.I); h.T("mb.live"); h.Close(Tag.Span); }
-        if (machines.Selected is { Online: true })
+        if (machines.Selected is { Online: true } online)
         {
             h.Open(Tag.Span); h.Class("mb-ic"u8);
-            IconLink(ref h, "/aktion/reboot", host.Id, "refresh", "mb.restart");
-            IconLink(ref h, "/aktion/poweroff", host.Id, "power", "mb.shutdown");
+            IconLink(ref h, "/aktion/reboot", online.Id, "refresh", "mb.restart");
+            IconLink(ref h, "/aktion/poweroff", online.Id, "power", "mb.shutdown");
             h.Close(Tag.Span);
         }
         h.Close(Tag.Div);
