@@ -79,7 +79,7 @@ select h.id, g.t, g.step,
   h.net * greatest(0.1, 0.55 + 0.35 * d.day + 0.2 * (random() * 2 - 1)) * 0.66,
   h.net * greatest(0.1, 0.55 + 0.35 * d.day + 0.2 * (random() * 2 - 1)) * 0.34,
   h.temp + 1.5 * (random() * 2 - 1) + 0.12 * h.cpu_swing * d.day
-from (values ('heim', 1, 23.0, 14.0, 28.4, 3.0, 16.0, 2.1, 54.0), ('cubi', 2, 6.0, 5.0, 85.0, 3.0, 3.0, 0.4, 47.0), ('pve', 3, 90.0, 7.0, 79.7, 4.0, 33.0, 6.3, 78.0)) as h(id, k, cpu, cpu_swing, mem, mem_swing, disk, net, temp)
+from (values ('heim', 1, 23.0, 14.0, 28.4, 3.0, 16.0, 2.1, 54.0), ('nova', 2, 6.0, 5.0, 85.0, 3.0, 3.0, 0.4, 47.0), ('pve', 3, 90.0, 7.0, 79.7, 4.0, 33.0, 6.3, 78.0)) as h(id, k, cpu, cpu_swing, mem, mem_swing, disk, net, temp)
 cross join (
   select t, 1 as step from generate_series(date_trunc('minute', now()) - interval '23 hours 59 minutes', date_trunc('minute', now()) - interval '1 minute', interval '1 minute') as t
   union all

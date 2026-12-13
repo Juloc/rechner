@@ -13,8 +13,9 @@ public sealed class ReadOverview(IHostSource source, IHubPerson people) : Servic
     protected override async ValueTask<Result<OverviewData>> Run(Call<None> c) => await source.Overview(await people.Sub(c.Caller.UserId, c.Sql, c.Ct));
 }
 
-/// <summary>The one permission of V1: to look at the machines. For now only the administrator holds it (owner, 10 Dec): the administrator holds every permission (SEC-03).</summary>
+/// <summary>The permissions: to look at the machines, and to run an action on one (restart, shut down, start/stop/restart a service). For now only the administrator holds them (owner, 10 Dec): the administrator holds every permission (SEC-03).</summary>
 public static class RechnerPermissions
 {
     public const string Read = "rechner.read";
+    public const string Act = "rechner.act";
 }
