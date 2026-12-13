@@ -22,8 +22,9 @@
 #                      Every action also needs your confirmation in the app each time and the "Aktionen" level for this host there. updates: install updates, refresh package lists (apt only);
 #                      reboot: reboot and power off; services: list/start/stop/restart systemd services; docker: start/stop/restart containers, pull images (needs Docker socket access:
 #                      see --docker-group); logs: read bounded logs of services and containers; disks: read the SMART health of the disks (read only, through the root helper);
-#                      files-root: the Files app may list, read, write, rename and delete files on this machine AS ROOT (only with the level "Alles" for this host in the app; every action
-#                      and every read is confirmed there and recorded; the agent's own files stay protected). That is almost as much as root itself: allow it only where you accept that.
+#                      files-root: EQUALS root. The Files app may list, read, write, rename and delete files on this machine AS ROOT (only with the level "Alles" for this host in the
+#                      app; every action and every read is confirmed there and recorded). Whoever can use it can read /etc/shadow and write any file (cron, units, ssh keys), so it
+#                      is root itself. The agent's own files and the folders above them stay protected from the Files app, but that is a guard rail, not a limit. Allow it only where you accept that.
 #                      processes: end, force-end and re-prioritise a process (through the root helper; never pid 1, the agent itself or a kernel thread);
 #                      listing processes needs no word;
 #                      wol: send a Wake-on-LAN packet (needs no root helper) for a target you name in /etc/rechner-agent/permissions with a line "wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]"
@@ -37,7 +38,8 @@
 #   --no-start         install, but do not start the agent
 #   --uninstall        stop and remove the agent, its files, configuration and token, the root helper and (host) the user if this script created it
 #   --help
-# Re-running is safe and updates an existing installation without a new code: present users, files and units are left alone unless they differ; a token stays.
+# Re-running is safe and updates an existing installation without a new code: present users, files and units are left alone unless they differ; a token stays. What an earlier
+# run set is read back and kept: the words of /etc/rechner-agent/permissions, the service account, the Docker group and --allow-http of the unit. A re-run only ever adds.
 # Without systemd the files are installed and the command to start the agent by hand is printed.
 # POSIX sh; checked with "shellcheck -s sh".
 
@@ -50,6 +52,7 @@ UNIT_FILE=/etc/systemd/system/$UNIT_NAME
 HOST_APP_DIR=/opt/rechner-agent
 HELPER_DIR=/usr/local/libexec/rechner-agent
 HELPER_FILE=$HELPER_DIR/rechner-agent-helper.py
+HELPER_PYTHON=/usr/bin/python3                    # the root helper runs with the system's own interpreter, in isolated mode (-I): no PYTHON* variable, no folder of the path
 HELPER_SOCKET_PATH=/run/rechner-agent-helper.sock
 HELPER_SOCKET_UNIT=rechner-agent-helper.socket
 HELPER_SERVICE_UNIT=rechner-agent-helper@.service
@@ -59,6 +62,9 @@ KNOWN_WORDS="updates reboot services docker logs disks files-root processes wol 
 
 SERVER="" CODE="" USER_OPT="" ALLOW_WORDS="" DOCKER_GROUP=0 ALLOW_HTTP=0 DRY=0 NO_START=0 UNINSTALL=0 FORCE_MODE="" WANT_SYSTEMD=0
 TMPDIRS=""
+
+# created_by_us NAME: this script created the account NAME (it is listed in $ETC_DIR/.created-user, one name per line). Only then it may take over or remove /var/lib/NAME.
+created_by_us() { [ -f "$ETC_DIR/.created-user" ] && grep -qx -- "$1" "$ETC_DIR/.created-user"; }
 
 say() { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -107,7 +113,15 @@ if [ -n "$USER_OPT" ]; then
   case "$USER_OPT" in
     *[!A-Za-z0-9._-]*|-*|.*) die "--user: letters, digits, . - and _ only" ;;
   esac
+  # The agent never runs as root: not as the service account (it would own its own permission file's folder, the helper socket, /var/lib/root) and not as the desktop user
+  [ "$USER_OPT" != root ] || die "--user root: the agent never runs as root (it runs as an account without rights; the root helper does what needs root)"
+  [ "$(id -u "$USER_OPT" 2>/dev/null || echo x)" != 0 ] || die "--user $USER_OPT has user id 0, which is root: the agent never runs as root"
 fi
+
+# RECHNER_INSTALL_FAKE_ETC / RECHNER_INSTALL_FAKE_UNIT_FILE: tests only, and only in a dry run (nothing is written): another folder for what an earlier run installed
+ETC_TRUST=1
+if [ "$DRY" = 1 ] && [ -n "${RECHNER_INSTALL_FAKE_ETC:-}" ]; then ETC_DIR=$RECHNER_INSTALL_FAKE_ETC; ETC_TRUST=0; fi
+if [ "$DRY" = 1 ] && [ -n "${RECHNER_INSTALL_FAKE_UNIT_FILE:-}" ]; then UNIT_FILE=$RECHNER_INSTALL_FAKE_UNIT_FILE; fi
 
 # ----------------------------------------------------------------------------------------------- the earlier installation (julos-agent)
 # This agent used to be the JulOS agent. An installation of that one is moved over: its token and its permission words are carried over (never fewer than before),
@@ -120,33 +134,38 @@ LEGACY_UNIT=julos-agent.service
 LEGACY_UNIT_FILE=/etc/systemd/system/$LEGACY_UNIT
 LEGACY_APP=/opt/julos-agent
 LEGACY_HOME=/var/lib/julos-agent
+LEGACY_USER=julos-agent
 LEGACY_HELPER_DIR=/usr/local/libexec/julos-agent
 LEGACY_HELPER_SOCKET_FILE=/etc/systemd/system/julos-agent-helper.socket
 LEGACY_HELPER_SERVICE_FILE=/etc/systemd/system/julos-agent-helper@.service
 LEGACY_HOST=0
 if [ -e "$LEGACY_UNIT_FILE" ] || [ -d "$LEGACY_APP" ] || [ -d "$LEGACY_HOME/.config/julos" ] || { [ "$DRY" = 1 ] && [ "${RECHNER_INSTALL_FAKE_LEGACY_HOST:-}" = 1 ]; }; then LEGACY_HOST=1; fi
 
-# The words of the old permission file: only when root owns the file and its folder and nobody else can write them (a file that anyone could have changed is not trusted:
-# then nothing is carried over, which is the safe side); only known words
-LEGACY_WORDS=""
-legacy_words_read() {
-  f=$LEGACY_ETC/permissions
+# words_in_file FILE DIR TRUST WHAT: the known words of a permission file on stdout (space separated, each once). Only when root owns the file and its folder and nobody
+# else can write them (a file that anyone could have changed is not trusted: then nothing is carried over, which is the safe side); only the first word of a line (a
+# "wol NAME MAC" line gives wol, never its name)
+words_in_file() {
+  f=$1 d=$2 trust=$3 what=$4
   [ -f "$f" ] || return 0
-  if [ "$LEGACY_TRUST" = 1 ]; then
-    if [ "$(stat -c %u "$f" 2>/dev/null || echo x)" != 0 ] || [ "$(stat -c %u "$LEGACY_ETC" 2>/dev/null || echo x)" != 0 ]; then
-      warn "$f is not owned by root: its words are NOT carried over (set the words again with --allow)"; return 0
+  if [ "$trust" = 1 ]; then
+    if [ "$(stat -c %u "$f" 2>/dev/null || echo x)" != 0 ] || [ "$(stat -c %u "$d" 2>/dev/null || echo x)" != 0 ]; then
+      warn "$f is not owned by root: its words are NOT carried over ($what)"; return 0
     fi
-    for m in "$(stat -c %a "$f")" "$(stat -c %a "$LEGACY_ETC")"; do
-      case "$m" in *[2367]|*[2367]?) warn "$f or its folder can be written by others: its words are NOT carried over (set the words again with --allow)"; return 0 ;; *) ;; esac
+    for m in "$(stat -c %a "$f")" "$(stat -c %a "$d")"; do
+      case "$m" in *[2367]|*[2367]?) warn "$f or its folder can be written by others: its words are NOT carried over ($what)"; return 0 ;; *) ;; esac
     done
   fi
-  for w in $(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]].*//' "$f"); do          # only the first word of a line (a "wol NAME MAC" line gives wol, never its name)
-    case " $KNOWN_WORDS " in *" $w "*) case " $LEGACY_WORDS " in *" $w "*) ;; *) LEGACY_WORDS="$LEGACY_WORDS $w" ;; esac ;; *) ;; esac
+  found=""
+  for w in $(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]].*//' "$f"); do
+    case " $KNOWN_WORDS " in *" $w "*) case " $found " in *" $w "*) ;; *) found="$found $w" ;; esac ;; *) ;; esac
   done
-  LEGACY_WORDS=${LEGACY_WORDS# }
+  printf '%s' "${found# }"
 }
-legacy_words_read
-ALLOW_WORDS="$ALLOW_WORDS $LEGACY_WORDS"
+# The words of the old permission file (julos-agent)
+LEGACY_WORDS=$(words_in_file "$LEGACY_ETC/permissions" "$LEGACY_ETC" "$LEGACY_TRUST" "set the words again with --allow")
+# The words an earlier run of this script left in the permission file: a re-run keeps them (it only ever adds; to take a word away edit the file as root)
+INSTALLED_WORDS=$(words_in_file "$ETC_DIR/permissions" "$ETC_DIR" "$ETC_TRUST" "set the words again with --allow")
+ALLOW_WORDS="$ALLOW_WORDS $LEGACY_WORDS $INSTALLED_WORDS"
 
 # The allowed words: only known ones, each once
 WORDS=""
@@ -157,6 +176,21 @@ for w in $ALLOW_WORDS; do
   esac
 done
 WORDS=${WORDS# }
+# What an earlier run put in the host unit: a re-run keeps the service account, the Docker group and --allow-http (it only ever adds)
+UNIT_DOCKER=0 UNIT_HTTP=0
+if [ -f "$UNIT_FILE" ]; then
+  grep -Eq '^SupplementaryGroups=docker' "$UNIT_FILE" && UNIT_DOCKER=1
+  grep -Eq '^ExecStart=.* --allow-http( |$)' "$UNIT_FILE" && UNIT_HTTP=1
+fi
+# host_user: the service account: --user, else the one of the installed unit (a user name that is plain and is not root), else the default
+host_user() {
+  if [ -n "$USER_OPT" ]; then printf '%s' "$USER_OPT"; return 0; fi
+  u=""
+  if [ -f "$UNIT_FILE" ]; then u=$(sed -n 's/^User=//p' "$UNIT_FILE" | head -n 1); fi
+  case "$u" in ''|*[!A-Za-z0-9._-]*|-*|.*|root) u="" ;; *) ;; esac
+  if [ -n "$u" ] && [ "$(id -u "$u" 2>/dev/null || echo x)" = 0 ]; then u=""; fi
+  printf '%s' "${u:-rechner-agent}"
+}
 has_word() { case " $WORDS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 # What needs root: apt, systemctl, journalctl, reboot, files as root. Docker goes through the socket the agent already reads.
 NEED_HELPER=0
@@ -265,13 +299,14 @@ if [ "$MODE" = desktop ]; then
   [ -n "$APP_DIR" ] || APP_DIR=$DESK_HOME/.local/share/rechner
   CONFIG_FILE=$DESK_HOME/.config/rechner/agent.json
 else
-  RUN_USER=${USER_OPT:-rechner-agent}
+  RUN_USER=$(host_user)
   RUN_HOME=/var/lib/$RUN_USER
   RUN_GROUP=$RUN_USER
   APP_DIR=$HOST_APP_DIR
   CONFIG_FILE=$RUN_HOME/.config/rechner/agent.json
   # an old service that could read the Docker socket keeps that (the same state as before, nothing more)
   if [ "$UNINSTALL" = 0 ] && [ -f "$LEGACY_UNIT_FILE" ] && grep -Eq '^SupplementaryGroups=docker' "$LEGACY_UNIT_FILE"; then DOCKER_GROUP=1; fi
+  if [ "$UNINSTALL" = 0 ] && [ "$UNIT_DOCKER" = 1 ]; then DOCKER_GROUP=1; fi        # the installed unit had it: it stays
   if [ "$UNINSTALL" = 0 ] && [ -n "$DESK_CONFIG_DIR" ] && [ "$DESK_EXISTS" = 1 ] && [ "$FORCE_MODE" = host ]; then
     warn "a desktop agent is installed for $DESK_USER as well: one machine, one agent. Remove one of them (--desktop --uninstall)"
   fi
@@ -295,8 +330,11 @@ as_user() {
     su -s /bin/sh -c "exec$line" "$RUN_USER"
   fi
 }
-# Folders and files that belong to the user (a desktop) or to the service account (a host): owner only when root does it
-own() { if [ "$IS_ROOT" = 1 ]; then chown "$RUN_USER":"$RUN_GROUP" "$@"; fi; }
+# own_dir DIR: the folder itself (never its content, never through a link) belongs to the agent's user. Only root changes an owner, and only of a folder that no one
+# but root could have replaced (the parents are root's: /opt, /var/lib). What is inside is written by the user itself (as_user), so root never follows the user's links.
+own_dir() { if [ "$IS_ROOT" = 1 ]; then chown -h "$RUN_USER":"$RUN_GROUP" "$1"; fi; }
+# install_file_as_user SRC DEST: mode 0755, written as the agent's user; install(1) removes an existing name (a link too) and creates a new file
+install_file_as_user() { as_user install -m 0755 "$1" "$2"; }
 
 NOLOGIN=/usr/sbin/nologin
 for n in /usr/sbin/nologin /sbin/nologin /usr/bin/nologin /bin/false; do
@@ -324,11 +362,18 @@ uninstall_host() {
   [ ! -e "$UNIT_FILE" ] || act "remove $UNIT_FILE" rm -f "$UNIT_FILE"
   uninstall_root_parts
   [ ! -d "$HOST_APP_DIR" ] || act "remove $HOST_APP_DIR" rm -rf "$HOST_APP_DIR"
-  created=""
-  [ ! -f "$ETC_DIR/.created-user" ] || created=$(cat "$ETC_DIR/.created-user")
+  # the home /var/lib/NAME and the account only go when this script made the account (an existing account named with --user keeps its folder)
+  created=0
+  if created_by_us "$RUN_USER"; then created=1; fi
   [ ! -d "$ETC_DIR" ] || act "remove $ETC_DIR" rm -rf "$ETC_DIR"
-  [ ! -d "$RUN_HOME" ] || act "remove $RUN_HOME (log and the stored token)" rm -rf "$RUN_HOME"
-  if [ "$created" = "$RUN_USER" ] && id "$RUN_USER" >/dev/null 2>&1; then
+  if [ -d "$RUN_HOME" ]; then
+    if [ "$created" = 1 ]; then act "remove $RUN_HOME (log and the stored token)" rm -rf "$RUN_HOME"
+    else
+      say "  $RUN_HOME stays: the account $RUN_USER was not created by this script; only the agent's own token and log go (as $RUN_USER)"
+      act "remove $RUN_HOME/.config/rechner and $RUN_HOME/.local/state/rechner (the stored token and the log)" as_user rm -rf "$RUN_HOME/.config/rechner" "$RUN_HOME/.local/state/rechner"
+    fi
+  fi
+  if [ "$created" = 1 ] && id "$RUN_USER" >/dev/null 2>&1; then
     if have userdel; then act "remove the user $RUN_USER (created by this script)" userdel "$RUN_USER"
     elif have deluser; then act "remove the user $RUN_USER (created by this script)" deluser "$RUN_USER"
     fi
@@ -343,7 +388,7 @@ uninstall_desktop() {
     act "stop the agent and remove its autostart entry or user service, files, configuration, token and log (rechner-agent.py uninstall)" as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$DESK_HOME" "$PYTHON" "$agent_py" uninstall --yes
   else
     for f in "$DESK_CONFIG_DIR/autostart/rechner-agent.desktop" "$DESK_CONFIG_DIR/autostart/rechner-clip.desktop"; do
-      [ ! -e "$f" ] || act "remove $f" rm -f "$f"
+      [ ! -e "$f" ] || act "remove $f" as_user rm -f "$f"
     done
   fi
   say "The folder $DESK_HOME/julos-uploads (photos and files for the clipboard) stays."
@@ -370,7 +415,7 @@ if [ "$UNINSTALL" = 1 ]; then
   fi
   if [ "$FORCE_MODE" = host ] || { [ -z "$FORCE_MODE" ] && { [ "$HOST_EXISTS" = 1 ] || [ "$did" = 0 ]; }; }; then
     if [ "$DRY" = 0 ] && [ "$IS_ROOT" = 0 ]; then die "needs root: run it with sudo (or add --dry-run to only look)"; fi
-    RUN_USER=${USER_OPT:-rechner-agent}
+    RUN_USER=$(host_user)
     RUN_GROUP=$RUN_USER RUN_HOME=/var/lib/$RUN_USER
     uninstall_host
   fi
@@ -439,11 +484,14 @@ sha256_of() {
   fi
 }
 
-# Only from the server named with --server, no redirects, bounded size
+# Only from the server named with --server, no redirects, bounded size (curl stops at the limit; wget has no such option, so the size is checked after the download)
+MAX_DOWNLOAD=2097152
 fetch() {  # url dest
   case "$FETCH" in
-    curl) curl -fsS --max-redirs 0 --max-filesize 2097152 --connect-timeout 15 --max-time 60 -o "$2" "$1" ;;
-    wget) wget -q --max-redirect=0 --timeout=30 -O "$2" "$1" ;;
+    curl) curl -fsS --max-redirs 0 --max-filesize "$MAX_DOWNLOAD" --connect-timeout 15 --max-time 60 -o "$2" "$1" ;;
+    wget)
+      wget -q --max-redirect=0 --timeout=30 -O "$2" "$1" || return 1
+      if [ "$(wc -c < "$2")" -gt "$MAX_DOWNLOAD" ]; then rm -f "$2"; warn "the download of $1 is larger than $MAX_DOWNLOAD bytes: refused"; return 1; fi ;;
   esac
 }
 
@@ -478,7 +526,7 @@ install_user() {
   elif [ "$DRY" = 1 ]; then warn "neither useradd nor adduser found"
   else die "neither useradd nor adduser found"
   fi
-  if [ "$DRY" = 0 ]; then mkdir -p "$ETC_DIR"; printf '%s\n' "$RUN_USER" > "$ETC_DIR/.created-user"; fi
+  if [ "$DRY" = 0 ]; then mkdir -p "$ETC_DIR"; printf '%s\n' "$RUN_USER" >> "$ETC_DIR/.created-user"; fi
 }
 
 # The agent's files. Host: /opt/rechner-agent, owned by the service account (the agent replaces its own file on an update). Desktop: owned by the user, same reason.
@@ -490,6 +538,13 @@ install_files() {
     act "create $APP_DIR (owned by $RUN_USER: the agent replaces its own file when you update it in the app)" as_user mkdir -p "$APP_DIR"
     act "create the state and upload folders of $RUN_USER (log, ~/julos-uploads)" as_user mkdir -p "$RUN_HOME/julos-uploads" "$RUN_HOME/.local/state/rechner"
   else
+    # /var/lib/NAME is the agent's home. Its owner is only set (and its mode) when it is new or when this script made the account; a folder that belongs to someone else stays as it is
+    HOME_OURS=0
+    if [ ! -e "$RUN_HOME" ] || created_by_us "$RUN_USER"; then HOME_OURS=1
+    elif [ "$(stat -c %U "$RUN_HOME" 2>/dev/null || echo x)" != "$RUN_USER" ]; then
+      msg="$RUN_HOME exists and is not owned by $RUN_USER, and this script did not create that account: it does not change the owner of a folder it did not make. Fix it by hand or name another --user"
+      if [ "$DRY" = 1 ]; then warn "$msg"; else die "$msg"; fi
+    fi
     act "create $APP_DIR (owned by $RUN_USER: the agent replaces its own file when you update it in the app)" mkdir -p "$APP_DIR"
     act "create $RUN_HOME (token, log; only $RUN_USER)" mkdir -p "$RUN_HOME"
   fi
@@ -509,24 +564,30 @@ install_files() {
     doing "download $files and SHA256SUMS from $SERVER"
     for f in $files; do fetch_checked "$f" "$tmp"; done
   fi
+  # The files are checked here, as root, in a folder only root can change; they are then put in place AS THE AGENT'S USER (install_file_as_user), so a link that the user
+  # planted in $APP_DIR is replaced and never followed by root, and root never changes the owner of a name in a folder the user controls.
+  chmod 0755 "$tmp"
+  [ "$MODE" = desktop ] || own_dir "$APP_DIR"          # the host's folders have root's parents; a desktop folder is made by the user itself (as_user mkdir above)
   for f in $files; do
     [ -f "$tmp/$f" ] || continue
+    chmod 0644 "$tmp/$f"
     got=$(sha256_of "$tmp/$f")
-    if [ -f "$APP_DIR/$f" ] && [ "$(sha256_of "$APP_DIR/$f")" = "$got" ]; then
+    if [ -f "$APP_DIR/$f" ] && [ ! -L "$APP_DIR/$f" ] && [ "$(sha256_of "$APP_DIR/$f")" = "$got" ]; then
       say "  $APP_DIR/$f is already this version"
     else
-      install -m 0755 "$tmp/$f" "$APP_DIR/$f"
+      install_file_as_user "$tmp/$f" "$APP_DIR/$f"
     fi
   done
   if [ "$MODE" = desktop ]; then
-    own "$APP_DIR/rechner-agent.py"
-    [ ! -f "$APP_DIR/rechner-clip.py" ] || own "$APP_DIR/rechner-clip.py"
-    own "$APP_DIR"
-    chmod 0700 "$RUN_HOME/.local/state/rechner" 2>/dev/null || true
+    as_user chmod 0700 "$RUN_HOME/.local/state/rechner" 2>/dev/null || true
   else
-    chown -R "$RUN_USER":"$RUN_GROUP" "$APP_DIR" "$RUN_HOME"
-    chmod 0750 "$RUN_HOME"
+    if [ "$HOME_OURS" = 1 ]; then own_dir "$RUN_HOME"; chmod 0750 "$RUN_HOME"; fi
   fi
+}
+
+# ensure_final_newline FILE: a word appended to a file whose last line has no newline would stick to that line ("wol x aa:..:ff" + "updates")
+ensure_final_newline() {
+  if [ -s "$1" ] && [ -n "$(tail -c 1 "$1")" ]; then printf '\n' >> "$1"; fi
 }
 
 install_permissions() {
@@ -556,7 +617,7 @@ install_permissions() {
 #   docker     start, stop, restart containers, pull images (also needs access to the Docker socket)
 #   logs       read bounded logs of services and containers
 #   disks      read the SMART health of the disks (read only, through the root helper)
-#   files-root the Files app may list, read, write, rename and delete files as ROOT (needs the level "Alles" for this host in the app)
+#   files-root EQUALS root: the Files app may list, read, write, rename and delete any file as ROOT (needs the level "Alles" for this host in the app)
 #   processes  end, force-end and re-prioritise a process (through the root helper; never pid 1, the agent itself or a kernel thread)
 #   wol        send Wake-on-LAN packets for the targets named in lines "wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]" below (at most 4; the caller only picks a name)
 #   wol-any    also for any hardware address the caller gives, but only into this machine's own networks (the caller never names an address)
@@ -564,8 +625,9 @@ PERMS
   fi
   chown root:root "$ETC_DIR/permissions" 2>/dev/null || true
   chmod 0644 "$ETC_DIR/permissions"
+  ensure_final_newline "$ETC_DIR/permissions"
   for w in $WORDS; do
-    if ! grep -Eq "^[[:space:]]*${w}[[:space:]]*(#.*)?\$" "$ETC_DIR/permissions"; then printf '%s\n' "$w" >> "$ETC_DIR/permissions"; fi
+    if ! grep -Eq "^[[:space:]]*${w}([[:space:]#].*)?\$" "$ETC_DIR/permissions"; then printf '%s\n' "$w" >> "$ETC_DIR/permissions"; fi
   done
 }
 
@@ -590,14 +652,19 @@ WantedBy=sockets.target
 UNIT
 }
 
+# The numeric user id of the agent's account: the helper only answers this user (SO_PEERCRED), the socket's rights are the first bar and this is the second
+agent_uid() { id -u "$RUN_USER" 2>/dev/null || true; }
+
 helper_service_unit_text() {
+  uid=$(agent_uid)
+  [ -n "$uid" ] || uid="<the user id of $RUN_USER>"      # only in a dry run: the account is made before the real run gets here
   cat <<UNIT
 [Unit]
 Description=Rechner agent helper (one confirmed action, as root)
 
 [Service]
 Type=simple
-ExecStart=$PYTHON $HELPER_FILE
+ExecStart=$HELPER_PYTHON -I $HELPER_FILE --agent-uid $uid
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
@@ -626,6 +693,8 @@ install_helper() {
     plan "systemctl daemon-reload; enable and start $HELPER_SOCKET_UNIT"
     return 0
   fi
+  case "$(agent_uid)" in ''|0|*[!0-9]*) die "cannot find the user id of $RUN_USER (the root helper only answers that user)" ;; *) ;; esac
+  [ -x "$HELPER_PYTHON" ] || die "$HELPER_PYTHON is missing: the root helper runs with the system's python3 only (apt install python3)"
   tmp=$(mktemp -d); TMPDIRS="$TMPDIRS $tmp"
   if [ -n "$LOCAL_SRC" ]; then
     [ -f "$LOCAL_SRC/rechner-agent-helper.py" ] || die "rechner-agent-helper.py is not next to this script"
@@ -672,7 +741,7 @@ unit_text() {
   groups=""
   if [ "$DOCKER_GROUP" = 1 ]; then groups="SupplementaryGroups=docker"; fi
   flags=""
-  [ "$ALLOW_HTTP" = 0 ] || flags=" --allow-http"
+  if [ "$ALLOW_HTTP" = 1 ] || [ "$UNIT_HTTP" = 1 ]; then flags=" --allow-http"; fi        # this run's flag, or the one the installed unit had (the server address check stays this run's)
   cat <<UNIT
 [Unit]
 Description=Rechner host agent (reports system values and updates to your server)
@@ -783,14 +852,17 @@ user_systemctl() {
   as_user env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" systemctl --user "$@"
 }
 
-write_user_file() {   # dest, content on stdin: as the user, atomic
+# write_user_file DEST (content on stdin): written AS THE USER, never by root. The content goes to a temp file of root's (readable), the user copies it to a new
+# temp file in the target folder and renames that over DEST (a rename replaces a link, never follows it). Root never opens a name in the user's folder.
+write_user_file() {
   dest=$1
-  d=$(dirname "$dest")
-  as_user mkdir -p "$d"
+  as_user mkdir -p "$(dirname "$dest")"
   t=$(mktemp)
   cat > "$t"; chmod 0644 "$t"
-  if [ -f "$dest" ] && cmp -s "$t" "$dest"; then say "  $dest unchanged"; rm -f "$t"; return 0; fi
-  cp "$t" "$dest"; own "$dest"; rm -f "$t"
+  if as_user test ! -L "$dest" && as_user cmp -s "$t" "$dest" 2>/dev/null; then say "  $dest unchanged"; rm -f "$t"; return 0; fi
+  # shellcheck disable=SC2016  # the single-quoted script is run by the user's own sh: $1 and $2 are meant to expand there
+  as_user sh -c 'tmp=$(mktemp "$2.XXXXXX") || exit 1; if cat "$1" > "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$2"; then exit 0; fi; rm -f "$tmp"; exit 1' sh "$t" "$dest" || { rm -f "$t"; return 1; }
+  rm -f "$t"
 }
 
 stop_old_agent() {
@@ -825,7 +897,7 @@ install_desktop_start() {
   doing "write the autostart entries / user service of $RUN_USER"
   autostart_text rechner-clip | write_user_file "$auto_path/rechner-clip.desktop"
   if [ "$use_unit" = 1 ]; then
-    rm -f "$auto_path/rechner-agent.desktop"                       # do not start twice
+    as_user rm -f "$auto_path/rechner-agent.desktop"               # do not start twice (as the user: root never touches a name in the user's folder)
     user_unit_text | write_user_file "$unit_path"
     user_systemctl daemon-reload || warn "the user service manager of $RUN_USER is not reachable from here (not logged in?): the unit is written and starts at the next login"
     if [ "$NO_START" = 1 ]; then user_systemctl enable rechner-agent.service || true
@@ -833,7 +905,7 @@ install_desktop_start() {
   else
     autostart_text rechner-agent | write_user_file "$auto_path/rechner-agent.desktop"
     if [ -f "$unit_path" ]; then
-      user_systemctl disable --now rechner-agent.service 2>/dev/null || true; rm -f "$unit_path"; user_systemctl daemon-reload 2>/dev/null || true
+      user_systemctl disable --now rechner-agent.service 2>/dev/null || true; as_user rm -f "$unit_path"; user_systemctl daemon-reload 2>/dev/null || true
     fi
   fi
   if [ "$NO_START" = 1 ]; then say "  set up, nothing started (--no-start). Start: python3 $APP_DIR/rechner-agent.py --desktop"; return 0; fi
@@ -897,11 +969,38 @@ migrate_legacy_host() {
   if [ "$SYSTEMD" = 1 ]; then act "systemctl daemon-reload" systemctl daemon-reload; fi
   MIGRATED_NOTE="Left behind, delete when you are happy: $LEGACY_ETC $LEGACY_APP $LEGACY_HOME and the user julos-agent (userdel julos-agent)."
 }
-migrate_token() {   # source dest: a private copy, owned by the agent's user
-  mkdir -p "$(dirname "$2")"
-  (umask 077; cp "$1" "$2")
-  chmod 0600 "$2"
-  chown -R "$RUN_USER":"$RUN_GROUP" "$RUN_HOME/.config"
+# legacy_read FILE OWNER: the content of FILE on stdout, only when FILE is a regular file (no link, no link in its path) that the account OWNER owns. Root reads it (the old
+# token is private to the old account); nothing else of root's touches the new place. Exit 3: refused.
+legacy_read() {
+  "$PYTHON" -I -c '
+import os, pwd, stat, sys
+src, owner = sys.argv[1], sys.argv[2]
+try:
+    uid = pwd.getpwnam(owner).pw_uid
+    if os.path.realpath(src) != src:
+        sys.exit(3)
+    fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != uid or st.st_size > 65536:
+        sys.exit(3)
+    sys.stdout.buffer.write(os.read(fd, 65536))
+except (KeyError, OSError):
+    sys.exit(3)
+' "$1" "$2"
+}
+# migrate_token SOURCE DEST: the old token becomes a private file of the agent's user. It is written AS THAT USER (root never creates, chowns or follows anything in the new
+# place), from a source that is checked first (legacy_read).
+migrate_token() {
+  as_user mkdir -p "$(dirname "$2")"
+  # a refused source gives an empty stream (a pipe has no exit status of its first part in POSIX sh), so an empty result is the refusal
+  # shellcheck disable=SC2016  # the single-quoted script is run by the user's own sh
+  legacy_read "$1" "$LEGACY_USER" 2>/dev/null | as_user sh -c 'umask 077; cat > "$1"' sh "$2" || true
+  if ! as_user test -s "$2"; then
+    warn "the old token $1 is not a plain file of $LEGACY_USER: it is NOT copied (enrol with a new code)"
+    as_user rm -f "$2"
+    return 0
+  fi
+  as_user chmod 0600 "$2"
 }
 migrate_legacy_desktop() {
   [ "$LEGACY_DESK" = 1 ] || return 0
@@ -917,16 +1016,17 @@ migrate_legacy_desktop() {
   fi
   if [ -f "$DESK_CONFIG_DIR/systemd/user/julos-agent.service" ]; then
     if [ "$DRY" = 1 ]; then plan "disable the old user service julos-agent.service and remove its unit"
-    else user_systemctl disable --now julos-agent.service 2>/dev/null || true; rm -f "$DESK_CONFIG_DIR/systemd/user/julos-agent.service"; user_systemctl daemon-reload 2>/dev/null || true; fi
+    else user_systemctl disable --now julos-agent.service 2>/dev/null || true; as_user rm -f "$DESK_CONFIG_DIR/systemd/user/julos-agent.service"; user_systemctl daemon-reload 2>/dev/null || true; fi
   fi
   for f in "$DESK_CONFIG_DIR/autostart/julos-agent.desktop" "$DESK_CONFIG_DIR/autostart/julos-clip.desktop"; do
-    [ ! -e "$f" ] || act "remove $f" rm -f "$f"
+    [ ! -e "$f" ] || act "remove $f" as_user rm -f "$f"
   done
   MIGRATED_NOTE="Left behind, delete when you are happy: $DESK_HOME/.local/share/julos and $DESK_HOME/.config/julos. The folder $DESK_HOME/julos-uploads is still used."
 }
-desk_migrate_token() {
+desk_migrate_token() {   # all as the user; the old token must be a regular file (no link) of this user
+  as_user test -f "$1" && as_user test ! -L "$1" && [ "$(as_user stat -c %U "$1")" = "$RUN_USER" ] || { warn "the old token $1 is not a plain file of $RUN_USER: it is NOT copied (enrol with a new code)"; return 0; }
   as_user mkdir -p "$(dirname "$2")"
-  as_user cp "$1" "$2"
+  as_user sh -c 'umask 077; cp "$1" "$2"' sh "$1" "$2"
   as_user chmod 0600 "$2"
 }
 MIGRATED_NOTE=""

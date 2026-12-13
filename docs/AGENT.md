@@ -16,8 +16,11 @@ the shared folder `~/julos-uploads` (socket and clipboard exchange with a server
 ## Permission words
 `/etc/rechner-agent/permissions`, owned by root, one word per line, empty by default (the agent can only read). The agent cannot change it. Words: `updates reboot services docker logs disks files-root processes wol wol-any`.
 `wol` also stands for lines `wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]` (the targets, see Wake-on-LAN below); a file that holds such a line has the word.
+`files-root` is root: the Files app may then read and write any file as root (`/etc/shadow`, cron, unit files, ssh keys), so whoever can use it can reach everything root can. The helper keeps the agent's own files (`/etc/rechner-agent`, `/usr/local/libexec/rechner-agent`, `/opt/rechner-agent`, `/var/lib/rechner-agent`) and every folder above them (`/etc`, `/opt`, `/usr/local`, `/var/lib`, `/`) from being renamed or deleted through the Files app, but that is a guard rail, not a limit. Allow the word only where you accept that.
+The helper runs with `/usr/bin/python3 -I` and answers only the user id of the agent's account (`--agent-uid N` in its unit, checked on the socket with `SO_PEERCRED`; a unit without it answers nobody), on top of the socket's own rights.
+The word `services` never reaches the agent's own units (`rechner-agent*`, for any operation) and does not stand for power: `systemd-reboot`, `-poweroff`, `-halt`, `-kexec` and `-soft-reboot` need the word `reboot`.
 The root helper (`/usr/local/libexec/rechner-agent/rechner-agent-helper.py`, socket `/run/rechner-agent-helper.sock`) is installed only when a word that needs root is set, and re-reads the file at every request.
-The installer only adds words (`--allow a,b`); it never removes one. Updates sent through the link replace only `rechner-agent.py` and never switch a word on.
+The installer only adds words (`--allow a,b`); it never removes one. A re-run reads back what an earlier run set (the words of the file, the service account, the Docker group and `--allow-http` of the unit) and keeps it, so a re-run to update the helper never undoes a choice; it only ever adds (to take a word away, edit the file as root). Updates sent through the link replace only `rechner-agent.py` and never switch a word on.
 
 ## Paths and names
 | What | Host | Desktop |
@@ -32,12 +35,15 @@ The installer only adds words (`--allow a,b`); it never removes one. Updates sen
 
 ## Migration from julos-agent
 Run `install-agent.sh` on a machine that has the JulOS agent; no new code is needed.
-- Token: copied from the old config (`/var/lib/julos-agent/.config/julos/agent.json`, or `~/.config/julos/agent.json` of the desktop user) to the new place, mode 0600. If a new token exists already it is kept. The server sees the same agent.
+- Token: copied from the old config (`/var/lib/julos-agent/.config/julos/agent.json`, or `~/.config/julos/agent.json` of the desktop user) to the new place, mode 0600. Only a regular file (no link, no link in its path) that the old account owns is taken; it is written as the agent's user, so root never creates or follows anything in the new place. If a new token exists already it is kept. The server sees the same agent.
 - Words: read from `/etc/julos-agent/permissions` and added to the new file. Only if root owns the file and its folder and nobody else can write them; otherwise nothing is carried over (a refusal, never a widening). Unknown words are dropped. `--allow` words are added on top.
 - Docker access: an old unit with `SupplementaryGroups=docker` makes the new one get it too (the same state as before).
 - Old service: `julos-agent.service` and `julos-agent-helper.socket` are stopped and disabled, their unit files and the old helper folder removed; on a desktop the old agent is stopped, `julos-agent.desktop`, `julos-clip.desktop` and a user unit are removed.
 - Left behind (listed at the end): `/etc/julos-agent`, `/opt/julos-agent`, `/var/lib/julos-agent`, the user `julos-agent`; on a desktop `~/.local/share/julos` and `~/.config/julos`. Delete them when you are happy.
 - `--dry-run` shows every step. Not covered by tests: the real run (needs root and systemd).
+
+## Security fixes of the root side (agent 0.16.x)
+The installer writes and installs in the user's folder only as that user (a planted link is replaced, never followed by root), refuses root as `--user`, changes the owner of `/var/lib/NAME` and removes it only for an account it created itself, runs the helper as `/usr/bin/python3 -I --agent-uid N`, adds a newline before a new permission word and checks the size of a wget download. The root helper checks the process verb through a pidfd, refuses the agent's own units and the power units without the word `reboot`, reads program output with a deadline, drops a client that stops reading, checks that an opened folder is the checked one, never keeps setuid or setgid on a replaced file, reads only regular files (through `O_PATH`), and never takes a nested request line as a crash. The clipboard helper keeps scanning when an entry vanishes. Tests: `agent/tests/test_root_fixes.py`.
 
 ## Reading what the machine runs (0.14.0)
 - `GET /v1/host/processes`: `{processes:[{pid, ppid, name, user, state, cpu, rss, threads, start, nice, cmd}], count, truncated, windowMs}` from `/proc`. `cpu` is percent of one core over a short window of two readings (about 0.4 s); `rss` in bytes; `start` is seconds since the epoch; `cmd` is capped at 200 characters; at most 800 processes (the busiest by CPU, then by memory). Read only: no permission word. Ending or re-prioritising a process is a separate action behind the word `processes`, see below.
@@ -52,13 +58,16 @@ Behind the word `processes` (never on by default; the installer only adds it wit
 | `POST /v1/host/process/kill` | `{pid, start?}` | SIGKILL (force-end) |
 | `POST /v1/host/process/renice` | `{pid, nice, start?}` | nice value `0..19` for the process and all its threads (only less important than normal, never more) |
 
-`start` is the `start` of the process as `GET /v1/host/processes` showed it (seconds since the epoch). When it is given and the process now has another start time (more than 2 s apart), the pid belongs to a new process and nothing happens.
+`start` is the `start` of the process as `GET /v1/host/processes` showed it (seconds since the epoch). The root helper requires it (the agent must always send it): when the process now has another start time (more than 2 s apart), the pid belongs to a new process and nothing happens. The helper opens a pidfd first, checks the process through `/proc`, and sends the signal through that pidfd (`pidfd_send_signal`), so a pid that was reused meanwhile is never hit; without pidfd support (Python before 3.9, kernel before 5.3) it refuses with `no_pidfd`.
 Answers: `200 {ok, pid}`; `404 {error:"gone"}` (no such process any more); `409 {error:"refused", reason}`; `400 invalid_request` (form: `pid` not a whole number, `nice` outside `0..19`, `start` not a number); `403 not_permitted` (word missing); `503 helper_unavailable`.
 Guards (the agent checks the form and itself, the root helper checks everything again, because it runs as root). Refused with `reason`:
 - `pid`: pid 1 or lower, or above the kernel's maximum;
 - `protected`: the helper, the agent on this connection (socket peer) and all their parents;
 - `kernel_thread`: no `/proc/<pid>/exe`, or the parent is pid 2;
-- `nice`: outside `0..19`;
+- `thread`: the number is a thread id (its `Tgid` is another process);
+- `zombie`: the process has ended and is only not collected yet;
+- `nice`: outside `0..19`, or below the nice value the process has now (renice never makes a process more important; a thread that is less important already keeps its value);
+- `no_pidfd`: the machine cannot hold a process by a pidfd, so nothing is done;
 - `start_changed`: see above;
 - `denied`: the kernel said no.
 

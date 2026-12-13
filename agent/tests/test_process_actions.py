@@ -28,11 +28,15 @@ def fake_proc(root, procs, btime=BTIME):
         d = os.path.join(root, str(pid))
         os.makedirs(os.path.join(d, "task"), exist_ok=True)
         with open(os.path.join(d, "stat"), "w") as f:
-            f.write(stat_line(pid, p.get("comm", "x (y)"), ppid=p.get("ppid", 100), start=p.get("start", 5000)))
+            f.write(stat_line(pid, p.get("comm", "x (y)"), state=p.get("state", "S"), ppid=p.get("ppid", 100), start=p.get("start", 5000), nice=p.get("nice", 0)))
+        with open(os.path.join(d, "status"), "w") as f:
+            f.write("Name:\tx\nTgid:\t%d\nPid:\t%d\n" % (p.get("tgid", pid), pid))
         if p.get("exe", True):
             os.symlink("/bin/true", os.path.join(d, "exe"))
         for tid in p.get("tasks", []):
             os.makedirs(os.path.join(d, "task", str(tid)), exist_ok=True)
+            with open(os.path.join(d, "task", str(tid), "stat"), "w") as f:
+                f.write(stat_line(tid, "x", ppid=p.get("ppid", 100), start=p.get("start", 5000), nice=p.get("tasknice", {}).get(tid, p.get("nice", 0))))
 
 
 def seen_start(ticks=5000):
@@ -74,9 +78,19 @@ class HelperProcessTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.kill = mock.Mock()
+        self.kill = mock.Mock()                              # (pid, signal): was an den pidfd gesendet wird, uebersetzt in die Nummer
         self.prio = mock.Mock()
-        for m in (mock.patch.object(os, "kill", self.kill), mock.patch.object(os, "setpriority", self.prio)):
+        self.fdpid, self.exited = {}, False
+
+        def pidfd_open(pid):
+            if not os.path.isdir(os.path.join(self.tmp, str(pid))):
+                raise ProcessLookupError()
+            fd = os.open(os.devnull, os.O_RDONLY)
+            self.fdpid[fd] = pid
+            return fd
+
+        for m in (mock.patch.object(helper, "pidfd_open", pidfd_open), mock.patch.object(helper, "pidfd_send_signal", lambda fd, sig: self.kill(self.fdpid[fd], sig)),
+                  mock.patch.object(helper, "pidfd_exited", lambda fd: self.exited), mock.patch.object(os, "setpriority", self.prio)):
             m.start()
             self.addCleanup(m.stop)
         self.procs = {self.PID: {"ppid": 100}, 100: {"ppid": 1}}
@@ -90,6 +104,7 @@ class HelperProcessTests(unittest.TestCase):
         return h.handle(dict({"verb": "process"}, **kw), lambda x: None)
 
     def call(self, h, op="term", **kw):
+        kw.setdefault("start", seen_start())                  # der Helfer verlangt die Startzeit immer
         return self.req(h, **dict({"op": op, "pid": self.PID}, **kw))
 
     def refused(self, r, reason=None):
@@ -109,7 +124,7 @@ class HelperProcessTests(unittest.TestCase):
     def test_term_kill_and_renice_call_the_right_function(self):
         h = self.make()
         self.assertEqual(self.call(h, "term"), {"ok": True, "pid": self.PID})
-        self.kill.assert_called_once_with(self.PID, signal.SIGTERM)
+        self.kill.assert_called_once_with(self.PID, signal.SIGTERM)  # per pidfd, nie os.kill
         self.kill.reset_mock()
         self.assertEqual(self.call(h, "kill"), {"ok": True, "pid": self.PID})
         self.kill.assert_called_once_with(self.PID, signal.SIGKILL)
@@ -147,7 +162,7 @@ class HelperProcessTests(unittest.TestCase):
         self.assertIsNone(helper.peer_pid(io.BytesIO(b"")))
         h = self.make()
         out = io.BytesIO()
-        helper.serve(io.BytesIO(json.dumps({"verb": "process", "op": "term", "pid": self.PID}).encode() + b"\n"), out, h)
+        helper.serve(io.BytesIO(json.dumps({"verb": "process", "op": "term", "pid": self.PID, "start": seen_start()}).encode() + b"\n"), out, h)
         self.assertEqual(json.loads(out.getvalue().splitlines()[-1]), {"r": {"ok": True, "pid": self.PID}})
         self.assertIsNone(h.peer)
 

@@ -447,7 +447,7 @@ class HelperTests(unittest.TestCase):
                         on_line(l)
                     return rc, lines
             return 0, ["ok"]
-        return helper.Helper(run=run, sleep=self.slept.append, permissions=lambda: set(rights))
+        return helper.Helper(run=run, sleep=self.slept.append, permissions=lambda: set(rights), agent_uid=os.getuid())
 
     def handle(self, h, req):
         return h.handle(req, self.sent.append)
@@ -609,7 +609,7 @@ class AgentToHelperTests(unittest.TestCase):
                 return 0, []
             on_line("Setting up libc6 ...")
             return 0, ["Setting up libc6 ..."]
-        path = self.serve(helper.Helper(run=run, sleep=lambda s: None, permissions=lambda: {"updates"}))
+        path = self.serve(helper.Helper(run=run, sleep=lambda s: None, permissions=lambda: {"updates"}, agent_uid=os.getuid()))
         seen = []
         r = agent.helper_call({"verb": "apt.upgrade", "packages": ["libc6"]}, seen.append, 10, path)
         self.assertEqual((r["ok"], seen), (True, ["Setting up libc6 ..."]))
@@ -621,7 +621,7 @@ class AgentToHelperTests(unittest.TestCase):
     def test_accepted_comes_back_before_the_delay_runs_out(self):
         gate = threading.Event()
         ran = []
-        h = helper.Helper(run=lambda a, o, t: (ran.append(a), (0, []))[1], sleep=lambda s: gate.wait(5), permissions=lambda: {"reboot"})
+        h = helper.Helper(run=lambda a, o, t: (ran.append(a), (0, []))[1], sleep=lambda s: gate.wait(5), permissions=lambda: {"reboot"}, agent_uid=os.getuid())
         path = self.serve(h)
         r = agent.helper_call({"verb": "power", "op": "reboot", "delay": 5}, None, 10, path)
         self.assertEqual(r, {"ok": True, "accepted": True})
