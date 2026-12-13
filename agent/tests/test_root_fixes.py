@@ -443,5 +443,19 @@ def stat_mode(path):
     return st.S_IMODE(os.stat(path).st_mode)
 
 
+class HelperUnitTests(unittest.TestCase):
+    def unit(self, words=""):
+        body = ('HELPER_PYTHON=/usr/bin/python3\nHELPER_FILE=/usr/local/libexec/rechner-agent/rechner-agent-helper.py\nWORDS="%s"\n'
+                'has_word() { case " $WORDS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }\n' % words + shell_function("helper_service_unit_text") + "\nhelper_service_unit_text")
+        rc, out, err = sh(body)
+        self.assertEqual(rc, 0, err)
+        return out
+
+    def test_the_helper_runs_with_the_system_python_in_isolated_mode(self):                   # D10
+        out = self.unit()
+        self.assertIn("ExecStart=/usr/bin/python3 -I /usr/local/libexec/rechner-agent/rechner-agent-helper.py", out)
+        self.assertNotIn("$PYTHON", SCRIPT_TEXT.split("helper_service_unit_text() {")[1].split("\n}\n")[0])
+
+
 if __name__ == "__main__":
     unittest.main()

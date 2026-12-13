@@ -51,6 +51,7 @@ UNIT_FILE=/etc/systemd/system/$UNIT_NAME
 HOST_APP_DIR=/opt/rechner-agent
 HELPER_DIR=/usr/local/libexec/rechner-agent
 HELPER_FILE=$HELPER_DIR/rechner-agent-helper.py
+HELPER_PYTHON=/usr/bin/python3                    # the root helper runs with the system's own interpreter, in isolated mode (-I): no PYTHON* variable, no folder of the path
 HELPER_SOCKET_PATH=/run/rechner-agent-helper.sock
 HELPER_SOCKET_UNIT=rechner-agent-helper.socket
 HELPER_SERVICE_UNIT=rechner-agent-helper@.service
@@ -603,7 +604,7 @@ Description=Rechner agent helper (one confirmed action, as root)
 
 [Service]
 Type=simple
-ExecStart=$PYTHON $HELPER_FILE
+ExecStart=$HELPER_PYTHON -I $HELPER_FILE
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
@@ -632,6 +633,7 @@ install_helper() {
     plan "systemctl daemon-reload; enable and start $HELPER_SOCKET_UNIT"
     return 0
   fi
+  [ -x "$HELPER_PYTHON" ] || die "$HELPER_PYTHON is missing: the root helper runs with the system's python3 only (apt install python3)"
   tmp=$(mktemp -d); TMPDIRS="$TMPDIRS $tmp"
   if [ -n "$LOCAL_SRC" ]; then
     [ -f "$LOCAL_SRC/rechner-agent-helper.py" ] || die "rechner-agent-helper.py is not next to this script"
