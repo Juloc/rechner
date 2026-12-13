@@ -35,7 +35,7 @@ The installer only adds words (`--allow a,b`); it never removes one. Updates sen
 
 ## Migration from julos-agent
 Run `install-agent.sh` on a machine that has the JulOS agent; no new code is needed.
-- Token: copied from the old config (`/var/lib/julos-agent/.config/julos/agent.json`, or `~/.config/julos/agent.json` of the desktop user) to the new place, mode 0600. If a new token exists already it is kept. The server sees the same agent.
+- Token: copied from the old config (`/var/lib/julos-agent/.config/julos/agent.json`, or `~/.config/julos/agent.json` of the desktop user) to the new place, mode 0600. Only a regular file (no link, no link in its path) that the old account owns is taken; it is written as the agent's user, so root never creates or follows anything in the new place. If a new token exists already it is kept. The server sees the same agent.
 - Words: read from `/etc/julos-agent/permissions` and added to the new file. Only if root owns the file and its folder and nobody else can write them; otherwise nothing is carried over (a refusal, never a widening). Unknown words are dropped. `--allow` words are added on top.
 - Docker access: an old unit with `SupplementaryGroups=docker` makes the new one get it too (the same state as before).
 - Old service: `julos-agent.service` and `julos-agent-helper.socket` are stopped and disabled, their unit files and the old helper folder removed; on a desktop the old agent is stopped, `julos-agent.desktop`, `julos-clip.desktop` and a user unit are removed.

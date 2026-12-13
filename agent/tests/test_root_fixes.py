@@ -557,5 +557,64 @@ class PeerUidTests(unittest.TestCase):                # D12
         self.assertIn("0|*[!0-9]*) die", body)                                                   # keine Nummer oder root: kein Helfer
 
 
+class MigrationCopyTests(TmpCase):                    # D13
+    def setUp(self):
+        super().setUp()
+        import pwd
+        self.me = pwd.getpwuid(os.getuid()).pw_name
+        self.src = self.put("old.json", '{"token":"t"}\n')
+        os.chmod(self.src, 0o600)
+        self.dest = self.p("new", "rechner", "agent.json")
+
+    def migrate(self, src, owner=None):
+        body = ('PYTHON=%s\nLEGACY_USER=%s\nwarn() { printf "warning: %%s\\n" "$*" >&2; }\n' % (shutil.which("python3"), owner or self.me)
+                + shell_function("legacy_read") + "\n" + shell_function("migrate_token") + '\nmigrate_token "%s" "%s"' % (src, self.dest))
+        return sh(body)
+
+    def test_a_plain_file_of_the_legacy_user_is_copied_private(self):
+        rc, out, err = self.migrate(self.src)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(read(self.dest), '{"token":"t"}\n')
+        self.assertEqual(stat_mode(self.dest), 0o600)
+
+    def test_a_link_as_the_source_is_refused_and_nothing_is_copied(self):
+        link = self.p("link.json")
+        os.symlink(self.src, link)
+        rc, out, err = self.migrate(link)
+        self.assertEqual(rc, 0)
+        self.assertIn("NOT copied", err)
+        self.assertFalse(os.path.exists(self.dest))
+
+    def test_a_link_in_the_path_of_the_source_is_refused(self):
+        os.makedirs(self.p("real"))
+        os.replace(self.src, self.p("real", "old.json"))
+        os.symlink(self.p("real"), self.p("viaLink"))
+        rc, out, err = self.migrate(self.p("viaLink", "old.json"))
+        self.assertIn("NOT copied", err)
+        self.assertFalse(os.path.exists(self.dest))
+
+    def test_a_file_of_another_owner_or_a_directory_or_an_unknown_account_is_refused(self):
+        for src, owner in ((self.src, "root" if self.me != "root" else "daemon"), (self.p(), None), (self.src, "no-such-account-xyz"), (self.p("missing"), None)):
+            if os.path.exists(self.dest):
+                os.unlink(self.dest)
+            rc, out, err = self.migrate(src, owner)
+            self.assertIn("NOT copied", err, (src, owner))
+            self.assertFalse(os.path.exists(self.dest), (src, owner))
+
+    def test_the_desktop_copy_refuses_a_link_and_copies_a_plain_file_private(self):
+        body = ('RUN_USER=%s\nwarn() { printf "warning: %%s\\n" "$*" >&2; }\n' % self.me + shell_function("desk_migrate_token") + '\ndesk_migrate_token "%s" "%s"')
+        link = self.p("l.json")
+        os.symlink(self.src, link)
+        rc, out, err = sh(body % (link, self.dest))
+        self.assertIn("NOT copied", err)
+        self.assertFalse(os.path.exists(self.dest))
+        rc, out, err = sh(body % (self.src, self.dest))
+        self.assertEqual((rc, read(self.dest), stat_mode(self.dest)), (0, '{"token":"t"}\n', 0o600))
+
+    def test_the_installer_has_no_recursive_chown_left(self):
+        self.assertNotIn("chown -R", SCRIPT_TEXT)
+        self.assertNotIn("cp \"$1\" \"$2\"\n  chmod", shell_function("migrate_token"))
+
+
 if __name__ == "__main__":
     unittest.main()

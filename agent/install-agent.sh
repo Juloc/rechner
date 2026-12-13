@@ -128,6 +128,7 @@ LEGACY_UNIT=julos-agent.service
 LEGACY_UNIT_FILE=/etc/systemd/system/$LEGACY_UNIT
 LEGACY_APP=/opt/julos-agent
 LEGACY_HOME=/var/lib/julos-agent
+LEGACY_USER=julos-agent
 LEGACY_HELPER_DIR=/usr/local/libexec/julos-agent
 LEGACY_HELPER_SOCKET_FILE=/etc/systemd/system/julos-agent-helper.socket
 LEGACY_HELPER_SERVICE_FILE=/etc/systemd/system/julos-agent-helper@.service
@@ -933,11 +934,38 @@ migrate_legacy_host() {
   if [ "$SYSTEMD" = 1 ]; then act "systemctl daemon-reload" systemctl daemon-reload; fi
   MIGRATED_NOTE="Left behind, delete when you are happy: $LEGACY_ETC $LEGACY_APP $LEGACY_HOME and the user julos-agent (userdel julos-agent)."
 }
-migrate_token() {   # source dest: a private copy, owned by the agent's user
-  mkdir -p "$(dirname "$2")"
-  (umask 077; cp "$1" "$2")
-  chmod 0600 "$2"
-  chown -R "$RUN_USER":"$RUN_GROUP" "$RUN_HOME/.config"
+# legacy_read FILE OWNER: the content of FILE on stdout, only when FILE is a regular file (no link, no link in its path) that the account OWNER owns. Root reads it (the old
+# token is private to the old account); nothing else of root's touches the new place. Exit 3: refused.
+legacy_read() {
+  "$PYTHON" -I -c '
+import os, pwd, stat, sys
+src, owner = sys.argv[1], sys.argv[2]
+try:
+    uid = pwd.getpwnam(owner).pw_uid
+    if os.path.realpath(src) != src:
+        sys.exit(3)
+    fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != uid or st.st_size > 65536:
+        sys.exit(3)
+    sys.stdout.buffer.write(os.read(fd, 65536))
+except (KeyError, OSError):
+    sys.exit(3)
+' "$1" "$2"
+}
+# migrate_token SOURCE DEST: the old token becomes a private file of the agent's user. It is written AS THAT USER (root never creates, chowns or follows anything in the new
+# place), from a source that is checked first (legacy_read).
+migrate_token() {
+  as_user mkdir -p "$(dirname "$2")"
+  # a refused source gives an empty stream (a pipe has no exit status of its first part in POSIX sh), so an empty result is the refusal
+  # shellcheck disable=SC2016  # the single-quoted script is run by the user's own sh
+  legacy_read "$1" "$LEGACY_USER" 2>/dev/null | as_user sh -c 'umask 077; cat > "$1"' sh "$2" || true
+  if ! as_user test -s "$2"; then
+    warn "the old token $1 is not a plain file of $LEGACY_USER: it is NOT copied (enrol with a new code)"
+    as_user rm -f "$2"
+    return 0
+  fi
+  as_user chmod 0600 "$2"
 }
 migrate_legacy_desktop() {
   [ "$LEGACY_DESK" = 1 ] || return 0
@@ -960,9 +988,10 @@ migrate_legacy_desktop() {
   done
   MIGRATED_NOTE="Left behind, delete when you are happy: $DESK_HOME/.local/share/julos and $DESK_HOME/.config/julos. The folder $DESK_HOME/julos-uploads is still used."
 }
-desk_migrate_token() {
+desk_migrate_token() {   # all as the user; the old token must be a regular file (no link) of this user
+  as_user test -f "$1" && as_user test ! -L "$1" && [ "$(as_user stat -c %U "$1")" = "$RUN_USER" ] || { warn "the old token $1 is not a plain file of $RUN_USER: it is NOT copied (enrol with a new code)"; return 0; }
   as_user mkdir -p "$(dirname "$2")"
-  as_user cp "$1" "$2"
+  as_user sh -c 'umask 077; cp "$1" "$2"' sh "$1" "$2"
   as_user chmod 0600 "$2"
 }
 MIGRATED_NOTE=""
