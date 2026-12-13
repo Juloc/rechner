@@ -109,7 +109,7 @@ public sealed class RulesTests
         Assert.True(ProcessRules.IsRoot(rows, rows[0]));
         Assert.False(ProcessRules.IsRoot(rows, rows[1]));
         Assert.True(ProcessRules.IsRoot(Chain, Chain[0]));
-        Assert.Empty(ProcessRules.Children(rows).Where(e => e.Key == 99));
+        Assert.False(ProcessRules.Children(rows).ContainsKey(99));
     }
 
     [Fact]
