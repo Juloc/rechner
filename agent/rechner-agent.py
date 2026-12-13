@@ -3374,6 +3374,7 @@ class Link:
         if not WRITE_LOCK.acquire(blocking=False):           # laeuft eine Schreib-Aktion (apt, Neustart ...), wuerde der Neustart sie mitten im Lauf beenden: erst nach ihr
             self.updating.release()
             return self.reply(id, *busy_error())
+        handed_over = False
         try:
             try:
                 version, replaced = apply_update(self.cfg["server"], m, allow_http=bool(self.cfg.get("allow_http")))
@@ -3391,9 +3392,11 @@ class Link:
             if self.restart:
                 self.restart()
             else:
-                GLib.idle_add(restart_agent)
+                handed_over = True                           # der GTK-Hauptthread startet gleich neu: die Sperre bleibt, bis der Neustart misslingt
+                GLib.idle_add(restart_desktop)
         finally:
-            WRITE_LOCK.release()
+            if not handed_over:
+                WRITE_LOCK.release()
             self.updating.release()
 
     # ---- Bild aus der Zwischenablage zum Server
@@ -3427,6 +3430,14 @@ def restart_agent():
     except OSError as e:
         log.error("Neustart nicht moeglich (%s): der Agent laeuft in der alten Version weiter", e)
     return False
+
+
+def restart_desktop():
+    """Der Neustart des Desktop-Agenten im GTK-Hauptthread (GLib.idle_add): exec ersetzt den Prozess; kehrt restart_agent zurueck, ist er misslungen, und erst jetzt wird die Schreib-Sperre frei."""
+    try:
+        return restart_agent()
+    finally:
+        WRITE_LOCK.release()
 
 
 def cleanup(*_):

@@ -316,6 +316,22 @@ class UpdateBusyTests(unittest.TestCase):
         self.assertEqual((self.applied, self.restarted), ([1], [True]))           # beim Neustart war die Sperre noch gehalten
         self.assertFalse(self.lock.locked())
 
+    def test_the_desktop_path_keeps_the_lock_until_the_restart_fails(self):
+        self.link.restart = None
+        idle = []
+        with mock.patch.object(agent, "GLib", create=True) as glib, mock.patch.object(agent, "restart_agent", lambda: idle.append("tried") or False):
+            glib.idle_add.side_effect = lambda fn: idle.append(fn)
+            self.link.do_update(10, {"path": "/x"})
+            self.assertEqual(self.replies[-1][:2], (10, 200))
+            self.assertTrue(self.lock.locked())                    # der Neustart steht aus: keine Aktion darf dazwischen beginnen
+            self.assertTrue(self.link.updating.acquire(blocking=False))
+            self.link.updating.release()
+            self.assertEqual(len(idle), 1)
+            self.assertIs(idle[0], agent.restart_desktop)
+            self.assertFalse(idle[0]())                            # der Neustart misslingt: erst jetzt frei
+        self.assertEqual(idle[1:], ["tried"])
+        self.assertFalse(self.lock.locked())
+
     def test_an_action_cannot_start_during_the_update(self):
         seen = []
         orig = agent.apply_update
