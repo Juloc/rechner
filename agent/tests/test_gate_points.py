@@ -49,6 +49,41 @@ class RootNeedsOfADesktopReRunTests(TmpCase):                       # Punkt 2
         self.assertEqual(rc, 0, err)
 
 
+class LegacyUserTests(TmpCase):                                      # Punkt 8
+    def run_dry(self, unit_text):
+        from test_installer import run, SERVER, CODE
+        legacy = self.p("legacy")
+        os.makedirs(legacy, exist_ok=True)
+        unit = self.p("julos-agent.service")
+        if unit_text is not None:
+            with open(unit, "w") as f:
+                f.write(unit_text)
+        rc, out, err = run("--dry-run", "--host", "--server", SERVER, "--code", CODE,
+                           extra_env={"RECHNER_INSTALL_FAKE_LEGACY_ETC": legacy, "RECHNER_INSTALL_FAKE_LEGACY_HOST": "1", "RECHNER_INSTALL_FAKE_LEGACY_UNIT_FILE": unit})
+        self.assertEqual(rc, 0, err)
+        return out
+
+    def test_the_account_comes_from_the_old_unit(self):
+        out = self.run_dry("[Service]\nUser=old.agent\nExecStart=/x\n")
+        self.assertIn("the user old.agent (userdel old.agent)", out)
+
+    def test_no_unit_or_no_plain_name_falls_back_to_julos_agent(self):
+        for text in (None, "[Service]\nExecStart=/x\n", "[Service]\nUser=root\n", "[Service]\nUser=a b;c\n", "[Service]\nUser=-x\n", "[Service]\nUser=.hidden\n"):
+            out = self.run_dry(text)
+            self.assertIn("the user julos-agent (userdel julos-agent)", out, text)
+
+    def test_an_account_with_user_id_0_does_not_count(self):
+        os.makedirs(self.p("bin"))
+        with open(self.p("bin", "id"), "w") as f:
+            f.write('#!/bin/sh\nif [ "$1" = -u ] && [ "$2" = fakeroot ]; then echo 0; else exec /usr/bin/id "$@"; fi\n')
+        os.chmod(self.p("bin", "id"), 0o755)
+        fn = shell_function("legacy_user")
+        env = dict(os.environ, PATH=self.p("bin") + os.pathsep + os.environ["PATH"])
+        unit = self.put("u.service", "[Service]\nUser=fakeroot\n")
+        rc, out, err = sh('LEGACY_UNIT_FILE="%s"\n%s\nlegacy_user' % (unit, fn), env=env)
+        self.assertEqual((rc, out), (0, "julos-agent"))
+
+
 class SleepUnitsTests(unittest.TestCase):                            # Punkt 7
     def setUp(self):
         self.ran, self.words = [], {"services"}

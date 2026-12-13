@@ -132,9 +132,19 @@ LEGACY_TRUST=1
 if [ "$DRY" = 1 ] && [ -n "${RECHNER_INSTALL_FAKE_LEGACY_ETC:-}" ]; then LEGACY_ETC=$RECHNER_INSTALL_FAKE_LEGACY_ETC; LEGACY_TRUST=0; fi
 LEGACY_UNIT=julos-agent.service
 LEGACY_UNIT_FILE=/etc/systemd/system/$LEGACY_UNIT
+# RECHNER_INSTALL_FAKE_LEGACY_UNIT_FILE: tests only, and only in a dry run: another file for the old unit
+if [ "$DRY" = 1 ] && [ -n "${RECHNER_INSTALL_FAKE_LEGACY_UNIT_FILE:-}" ]; then LEGACY_UNIT_FILE=$RECHNER_INSTALL_FAKE_LEGACY_UNIT_FILE; fi
 LEGACY_APP=/opt/julos-agent
 LEGACY_HOME=/var/lib/julos-agent
-LEGACY_USER=julos-agent
+# legacy_user: the account of the old service (User= of its unit, like host_user does for this one), else julos-agent. A name that is not plain, root, or an account with user id 0 does not count.
+legacy_user() {
+  u=""
+  if [ -f "$LEGACY_UNIT_FILE" ]; then u=$(sed -n 's/^User=//p' "$LEGACY_UNIT_FILE" | head -n 1); fi
+  case "$u" in ''|*[!A-Za-z0-9._-]*|-*|.*|root) u="" ;; *) ;; esac
+  if [ -n "$u" ] && [ "$(id -u "$u" 2>/dev/null || echo x)" = 0 ]; then u=""; fi
+  printf '%s' "${u:-julos-agent}"
+}
+LEGACY_USER=$(legacy_user)
 LEGACY_HELPER_DIR=/usr/local/libexec/julos-agent
 LEGACY_HELPER_SOCKET_FILE=/etc/systemd/system/julos-agent-helper.socket
 LEGACY_HELPER_SERVICE_FILE=/etc/systemd/system/julos-agent-helper@.service
@@ -980,7 +990,7 @@ migrate_legacy_host() {
   [ ! -e "$LEGACY_HELPER_SERVICE_FILE" ] || act "remove $LEGACY_HELPER_SERVICE_FILE" rm -f "$LEGACY_HELPER_SERVICE_FILE"
   [ ! -d "$LEGACY_HELPER_DIR" ] || act "remove $LEGACY_HELPER_DIR (the old root helper; the new one is installed below when a word needs it)" rm -rf "$LEGACY_HELPER_DIR"
   if [ "$SYSTEMD" = 1 ]; then act "systemctl daemon-reload" systemctl daemon-reload; fi
-  MIGRATED_NOTE="Left behind, delete when you are happy: $LEGACY_ETC $LEGACY_APP $LEGACY_HOME and the user julos-agent (userdel julos-agent)."
+  MIGRATED_NOTE="Left behind, delete when you are happy: $LEGACY_ETC $LEGACY_APP $LEGACY_HOME and the user $LEGACY_USER (userdel $LEGACY_USER)."
 }
 # legacy_read FILE OWNER: the content of FILE on stdout, only when FILE is a regular file (no link, no link in its path) that the account OWNER owns. Root reads it (the old
 # token is private to the old account); nothing else of root's touches the new place. Exit 3: refused.
