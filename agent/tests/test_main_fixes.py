@@ -120,5 +120,71 @@ class WolRateTests(test_wol.WolBase):
         self.assertEqual(self.send({"mac": "00:00:5e:00:53:30"}, text=self.ANY)[0], 200)
 
 
+class WolNetworkTests(test_wol.WolBase):
+    """C4: eine Karte in einer Bruecke (Proxmox) nimmt die Adressen der Bruecke. C5: ein Ziel ohne BROADCAST geht je eigenem Netz hinaus."""
+
+    def bridged(self, extra=None):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        test_wol.fake_sys(root, {"eno1": {"mac": "00:00:5e:00:53:0a"}, "vmbr0": {"mac": "00:00:5e:00:53:0a", "bridge": True}, "eno2": {"mac": "00:00:5e:00:53:0c"}})
+        os.symlink("../vmbr0", os.path.join(root, "class", "net", "eno1", "master"))
+        return root
+
+    def test_a_card_in_a_bridge_takes_the_addresses_of_the_bridge(self):
+        root = self.bridged()
+        addrs = [test_wol.addr("vmbr0", "192.0.2.10", 24), test_wol.addr("eno2", "198.51.100.5", 24)]
+        got = agent.wol_networks(root, addrs)
+        self.assertEqual(got, [{"iface": "vmbr0", "source": "192.0.2.10", "broadcast": "192.0.2.255"},
+                               {"iface": "eno2", "source": "198.51.100.5", "broadcast": "198.51.100.255"}])
+
+    def test_a_down_card_gives_no_bridge_address_and_a_bridge_without_a_member_is_ignored(self):
+        root = self.bridged()
+        with open(os.path.join(root, "class", "net", "eno1", "operstate"), "w") as f:
+            f.write("down\n")
+        self.assertEqual(agent.wol_networks(root, [test_wol.addr("vmbr0", "192.0.2.10", 24)]), [])
+        os.unlink(os.path.join(root, "class", "net", "eno1", "master"))
+        with open(os.path.join(root, "class", "net", "eno1", "operstate"), "w") as f:
+            f.write("up\n")
+        self.assertEqual(agent.wol_networks(root, [test_wol.addr("vmbr0", "192.0.2.10", 24)]), [])
+
+    def test_a_master_that_is_no_bridge_is_not_followed_and_one_network_is_named_once(self):
+        root = self.bridged()
+        os.makedirs(os.path.join(root, "class", "net", "bond0"))
+        os.unlink(os.path.join(root, "class", "net", "eno1", "master"))
+        os.symlink("../bond0", os.path.join(root, "class", "net", "eno1", "master"))
+        self.assertIsNone(agent.nic_bridge("eno1", root))
+        os.unlink(os.path.join(root, "class", "net", "eno1", "master"))
+        os.symlink("../vmbr0", os.path.join(root, "class", "net", "eno1", "master"))
+        os.symlink("../vmbr0", os.path.join(root, "class", "net", "eno2", "master"))                # zwei Karten in einer Bruecke
+        got = agent.wol_networks(root, [test_wol.addr("vmbr0", "192.0.2.10", 24)])
+        self.assertEqual(got, [{"iface": "vmbr0", "source": "192.0.2.10", "broadcast": "192.0.2.255"}])
+
+    def test_wol_any_reaches_the_bridge_network(self):
+        root = self.bridged()
+        with mock.patch.object(agent, "SYSFS", root), mock.patch.object(agent, "read_addresses", lambda proc="/proc": [test_wol.addr("vmbr0", "192.0.2.10", 24)]):
+            status, body = self.send({"mac": "00:00:5e:00:53:30"}, text=test_wol.FILE + "wol-any\n")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["to"], [{"iface": "vmbr0", "to": "192.0.2.255"}, {"iface": "vmbr0", "to": "255.255.255.255"}])
+
+    def test_a_file_target_without_broadcast_goes_through_each_own_network_not_an_unbound_socket(self):
+        status, body = self.send({"target": "pc"})
+        self.assertEqual((status, body), (200, {"sent": True, "target": "pc", "mac": "00:00:5e:00:53:21"}))
+        self.assertTrue(all(s.bound is not None for s in test_wol.FakeSocket.made))                  # jeder Socket ist an die Adresse einer Karte gebunden
+        self.assertEqual({a for _, a in test_wol.sent_of()} & {("192.0.2.255", 9), ("198.51.100.127", 9)}, {("192.0.2.255", 9), ("198.51.100.127", 9)})
+        self.assertTrue(all(d == agent.wol_packet("00:00:5e:00:53:21") for s in test_wol.FakeSocket.made for d, _ in s.sent))
+
+    def test_a_file_target_with_its_own_broadcast_still_uses_one_plain_send(self):
+        self.send({"target": "nas"})
+        (s,) = test_wol.FakeSocket.made
+        self.assertEqual((s.bound, s.sent[0][1]), (None, ("192.0.2.255", 9)))
+
+    def test_a_target_without_broadcast_and_without_any_send_is_500_and_free_again(self):
+        class Failing(test_wol.FakeSocket):
+            def sendto(self, data, addr):
+                raise OSError("Network is unreachable")
+        self.assertEqual(self.send({"target": "pc"}, factory=Failing), (500, {"error": "failed"}))
+        self.assertEqual(self.send({"target": "pc"})[0], 200)
+
+
 if __name__ == "__main__":
     unittest.main()

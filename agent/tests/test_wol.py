@@ -179,7 +179,7 @@ class WolTargetTests(WolBase):
         self.assertEqual("nas", self.send({})[1]["target"])
         self.assertEqual("255.255.255.255", agent.parse_wol_targets("wol pc 00:00:5e:00:53:21")[0][2])
         self.send({"target": "pc"})
-        self.assertEqual(FakeSocket.made[-1].sent[0][1], ("255.255.255.255", 9))
+        self.assertEqual(sent_of()[-4], (("192.0.2.10", 0), ("192.0.2.255", 9)))          # ohne eigene Broadcast-Adresse je eigenem Netz (C5), nicht ueber einen ungebundenen Socket
 
     def test_rate_limit_per_target(self):
         self.assertEqual(200, self.send({"target": "nas"})[0])

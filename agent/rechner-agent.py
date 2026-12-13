@@ -2065,21 +2065,40 @@ def wol_packet(mac):
     return b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
 
 
+def nic_bridge(name, sysfs=None):
+    """Der Name der Bruecke, deren Mitglied die Karte ist (/sys/class/net/<n>/master zeigt auf ein Geraet mit bridge/), sonst None (Proxmox: die Karte hat keine Adresse, vmbr0 hat sie)."""
+    base = os.path.join(sysfs or SYSFS, "class", "net")
+    link = os.path.join(base, name, "master")
+    if not os.path.islink(link):
+        return None
+    master = os.path.basename(os.path.realpath(link))
+    if master and master != name and os.path.isdir(os.path.join(base, master, "bridge")):
+        return master
+    return None
+
+
 def wol_networks(sysfs=None, addresses=None):
-    """Die eigenen Netze: je aufgeruhter, echter Netzwerkkarte und je IPv4-Adresse {iface, source, broadcast} (Broadcast-Adresse des Netzes; ab /31 gibt es keine)."""
+    """Die eigenen Netze: je aufgeruhter, echter Netzwerkkarte und je IPv4-Adresse {iface, source, broadcast} (Broadcast-Adresse des Netzes; ab /31 gibt es keine).
+    Ist die Karte Mitglied einer Bruecke (Proxmox: vmbr0 traegt die Adresse), gelten die Adressen der Bruecke; ein Netz wird nur einmal genannt."""
     if addresses is None:
         addresses = read_addresses()
-    out = []
+    out, seen = [], set()
     for nic in read_nics(sysfs, addresses):
         if not nic["up"]:
             continue
-        for cidr in nic["ipv4"]:
+        iface, cidrs = nic["name"], list(nic["ipv4"])
+        bridge = nic_bridge(nic["name"], sysfs)
+        if bridge:
+            iface = clean(bridge, 20)
+            cidrs += ["%s/%d" % (a["address"], a["prefix"]) for a in addresses if a.get("family") == 4 and a.get("iface") == bridge][:8]
+        for cidr in cidrs:
             try:
-                iface = ipaddress.ip_interface(cidr)
+                net = ipaddress.ip_interface(cidr)
             except ValueError:
                 continue
-            if iface.network.prefixlen <= 30:
-                out.append({"iface": nic["name"], "source": str(iface.ip), "broadcast": str(iface.network.broadcast_address)})
+            if net.network.prefixlen <= 30 and (iface, str(net.ip)) not in seen:
+                seen.add((iface, str(net.ip)))
+                out.append({"iface": iface, "source": str(net.ip), "broadcast": str(net.network.broadcast_address)})
     return out
 
 
@@ -2108,7 +2127,7 @@ def wol_send_own(packet, make_socket):
 
 def wol_send(body, now=time.monotonic, sock_factory=socket.socket, text=None):
     """POST /v1/host/wol: {} (das erste Ziel der Datei), {"target": "name"} oder {"mac": "aa:.."}. Antwort 200 {sent, target, mac}; 400 invalid_request / bad_mac; 403 not_permitted
-    (need: wol oder wol-any) / unknown_target; 429 rate_limited (5 s je Ziel der Datei, ueber alle MACs ausserhalb der Datei zusammen ebenfalls 5 s); 500 failed. Ein Ziel der Datei geht an dessen Broadcast-Adresse aus der Datei.
+    (need: wol oder wol-any) / unknown_target; 429 rate_limited (5 s je Ziel der Datei, ueber alle MACs ausserhalb der Datei zusammen ebenfalls 5 s); 500 failed. Ein Ziel der Datei geht an dessen Broadcast-Adresse aus der Datei; hat es keine (oder 255.255.255.255), je eigenem Netz.
     Eine MAC im Aufruf: ist sie ein Ziel der Datei, gilt sie wie dessen Name; sonst nur mit dem Wort wol-any, dann an die eigenen Netze (target null). Eine Adresse darf der Aufrufer nie angeben."""
     if not isinstance(body, dict) or set(body) - {"target", "mac"} or ("target" in body and "mac" in body) or not isinstance(body.get("target", ""), str) or not isinstance(body.get("mac", ""), str):
         return err(400, "invalid_request")
@@ -2147,7 +2166,7 @@ def wol_send(body, now=time.monotonic, sock_factory=socket.socket, text=None):
                 else:
                     _WOL_LAST[key] = before
     make = lambda: sock_factory(socket.AF_INET, socket.SOCK_DGRAM)       # noqa: E731
-    if hit:
+    if hit and hit[2] != LIMITED_BROADCAST:
         mac, bc = hit[1], hit[2]
         s = make()
         try:
@@ -2161,12 +2180,13 @@ def wol_send(body, now=time.monotonic, sock_factory=socket.socket, text=None):
             s.close()
         res = {"sent": True, "target": name, "mac": mac}
     else:
-        mac = mac_in
+        # eine MAC ausserhalb der Datei, oder ein Ziel ohne eigene Broadcast-Adresse: je eigenem Netz (ein ungebundener Socket nahme nur den Weg der Standardroute)
+        mac = hit[1] if hit else mac_in
         sent = wol_send_own(wol_packet(mac), make)
         if not sent:
             release()
             return err(500, "failed")
-        res = {"sent": True, "target": None, "mac": mac, "to": sent}
+        res = {"sent": True, "target": name, "mac": mac} if hit else {"sent": True, "target": None, "mac": mac, "to": sent}
     log.info("wol an %s gesendet", name or mac)
     return 200, res
 
