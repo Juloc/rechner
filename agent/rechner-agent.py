@@ -39,7 +39,7 @@ MIN_PYTHON = (3, 8)
 if sys.version_info < MIN_PYTHON:
     sys.exit("rechner-agent braucht Python %d.%d oder neuer (gefunden: %s). Auf Debian/Ubuntu: neueres python3 installieren." % (MIN_PYTHON + (sys.version.split()[0],)))
 
-import argparse, base64, hashlib, hmac, http.client, http.server, json, logging, logging.handlers, os, queue, random, re, shutil, signal, socket, socketserver, ssl, stat, struct, subprocess, tempfile, threading, time
+import argparse, base64, hashlib, hmac, http.client, http.server, ipaddress, json, logging, logging.handlers, os, queue, random, re, shutil, signal, socket, socketserver, ssl, stat, struct, subprocess, tempfile, threading, time
 import urllib.error, urllib.parse, urllib.request
 
 AGENT_VERSION = "0.15.0"     # der Server lehnt aeltere ab (AgentLinks.MinAgentVersion); ab 0.15.0 gibt es mit dem Wort processes /v1/host/process/end|kill|renice; ab 0.4.0 aktualisiert er sich auf Anweisung selbst; ab 0.5.0 gibt es den Host-Modus; ab 0.6.0 Schreib-Aktionen; ab 0.7.0 beantwortet auch der Desktop-Agent die Host-Anfragen (hello: caps desktop/host); ab 0.8.0 Dateien als root (Wort files-root, /v1/host/files/*); ab 0.9.1 erkennt der Agent eine tote Verbindung in rund 10 s (Ping alle 5 s, Frist 10 s, hello: hb) und verbindet mit zufaellig gestreutem Abstand neu; ab 0.10.0 nennt /v1/apps je Programm die Fensterklasse (wmclass) fuer den Dock; ab 0.11.0 nennt sysinfo die Temperatur echter CPU- und Board-Sensoren (temps); ab 0.12.0 nennt /v1/windows den Arbeitsbereich ohne Panels (workarea), damit JulOS die Leiste aus dem Bild schneidet; ab 0.14.0 gibt es /v1/host/processes und cpuPercent/cpuCores in sysinfo; der Agent heisst jetzt rechner-agent (Pfade /etc/rechner-agent, Dienst rechner-agent; das Link-Protokoll ist unveraendert); ab 0.13.0 nennt /v1/apps je Programm die Kategorien der .desktop-Datei (categories) fuer das Startmenue
@@ -838,6 +838,47 @@ def read_netdev(proc="/proc"):
     return out[:MAX_ITEMS]
 
 
+# ---- Netzwerkkarten mit Hardware-Adresse (seit 0.16.0; nur /sys/class/net lesen, kein Wort noetig)
+VIRTUAL_NIC_PREFIXES = ("veth", "docker", "br-", "virbr", "tap", "tun", "wg", "vnet", "dummy", "ifb", "bond", "macvtap", "flannel", "cni", "cali")
+MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}\Z")
+
+
+def normal_mac(text):
+    """Hardware-Adresse als aa:bb:cc:dd:ee:ff (klein geschrieben), oder None, wenn sie keine ist. Genau sechs Paare mit Doppelpunkt."""
+    text = str(text or "").strip().lower()
+    return text if MAC_RE.match(text) else None
+
+
+def read_nics(sysfs="/sys", addresses=None):
+    """sysinfo.nics: [{name, mac, up, ipv4: [cidr...], wol?}] der echten Netzwerkkarten (Kabel und WLAN) aus /sys/class/net.
+    Ohne lo, ohne virtuelle Geraete (kein /sys/class/net/<n>/device: Bruecken, veth, tun, VLANs), ohne Docker- und Bruecken-Namen.
+    ipv4 stammt aus der Adressliste des Agenten (read_addresses), fehlt sie, bleibt die Liste leer. wol: nur wenn /sys/class/net/<n>/device/power/wakeup lesbar ist
+    (enabled = true, disabled = false); sonst fehlt das Feld (der eigentliche WoL-Modus braucht ethtool und root)."""
+    base = os.path.join(sysfs, "class", "net")
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return []
+    ips = {}
+    for a in addresses or []:
+        if a.get("family") == 4 and a.get("iface"):
+            ips.setdefault(a["iface"], []).append("%s/%d" % (a["address"], a["prefix"]))
+    out = []
+    for name in names:
+        d = os.path.join(base, name)
+        if name == "lo" or name.startswith(VIRTUAL_NIC_PREFIXES) or not os.path.isdir(os.path.join(d, "device")) or os.path.isdir(os.path.join(d, "bridge")):
+            continue
+        mac = normal_mac(read_text(os.path.join(d, "address"), 64))
+        if not mac or mac == "00:00:00:00:00:00":
+            continue
+        nic = {"name": clean(name, 20), "mac": mac, "up": read_text(os.path.join(d, "operstate"), 32).strip() == "up", "ipv4": ips.get(name, [])[:8]}
+        wake = read_text(os.path.join(d, "device", "power", "wakeup"), 32).strip()
+        if wake in ("enabled", "disabled"):
+            nic["wol"] = wake == "enabled"
+        out.append(nic)
+    return out[:MAX_ITEMS]
+
+
 def parse_mdstat(text):
     """/proc/mdstat: je Verbund {name, level, state (ok, degraded, recovering, inactive), active, total, syncPercent?}. '[UU]' = beide Platten da, '_' = fehlt."""
     arrays, cur = [], None
@@ -1080,7 +1121,7 @@ def cpu_fields(proc="/proc"):
     return {"cpuPercent": r["total"], "cpuCores": r["cores"]} if r else {}
 
 
-def collect_sysinfo(proc="/proc", etc="/etc", var_run="/var/run", statvfs=os.statvfs, exists=os.path.exists):
+def collect_sysinfo(proc="/proc", etc="/etc", var_run="/var/run", statvfs=os.statvfs, exists=os.path.exists, sysfs="/sys"):
     osr = read_os_release(os.path.join(etc, "os-release"))
     un = os.uname()
     flag = exists(os.path.join(var_run, "reboot-required"))
@@ -1088,12 +1129,13 @@ def collect_sysinfo(proc="/proc", etc="/etc", var_run="/var/run", statvfs=os.sta
     new_kernel = kernel_pending(un.release, read_installed_kernels())      # neuer Kernel installiert, laeuft noch nicht: Neustart noetig, auch ohne die Datei
     reboot = flag or bool(new_kernel)
     virt = detect_virt(proc, exists)
+    addresses = read_addresses(proc)
     return {
         "hostname": clean(socket.gethostname(), 64),
         "os": clean(osr.get("PRETTY_NAME") or osr.get("NAME"), 64), "osId": clean(osr.get("ID"), 24), "osVersion": clean(osr.get("VERSION_ID"), 24),
         "kernel": clean(un.release, 64), "arch": clean(un.machine, 16),
         "uptimeSeconds": read_uptime(proc), "load": read_load(proc), "cpuCount": os.cpu_count() or 0, **cpu_fields(proc),
-        "memory": read_meminfo(proc), "disks": read_disks(proc, statvfs), "addresses": read_addresses(proc), "network": read_netdev(proc),
+        "memory": read_meminfo(proc), "disks": read_disks(proc, statvfs), "addresses": addresses, "nics": read_nics(sysfs, addresses), "network": read_netdev(proc),
         "health": health_snapshot(),
         "rebootRequired": reboot, "rebootPackages": pkgs, "newKernel": new_kernel,
         "virt": virt, "proxmox": detect_proxmox(exists), "temps": read_temps(virt_kind=virt["kind"]),
