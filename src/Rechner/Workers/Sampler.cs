@@ -31,8 +31,17 @@ public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSou
         lock (_gate) return _live.TryGetValue(hostId, out var cur) ? [.. cur.Readings] : [];
     }
 
-    /// <summary>How long to wait from <paramref name="now"/> for the next edge of <paramref name="interval"/> (counted from the Unix epoch), so a round that took long does not push the next one back and no minute is skipped. On an edge it is the whole interval.</summary>
-    public static TimeSpan UntilEdge(DateTimeOffset now, TimeSpan interval) => TimeSpan.FromTicks(interval.Ticks - now.UtcTicks % interval.Ticks);
+    /// <summary>
+    /// How long to wait from <paramref name="now"/> for the next edge of <paramref name="interval"/> (edges are multiples of it counted from tick 0 of <c>UtcTicks</c>), so a round that took long does not push the next one back and no minute is skipped. On an edge it is the whole interval.
+    /// A wait can wake a little before its edge; when less than <see cref="EdgeSlack"/> is left, that edge counts as reached and the next one is meant, so one edge never gives two rounds.
+    /// </summary>
+    public static TimeSpan UntilEdge(DateTimeOffset now, TimeSpan interval)
+    {
+        var rest = TimeSpan.FromTicks(interval.Ticks - now.UtcTicks % interval.Ticks);
+        return rest < EdgeSlack ? rest + interval : rest;
+    }
+
+    public static readonly TimeSpan EdgeSlack = TimeSpan.FromMilliseconds(50);
 
     /// <summary>One round at <paramref name="now"/>: finishes the minutes that are over (one row each) and takes a reading of every online machine into the minute in progress. Returns how many rows it wrote.</summary>
     public async Task<int> TickAsync(DateTimeOffset now, CancellationToken ct)

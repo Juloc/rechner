@@ -176,6 +176,8 @@ public sealed class HistoryTests
     [InlineData(12, 0, 0, 0, 5)]        // on an edge: the whole interval
     [InlineData(12, 0, 1, 0, 4)]
     [InlineData(12, 0, 4, 900, 0.1)]
+    [InlineData(12, 0, 4, 960, 5.04)]   // woke just before the edge: that edge is reached, wait for the next
+    [InlineData(12, 0, 4, 949, 0.051)]
     [InlineData(12, 0, 59, 0, 1)]
     public void The_wait_ends_on_the_next_edge_of_the_interval(int hour, int minute, int second, int millisecond, double seconds)
     {
