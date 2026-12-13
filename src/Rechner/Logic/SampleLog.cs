@@ -34,7 +34,10 @@ public static class SampleLog
         var old = await tx.QueryAsync($"select {Columns} from samples where step = 1 and minute < $1 order by minute", Read, ct, cutoff);
         if (old.Count > 0)
         {
-            await Write(tx, SampleMath.Bucket(old, SampleMath.FoldMinutes), ct);
+            // a minute row that comes late into a bucket that is folded already (a restart, a write that was waiting) joins the row that is there, weighted by minutes, and does not replace it
+            var starts = old.Select(r => SampleMath.FloorTo(r.Minute, SampleMath.FoldMinutes).UtcDateTime).Distinct().ToArray();
+            var folded = await tx.QueryAsync($"select {Columns} from samples where step = {SampleMath.FoldMinutes} and minute = any($1::timestamptz[])", Read, ct, (object)starts);
+            await Write(tx, SampleMath.Bucket([.. old, .. folded], SampleMath.FoldMinutes), ct);
             await tx.ExecAsync("delete from samples where step = 1 and minute < $1", ct, cutoff);
         }
         var deleted = await tx.ExecAsync("delete from samples where minute < $1", ct, SampleMath.DeleteCutoff(now).UtcDateTime);
