@@ -31,6 +31,12 @@ public interface IHostSource
 
     /// <summary>What needs a look across the machines: must be done, and risky.</summary>
     ValueTask<OverviewData> Overview(string? person);
+
+    /// <summary>Restarts (<see cref="ActionKind.Reboot"/>) or shuts down (<see cref="ActionKind.Poweroff"/>) a machine through its agent (needs the word <c>reboot</c> on the machine). Null for an id that is not in the person's list: nothing is sent for it.</summary>
+    ValueTask<ActionOutcome?> Power(string? person, string hostId, ActionKind kind);
+
+    /// <summary>Starts, stops or restarts one service of a machine through its agent (needs the word <c>services</c> on the machine); <paramref name="unit"/> is its name as the agent lists it. Null for an id that is not in the person's list.</summary>
+    ValueTask<ActionOutcome?> ControlService(string? person, string hostId, ActionKind kind, string unit);
 }
 
 /// <summary>The badge of the menu: the number of open updates on the Updates place (the owner missed it on the tab, 10 December). From the source's memory, never a wait.</summary>

@@ -18,7 +18,8 @@ internal sealed class FakeJulos : IAsyncDisposable
     public const string Key = "fake-julos-key-0000", Sub = "person-sub-0001", PersonHeader = "X-JulOS-Person";
     public const string Heim = "00000000-0000-7000-8000-0000000000b1", Spare = "00000000-0000-7000-8000-0000000000b3", Old = "00000000-0000-7000-8000-0000000000b4", Off = "00000000-0000-7000-8000-0000000000b5";
 
-    public sealed record Seen(string Method, string Path, string? AgentPath, string? Person, bool KeyOk);
+    /// <param name="AgentMethod">The method the app asked the agent to use (the <c>method</c> of the agent door's body); <paramref name="AgentBody"/> is the JSON of its <c>body</c> as it was sent, null when there was none.</param>
+    public sealed record Seen(string Method, string Path, string? AgentPath, string? Person, bool KeyOk, string? AgentMethod = null, string? AgentBody = null);
 
     private WebApplication _app = null!;
     private readonly List<Seen> _seen = [];
@@ -138,7 +139,9 @@ internal sealed class FakeJulos : IAsyncDisposable
     {
         using var doc = await JsonDocument.ParseAsync(r.Body);
         var path = doc.RootElement.GetProperty("path").GetString()!;
-        lock (_seen) _seen.Add(new("POST", r.Path, path, r.Headers[PersonHeader], Authorised(r)));
+        var method = doc.RootElement.TryGetProperty("method", out var m) ? m.GetString() : null;
+        var sent = doc.RootElement.TryGetProperty("body", out var b) ? b.GetRawText() : null;
+        lock (_seen) _seen.Add(new("POST", r.Path, path, r.Headers[PersonHeader], Authorised(r), method, sent));
         if (!Authorised(r)) return Results.StatusCode(401);
         if (ListFor(r.Headers[PersonHeader]) is null) return Error(404, "unknown_person");
         if (!Owns(r.Headers[PersonHeader], id)) return Error(404, "unknown_host");

@@ -74,6 +74,8 @@ public sealed class JulosHosts : IHostSource, IDisposable
     public ValueTask<HostReading<MachineService>> Services(string? person, string hostId) => Reader(person).Services(hostId);
     public ValueTask<IReadOnlyList<HostUpdates>> Updates(string? person) => Reader(person).Updates();
     public ValueTask<OverviewData> Overview(string? person) => Reader(person).Overview();
+    public ValueTask<ActionOutcome?> Power(string? person, string hostId, ActionKind kind) => Reader(person).Power(hostId, kind);
+    public ValueTask<ActionOutcome?> ControlService(string? person, string hostId, ActionKind kind, string unit) => Reader(person).ControlService(hostId, kind, unit);
 }
 
 /// <summary>What one person reads: their machines, their readings kept in memory, their curves. One per JulOS person (<see cref="JulosHosts"/> makes them), so no cache is shared between two people.</summary>
@@ -431,6 +433,52 @@ internal sealed class JulosReader : IDisposable
         lock (_state) _services[hostId] = (_time.GetUtcNow(), reading);
         return reading;
     }
+
+    // ---- the actions -----------------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>The agent's answer to an action, as a problem. 200 is done; 403 is the agent's own refusal (its permission file does not hold the word); 404 <c>unbekannt</c> an agent that does not know the path; anything else (busy, a protected or unknown service, a failed helper) an answer that did not do it.</summary>
+    private static HostProblem OfAction(Reply r)
+    {
+        if (OfReply(r) is var problem && problem != HostProblem.None) return problem;
+        var body = r.Body;
+        if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("status", out var st) || st.ValueKind != JsonValueKind.Number || !st.TryGetInt32(out var inner)) return HostProblem.Unreadable;
+        var answer = body.TryGetProperty("body", out var b) ? b : default;
+        return inner switch
+        {
+            200 => answer.ValueKind == JsonValueKind.Object ? HostProblem.None : HostProblem.Unreadable,
+            403 => HostProblem.NotPermitted,
+            404 when answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.String && err.GetString() == "unbekannt" => HostProblem.TooOld,
+            _ => HostProblem.Unreadable,
+        };
+    }
+
+    /// <summary>
+    /// One action on a machine of this person: <c>POST</c> to the agent's path through the agent door, with the one-time job number the agent asks of every action (32 hex digits: a repeated request does nothing twice) and, for a service, its unit.
+    /// Null, with nothing sent, for an id that is not in this person's list (DATA-03); the problem of the list (no JulOS, no person, not permitted) or of the machine (no agent, off) when there is one.
+    /// </summary>
+    private async ValueTask<ActionOutcome?> Do(string hostId, string agentPath, string? unit, int seconds)
+    {
+        var snap = await Current();
+        if (snap.Problem != HostProblem.None) return new(snap.Problem);
+        if (Find(snap, hostId) is not { } m) return null;
+        if (m.Problem != HostProblem.None) return new(m.Problem);
+        var (door, sub, problem) = await Connection(default);
+        if (door is null || sub is null) return new(problem);
+        var job = Guid.NewGuid().ToString("N");
+        object body = unit is null ? new { job } : new { job, unit };
+        var reply = await Send(door, sub, HttpMethod.Post, "/api/agent/v1/hosts/" + hostId + "/request", new { method = "POST", path = agentPath, body, timeout = seconds }, TimeSpan.FromSeconds(seconds + 5), default);
+        var result = OfAction(reply);
+        // the word and the number of the machine in the list, nothing else (no unit, no person, no answer)
+        if (result != HostProblem.None) _log.LogWarning("JulOS action: {Problem}", result);
+        if (unit is not null) lock (_state) _services.Remove(hostId);        // the list of services shows what the action made of it
+        return new(result);
+    }
+
+    public ValueTask<ActionOutcome?> Power(string hostId, ActionKind kind) =>
+        kind is ActionKind.Reboot or ActionKind.Poweroff ? Do(hostId, kind == ActionKind.Reboot ? "/v1/host/reboot" : "/v1/host/poweroff", null, 30) : new((ActionOutcome?)null);
+
+    public ValueTask<ActionOutcome?> ControlService(string hostId, ActionKind kind, string unit) =>
+        ActionKinds.IsService(kind) && ActionInput.UnitOk(unit) ? Do(hostId, "/v1/host/service/" + ActionKinds.Word(kind), unit, 120) : new((ActionOutcome?)null);
 
     // ---- what the pages show ---------------------------------------------------------------------------------------------------------------------
 
