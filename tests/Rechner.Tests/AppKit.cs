@@ -40,10 +40,16 @@ internal sealed class AppKit : IAsyncDisposable
 
     public static Task<AppKit> StartAsync(bool background = true) => StartAsync(background, null);
 
+    /// <summary>The role of a person who may look at the machines but not act on them (the only role of the app is the administrator, who holds every permission): its key.</summary>
+    public const string Viewer = "viewer";
+
+    /// <summary>The app's definition with one more role, <see cref="Viewer"/>, that holds only <c>rechner.read</c> (for a test of the permission to act).</summary>
+    public static Base.Web.BaseAppOptions WithViewer(Base.Web.BaseAppOptions o) => o with { Roles = [.. o.Roles, new Base.Accounts.AppRole(Viewer, new Base.Core.Localized("Viewer", "Betrachter"), [Rechner.Hosts.RechnerPermissions.Read])] };
+
     /// <summary>
     /// <paramref name="services"/> puts a test's own services in before the app's (a made-up JulOS: <see cref="IHubLink"/>, <see cref="IHubPerson"/>, and <see cref="FakeAllowed"/>). Without it the made-up machines stand in, as in development.
     /// </summary>
-    public static async Task<AppKit> StartAsync(bool background, Action<IServiceCollection>? services)
+    public static async Task<AppKit> StartAsync(bool background, Action<IServiceCollection>? services, Func<Base.Web.BaseAppOptions, Base.Web.BaseAppOptions>? options = null)
     {
         var admin = Database();
         var kit = new AppKit();
@@ -61,7 +67,7 @@ internal sealed class AppKit : IAsyncDisposable
             // the test server knows no client address: every request comes from the same made-up one, as it would from one browser
             b.Services.AddTransient<IStartupFilter, ClientFilter>();
             if (!background && BackgroundWork.Length > 0) b.Host.UseServiceProviderFactory(new WithoutBackgroundWork(BackgroundWork));
-        });
+        }, options);
         await RechnerHost.StartAsync(kit.App);
         kit.Client = kit.App.GetTestClient();
         return kit;
@@ -139,11 +145,31 @@ internal sealed class AppKit : IAsyncDisposable
         await cmd.ExecuteNonQueryAsync();
     }
 
+    /// <summary>The cookie header of a signed-in person.</summary>
+    public static string SessionCookie(string token) => Cookies.SessionName(new AppId(RechnerHost.AppIdValue), https: false) + "=" + token;
+
     public HttpRequestMessage Get(string url, string token)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Add("Cookie", Cookies.SessionName(new AppId(RechnerHost.AppIdValue), https: false) + "=" + token);
         return request;
+    }
+
+    /// <summary>A post of a form as the browser sends it (SEC-04): the own origin, the session's cookie and the form token that the page of <paramref name="formPage"/> carries; <paramref name="fields"/> are added to the form.</summary>
+    public async Task<HttpResponseMessage> PostAsync(string url, string token, string formPage, params (string Name, string Value)[] fields)
+    {
+        var html = await (await Client.SendAsync(Get(formPage, token))).Content.ReadAsStringAsync();
+        var form = System.Text.RegularExpressions.Regex.Match(html, "name=\"_token\" value=\"([^\"]+)\"").Groups[1].Value;
+        return await PostRawAsync(url, token, [("_token", form), .. fields]);
+    }
+
+    /// <summary>A post with exactly these fields (no token unless they bring one), from the own origin.</summary>
+    public async Task<HttpResponseMessage> PostRawAsync(string url, string token, (string Name, string Value)[] fields)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new FormUrlEncodedContent(fields.Select(f => KeyValuePair.Create(f.Name, f.Value))) };
+        request.Headers.Add("Cookie", Cookies.SessionName(new AppId(RechnerHost.AppIdValue), https: false) + "=" + token);
+        request.Headers.Add("Origin", "http://localhost");
+        return await Client.SendAsync(request);
     }
 
     public async ValueTask DisposeAsync()

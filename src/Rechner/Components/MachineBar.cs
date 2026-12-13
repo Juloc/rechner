@@ -4,7 +4,7 @@ using Rechner.Hosts;
 namespace Rechner;
 
 // stopgap: belongs in base (CODE-07). The bar over the pages of one machine (the owner's decision 7 of 10 December): the machine switch, what the machine is (system and kernel, cores, memory, free disk, how long it has run),
-// the Live mark and the two icons that restart and shut it down (they come with V1.1: today they lead to the page that says so). On the pages of all machines it says how many there are and how many are on.
+// the Live mark and the two icons that restart and shut it down (they lead to the page that asks first, ActionPage). On the pages of all machines it says how many there are and how many are on.
 
 /// <summary>The machine bar. <paramref name="path"/> is the page it stands on: a machine of the switch is a link to the same page with <c>?host=</c>, so it works without script.</summary>
 public sealed class MachineBar(Machines machines, string path) : IComponent
@@ -44,17 +44,14 @@ public sealed class MachineBar(Machines machines, string path) : IComponent
         if (machines.Selected is { Online: true })
         {
             h.Open(Tag.Span); h.Class("mb-ic"u8);
-            IconLink(ref h, "restart", "refresh", "mb.restart");
-            IconLink(ref h, "shutdown", "power", "mb.shutdown");
+            IconLink(ref h, "/aktion/reboot", host.Id, "refresh", "mb.restart");
+            IconLink(ref h, "/aktion/poweroff", host.Id, "power", "mb.shutdown");
             h.Close(Tag.Span);
         }
         h.Close(Tag.Div);
     }
 
-    private static void IconLink(ref Html h, string what, string icon, string labelKey)
-    {
-        h.Open(Tag.A); h.Class("btn"u8); h.Class("sm"u8); h.Class("quiet"u8); h.Class("icon-only"u8); h.Set(Attr.Href, "/soon/" + what); h.AttrT(Attr.AriaLabel, labelKey); h.AttrT(Attr.Title, labelKey);
-        Base.Ui.Icon.Write(ref h, icon);
-        h.Close(Tag.A);
-    }
+    /// <summary>The icon is a link to the page that asks first (the base's <see cref="PostButton.ConfirmHref"/>); the question and the button of it run the action. The page it stands on is told, so "Cancel" and the answer lead back to it.</summary>
+    private void IconLink(ref Html h, string page, string hostId, string icon, string labelKey) =>
+        new PostButton("", labelKey) { ConfirmHref = page + "?host=" + Uri.EscapeDataString(hostId) + "&from=" + Uri.EscapeDataString(path), Kind = ButtonKind.Quiet, IconName = icon, IconOnly = true }.Write(ref h);
 }

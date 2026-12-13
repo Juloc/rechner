@@ -8,15 +8,18 @@ namespace Rechner.Hosts;
 /// the icons that lead on. One service reads all of it (one call, no trip of its own: the machines are in memory).
 /// </summary>
 [Page("/", RechnerPermissions.Read)]
-public sealed class OverviewPage(ReadOverview read) : Page
+public sealed class OverviewPage(ReadOverview read, ReadActions readActions) : Page
 {
     private OverviewData _data = null!;
+    private IReadOnlyList<ActionRow> _history = [];
 
     public override async ValueTask Load(PageContext c)
     {
         var result = await c.Run(read, default);
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _data = result.Value;
+        var history = await c.Run(readActions, default);
+        if (history.Ok) _history = history.Value;       // the history is a foot: a page that cannot read it still shows the machines
     }
 
     private static string N(int n) => n.ToString(CultureInfo.InvariantCulture);
@@ -62,6 +65,17 @@ public sealed class OverviewPage(ReadOverview read) : Page
         new("host.col.up", static (ref Html h, HostSummary x) => { if (x.Online) h.T("uptime.d", "n", x.UptimeDays.ToString(CultureInfo.InvariantCulture)); else h.T("host.off_short"); }) { End = true, From = ColumnFrom.Xl, PhoneHide = true },
     ];
 
+    private static string IconOf(ActionKind kind) => kind switch { ActionKind.Reboot or ActionKind.Restart => "refresh", ActionKind.Poweroff => "power", ActionKind.Start => "play", _ => "pause" };
+
+    /// <summary>"Verlauf": what the person ran on their machines through the agent, the newest first (the last <see cref="ReadActions.Shown"/>). Nothing is shown before the first action.</summary>
+    private IComponent History()
+    {
+        var rows = _history.Select(a => (IComponent)ListRow.Of(IconOf(a.Kind), a.Ok ? "c" : "d",
+            ActionKinds.IsService(a.Kind) ? new Say("act.row." + ActionKinds.Word(a.Kind), ("host", a.HostName), ("unit", a.Target)) : new Say("act.row." + ActionKinds.Word(a.Kind), ("host", a.HostName)),
+            new SayAt("act.when", "when", a.Started), null, false, null, [new Badge("act.res." + a.Result, a.Ok ? "ok" : "danger")]));
+        return new Card("act.history", new RowList(rows) { Variant = ListVariant.Rows });
+    }
+
     public override void Define(PageBody page)
     {
         page.Title("overview.title").Sub("overview.sub");
@@ -79,9 +93,10 @@ public sealed class OverviewPage(ReadOverview read) : Page
                 if (!x.Online) { RowAction.Gap(ref h); RowAction.Gap(ref h); RowAction.Gap(ref h); RowAction.Gap(ref h); return; }
                 RowAction.Link(ref h, "/leistung?host=", x.Id, "", "nav.performance", "activity");
                 RowAction.Link(ref h, "/prozesse?host=", x.Id, "", "nav.processes", "list");
-                RowAction.Link(ref h, "/soon/", "restart", "", "mb.restart", "refresh");
-                RowAction.Link(ref h, "/soon/", "shutdown", "", "mb.shutdown", "power");
+                RowAction.Link(ref h, "/aktion/reboot?from=%2F&host=", x.Id, "", "mb.restart", "refresh");
+                RowAction.Link(ref h, "/aktion/poweroff?from=%2F&host=", x.Id, "", "mb.shutdown", "power");
             },
         });
+        if (_history.Count > 0) page.Add(History());
     }
 }
