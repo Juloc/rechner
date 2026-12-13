@@ -1570,6 +1570,7 @@ JOB_RE = re.compile(r"^[0-9a-f]{32}\Z")
 PKG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9+.\-]*[a-z0-9+.])?(?::[a-z0-9]+)?\Z")
 UNIT_RE = re.compile(r"^(?!-)[A-Za-z0-9:_.@\-]{1,100}\.service\Z")
 CONTAINER_RE = re.compile(r"^[0-9a-f]{12}\Z")
+CODE_RE = re.compile(r"^[a-z_]{1,32}\Z")            # Fehlercode und Grund aus der Antwort des Helfers (\Z: kein Zeilenumbruch am Ende)
 IMAGE_RE = re.compile(r"^[a-z0-9][a-zA-Z0-9._/:\-]{0,199}\Z")
 MAX_UNITS = 300
 MAX_PACKAGES_PER_ACTION = 20
@@ -1842,7 +1843,7 @@ def from_helper(r, **extra):
             out["output"] = tail_text(clean_lines(r["output"], 40))
         add_log(out, r)
         return 200, out
-    code = r.get("code") if isinstance(r.get("code"), str) and re.match(r"^[a-z_]{1,32}$", r["code"]) else "action_failed"
+    code = r.get("code") if isinstance(r.get("code"), str) and CODE_RE.match(r["code"]) else "action_failed"
     out = {"error": code, **extra}
     if isinstance(r.get("output"), str):
         out["output"] = tail_text(clean_lines(r["output"], 40))
@@ -2014,7 +2015,7 @@ def act_process(op):
             if r.get("code") == "gone":
                 return err(404, "gone", pid=pid)
             if r.get("code") == "refused":
-                reason = r.get("reason") if isinstance(r.get("reason"), str) and re.match(r"^[a-z_]{1,32}\Z", r["reason"]) else "refused"
+                reason = r.get("reason") if isinstance(r.get("reason"), str) and CODE_RE.match(r["reason"]) else "refused"
                 return err(409, "refused", reason=reason, pid=pid)
         return from_helper(r, pid=pid, **({"nice": nice} if op == "renice" else {}))
     return run
@@ -2437,7 +2438,7 @@ def files_root(verb, body):
         return err(503, "helper_unavailable")
     if r.get("ok"):
         return 200, {k: v for k, v in r.items() if k != "code"}
-    code = r.get("code") if isinstance(r.get("code"), str) and re.match(r"^[a-z_]{1,32}\Z", r.get("code")) else "failed"
+    code = r.get("code") if isinstance(r.get("code"), str) and CODE_RE.match(r["code"]) else "failed"
     return FILE_STATUS.get(code, 500 if code in ("helper_closed", "timeout", "failed") else 400), {"error": code}
 
 

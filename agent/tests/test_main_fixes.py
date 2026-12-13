@@ -9,6 +9,7 @@ import threading
 import unittest
 from unittest import mock
 
+import test_actions
 import test_wol
 from test_host import agent
 
@@ -463,6 +464,41 @@ class LocalSocketBodyTests(unittest.TestCase):
     def test_deeply_nested_json_is_an_empty_body_not_a_crash(self):
         raw = b"[" * 100000
         self.assertEqual(self.post("8192", raw[:8192])[0].replies, [(200, {"body": {}})])
+
+
+class CodeReTests(unittest.TestCase):
+    """C13: ein Code oder Grund des Helfers gilt nur als Wort ohne Zeilenumbruch am Ende, an allen drei Stellen."""
+    BAD = ("denied\n", "denied\r\n", "denied ", "Denied", "", "a" * 33, "a-b", "denied\nx")
+
+    def test_the_shared_pattern(self):
+        for ok in ("denied", "not_found", "a", "a" * 32, "_"):
+            self.assertTrue(agent.CODE_RE.match(ok), ok)
+        for bad in self.BAD:
+            self.assertIsNone(agent.CODE_RE.match(bad), repr(bad))
+
+    def test_from_helper_falls_back_for_a_code_with_a_line_break(self):
+        status, body = agent.from_helper({"ok": False, "code": "denied"})
+        self.assertEqual(body["error"], "denied")
+        for bad in self.BAD:
+            self.assertEqual(agent.from_helper({"ok": False, "code": bad})[1]["error"], "action_failed", repr(bad))
+
+    def test_files_root_falls_back_for_a_code_with_a_line_break(self):
+        with mock.patch.object(agent, "permissions", lambda args=None: {"files-root"}):
+            for bad in self.BAD:
+                with mock.patch.object(agent, "helper_call", lambda *a, **k: {"ok": False, "code": bad}):
+                    self.assertEqual(agent.files_root("stat", {"path": "/x"}), (500, {"error": "failed"}), repr(bad))
+            with mock.patch.object(agent, "helper_call", lambda *a, **k: {"ok": False, "code": "not_found"}):
+                self.assertEqual(agent.files_root("stat", {"path": "/x"}), (404, {"error": "not_found"}))
+
+
+class ProcessReasonTests(test_actions.AgentActionBase):
+    rights = {"processes"}
+
+    def test_a_reason_with_a_line_break_is_replaced(self):
+        for n, reason in enumerate(("kernel_thread", "kernel_thread\n", "x" * 40)):
+            self.rec.helper_reply = {"ok": False, "code": "refused", "reason": reason}
+            status, res = self.post("/v1/host/process/end", {"pid": 4242}, job="%032x" % (n + 1))
+            self.assertEqual((status, res["reason"]), (409, reason if n == 0 else "refused"))
 
 
 if __name__ == "__main__":
