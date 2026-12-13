@@ -56,6 +56,7 @@ MAX_LIST = 2000
 MAX_PATH = 4096
 MAX_RESOLVE = 200                       # Links einer Liste, deren Ziel geprueft wird
 TEMP_RE = re.compile(r"^\.rechner-[0-9a-f]{12}\.part\Z")      # die einzigen Dateien, in die dieser Helfer schreibt (create, write); alles andere ersetzt nur ein Umbenennen
+FD_DIR = "/proc/self/fd"                # was ein geoeffneter Deskriptor wirklich ist (ein Test setzt einen anderen Ordner)
 PROTECTED = ("/etc/rechner-agent", "/usr/local/libexec/rechner-agent", "/opt/rechner-agent", "/var/lib/rechner-agent")      # was den Agenten und seine Rechte ausmacht: nie veraendern
 SEND_TIMEOUT = 30                       # Sekunden ohne Fortschritt beim Schreiben der Antwort: ein Agent, der nicht liest, bekommt nichts mehr (die Aktion laeuft trotzdem zu Ende)
 REQUEST_TIMEOUT = 15                    # Sekunden bis die ganze Anfrage-Zeile da sein muss (sonst haelt ein stummer Client einen der wenigen Plaetze, MaxConnections=4, fuer immer)
@@ -304,6 +305,10 @@ class ProtectedPath(Exception):
     """Der Ordner (nach dem Aufloesen aller Links) oder der Name gehoert dem Agenten."""
 
 
+class PathChanged(Exception):
+    """Der geoeffnete Ordner ist nicht der, der geprueft wurde (ein Teil des Pfades wurde zwischen Pruefung und Oeffnen ausgetauscht)."""
+
+
 class FileOps:
     """Die Dateiverben. root: das Wurzelverzeichnis, unter dem alle Pfade liegen ("/" im Betrieb; Tests setzen ein anderes). Jeder Pfad ist absolut; der Ordner davor wird einmal aufgeloest und
     als Dateideskriptor geoeffnet, der Name dahinter nie als Link verfolgt (O_NOFOLLOW, dir_fd): ein Link wird als Link geloescht, umbenannt oder ersetzt, nie sein Ziel."""
@@ -334,7 +339,15 @@ class FileOps:
                 logical = "/" if rel == "." else "/" + rel
             if protected(logical) or protected_or_above(logical.rstrip("/") + "/" + name):
                 raise ProtectedPath()
-        return os.open(real, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        fd = os.open(real, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            opened = os.readlink("%s/%d" % (FD_DIR, fd))
+        except OSError:
+            opened = None
+        if opened != real:                                      # nicht der gepruefte Ordner (Link ausgetauscht, Ordner umbenannt oder geloescht): nichts tun
+            os.close(fd)
+            raise PathChanged()
+        return fd
 
     @staticmethod
     def _entry(name, st, resolved=None):
@@ -405,18 +418,22 @@ class FileOps:
         if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0 or not isinstance(length, int) or isinstance(length, bool) or not 1 <= length <= FILE_BLOCK:
             return {"ok": False, "code": "invalid_request"}
         try:
-            fd = os.open(self.real(path), os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)         # folgt einem Link (Lesen/Download einer verlinkten Datei); nie blockieren (FIFO)
+            pfd = os.open(self.real(path), os.O_PATH | os.O_CLOEXEC)         # folgt einem Link (Lesen/Download einer verlinkten Datei), oeffnet das Ziel aber nicht: kein FIFO, kein Geraet wird beruehrt
         except OSError as e:
             return {"ok": False, "code": os_code(e)}
         try:
-            st = os.fstat(fd)
+            st = os.fstat(pfd)
             if not stat.S_ISREG(st.st_mode):
                 return {"ok": False, "code": "not_a_file"}
-            data = os.pread(fd, length, offset)
+            fd = os.open("%s/%d" % (FD_DIR, pfd), os.O_RDONLY | os.O_CLOEXEC)       # genau dieser Inode, nur weil er eine normale Datei ist
+            try:
+                data = os.pread(fd, length, offset)
+            finally:
+                os.close(fd)
         except OSError as e:
             return {"ok": False, "code": os_code(e)}
         finally:
-            os.close(fd)
+            os.close(pfd)
         return {"ok": True, "data": base64.b64encode(data).decode("ascii"), "n": len(data), "eof": len(data) < length, "size": st.st_size}
 
     def create(self, req):
@@ -506,7 +523,7 @@ class FileOps:
                 try:
                     if dst_st is not None:
                         os.fchown(fd, dst_st.st_uid, dst_st.st_gid)
-                        os.fchmod(fd, stat.S_IMODE(dst_st.st_mode))
+                        os.fchmod(fd, stat.S_IMODE(dst_st.st_mode) & 0o777)         # nie setuid, setgid oder sticky mitnehmen: eine von uns geschriebene Datei wird so nie zum root-Programm
                     else:
                         os.fchmod(fd, 0o644)
                     os.fsync(fd)
@@ -573,6 +590,8 @@ class Helper:
                 return getattr(self.files, verb[6:])(req)
             except ProtectedPath:
                 return {"ok": False, "code": "protected_path"}
+            except PathChanged:
+                return {"ok": False, "code": "path_changed"}
         handler = getattr(self, "verb_" + verb.replace(".", "_"))
         return handler(req, send)
 

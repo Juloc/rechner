@@ -184,15 +184,6 @@ class ProcessGuardTests(unittest.TestCase):            # D3, D9: Wegwerf-/proc, 
         self.assertEqual(self.call(h, "renice", nice=5), {"ok": False, "code": "gone"})
         self.prio.assert_not_called()
 
-    def test_the_real_pidfd_functions_open_own_process_without_a_signal(self):
-        try:
-            fd = helper.pidfd_open(os.getpid())
-        except OSError:
-            self.skipTest("no pidfd on this machine")
-        self.addCleanup(os.close, fd)
-        self.assertFalse(helper.pidfd_exited(fd))
-        self.assertEqual(helper.proc_tgid("/proc", os.getpid()), os.getpid())
-
     def test_the_dead_pid_2_clause_is_gone_but_pid_2_stays_refused(self):                    # D9
         self.assertNotIn("or pid == 2", read(os.path.join(ROOT, "rechner-agent-helper.py")))
         h = self.make({2: {"ppid": 0, "exe": False}})
@@ -279,6 +270,17 @@ class ServiceGuardTests(unittest.TestCase):            # D5
             self.assertTrue(self.service("restart", unit)["ok"], unit)
 
 
+class RealPidfdTests(unittest.TestCase):
+    def test_the_real_pidfd_functions_open_own_process_without_a_signal(self):
+        try:
+            fd = helper.pidfd_open(os.getpid())
+        except OSError:
+            self.skipTest("no pidfd on this machine")
+        self.addCleanup(os.close, fd)
+        self.assertFalse(helper.pidfd_exited(fd))
+        self.assertEqual(helper.proc_tgid("/proc", os.getpid()), os.getpid())
+
+
 class RealRunDeadlineTests(unittest.TestCase):         # D6: ein winziges Wegwerf-Python als Kind, kein System-Programm
     def run_child(self, code, timeout):
         lines = []
@@ -358,6 +360,87 @@ class SendTimeoutTests(unittest.TestCase):            # D6
         self.addCleanup(b.close)
         with self.assertRaises(TimeoutError):
             helper.write_all(a.fileno(), b"x" * 50_000_000, 0.2)
+
+
+class FolderAndReadTests(TmpCase):                    # D7, D8
+    def setUp(self):
+        super().setUp()
+        self.ops = helper.FileOps(self.tmp)
+        os.makedirs(self.p("x"))
+
+    def test_a_folder_that_is_not_the_checked_one_is_refused_by_every_changing_verb(self):   # D7
+        with open(self.p("x", "f"), "w") as f:
+            f.write("1")
+        real = os.readlink
+        swapped = lambda path, *a, **k: "/somewhere/else" if str(path).startswith(helper.FD_DIR) else real(path, *a, **k)     # noqa: E731
+        h = helper.Helper(permissions=lambda: {"files-root"}, fs_root=self.tmp)
+        with mock.patch.object(os, "readlink", swapped):
+            for verb, req in (("create", {"path": "/x/.rechner-0123456789ab.part"}), ("write", {"path": "/x/.rechner-0123456789ab.part", "offset": 0, "data": "eA=="}),
+                              ("delete", {"path": "/x/f"}), ("rmdir", {"path": "/x"}), ("mkdir", {"path": "/x/n"}), ("rename", {"from": "/x/f", "to": "/x/g"})):
+                self.assertEqual(h.handle(dict(req, verb="files." + verb), lambda x: None), {"ok": False, "code": "path_changed"}, verb)
+        self.assertEqual(sorted(os.listdir(self.p("x"))), ["f"])
+        self.assertTrue(h.handle({"verb": "files.rename", "from": "/x/f", "to": "/x/g"}, lambda x: None)["ok"])           # ohne Austausch geht es
+
+    def test_no_descriptor_is_left_open_after_a_refusal(self):                                 # D7
+        before = len(os.listdir("/proc/self/fd"))
+        with mock.patch.object(os, "readlink", return_value="/else"):
+            for _ in range(20):
+                with self.assertRaises(helper.PathChanged):
+                    self.ops._dirfd("/x", "n")
+        self.assertEqual(len(os.listdir("/proc/self/fd")), before)
+
+    def test_a_replaced_file_never_keeps_setuid_or_setgid(self):                               # D7
+        dst = self.p("x", "prog")
+        with open(dst, "w") as f:
+            f.write("old")
+        os.chmod(dst, 0o6755)
+        if os.stat(dst).st_mode & 0o6000 != 0o6000:
+            self.skipTest("this file system keeps no setuid bit")
+        r = self.ops.create({"path": "/x/.rechner-0123456789ab.part"})
+        self.assertTrue(r["ok"], r)
+        self.assertTrue(self.ops.write({"path": "/x/.rechner-0123456789ab.part", "offset": 0, "data": "bmV3"})["ok"])
+        self.assertTrue(self.ops.rename({"from": "/x/.rechner-0123456789ab.part", "to": "/x/prog", "overwrite": True})["ok"])
+        self.assertEqual(read(dst), "new")
+        self.assertEqual(stat_mode(dst), 0o755)
+
+    def test_read_opens_a_regular_file_through_the_path_descriptor(self):                      # D8
+        with open(self.p("x", "f"), "wb") as f:
+            f.write(b"hello")
+        os.symlink(self.p("x", "f"), self.p("x", "l"))
+        opened = []
+        real = os.open
+
+        def spy(path, flags, *a, **k):
+            opened.append((str(path), flags))
+            return real(path, flags, *a, **k)
+        with mock.patch.object(os, "open", spy):
+            r = self.ops.read({"path": "/x/l", "offset": 1, "length": 3})
+        self.assertEqual((r["ok"], r["n"], r["size"]), (True, 3, 5))
+        first, second = opened[0], opened[1]
+        self.assertTrue(first[1] & os.O_PATH)                                                   # erst nur O_PATH
+        self.assertTrue(second[0].startswith("/proc/self/fd/"))                                 # dann ueber den Deskriptor, nicht ueber den Namen
+        self.assertEqual([o for o in opened if o[0].endswith("/l") and not o[1] & os.O_PATH], [])
+
+    def test_a_fifo_is_never_opened_by_read(self):                                             # D8
+        fifo = self.p("x", "fifo")
+        os.mkfifo(fifo)
+        opened = []
+        real = os.open
+
+        def spy(path, flags, *a, **k):
+            opened.append((str(path), flags))
+            return real(path, flags, *a, **k)
+        with mock.patch.object(os, "open", spy):
+            self.assertEqual(self.ops.read({"path": "/x/fifo", "offset": 0, "length": 10}), {"ok": False, "code": "not_a_file"})
+        self.assertEqual([o for o in opened if o[0] == fifo and not o[1] & os.O_PATH], [])
+        self.assertEqual([o for o in opened if o[0].startswith("/proc/self/fd/")], [])
+        self.assertEqual(self.ops.read({"path": "/x", "offset": 0, "length": 10})["code"], "not_a_file")
+        self.assertEqual(self.ops.read({"path": "/x/none", "offset": 0, "length": 10})["code"], "not_found")
+
+
+def stat_mode(path):
+    import stat as st
+    return st.S_IMODE(os.stat(path).st_mode)
 
 
 if __name__ == "__main__":
