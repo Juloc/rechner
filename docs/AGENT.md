@@ -1,6 +1,6 @@
 # The Rechner agent
 
-Source: `agent/`. It began as the JulOS agent (agent 0.13.0, copied from JulOS `next/src/JulOS/AgentFiles`, branch `dev`) and became the Rechner agent with 0.14.0; 0.15.0 adds process actions.
+Source: `agent/`. It began as the JulOS agent (agent 0.13.0, copied from JulOS `next/src/JulOS/AgentFiles`, branch `dev`) and became the Rechner agent with 0.14.0; 0.15.0 adds process actions; 0.16.0 adds the network cards (`nics`) and Wake-on-LAN.
 Decision and the steps A1 to A5: [DESIGN.md](DESIGN.md), "The Rechner agent".
 
 ## What it does
@@ -14,7 +14,8 @@ the self-update accepts the path `/agent-files/rechner-agent.py` and, because a 
 the shared folder `~/julos-uploads` (socket and clipboard exchange with a server on the same machine) keeps its name.
 
 ## Permission words
-`/etc/rechner-agent/permissions`, owned by root, one word per line, empty by default (the agent can only read). The agent cannot change it. Words: `updates reboot services docker logs disks files-root processes`.
+`/etc/rechner-agent/permissions`, owned by root, one word per line, empty by default (the agent can only read). The agent cannot change it. Words: `updates reboot services docker logs disks files-root processes wol wol-any`.
+`wol` also stands for lines `wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]` (the targets, see Wake-on-LAN below); a file that holds such a line has the word.
 The root helper (`/usr/local/libexec/rechner-agent/rechner-agent-helper.py`, socket `/run/rechner-agent-helper.sock`) is installed only when a word that needs root is set, and re-reads the file at every request.
 The installer only adds words (`--allow a,b`); it never removes one. Updates sent through the link replace only `rechner-agent.py` and never switch a word on.
 
@@ -41,6 +42,7 @@ Run `install-agent.sh` on a machine that has the JulOS agent; no new code is nee
 ## Reading what the machine runs (0.14.0)
 - `GET /v1/host/processes`: `{processes:[{pid, ppid, name, user, state, cpu, rss, threads, start, nice, cmd}], count, truncated, windowMs}` from `/proc`. `cpu` is percent of one core over a short window of two readings (about 0.4 s); `rss` in bytes; `start` is seconds since the epoch; `cmd` is capped at 200 characters; at most 800 processes (the busiest by CPU, then by memory). Read only: no permission word. Ending or re-prioritising a process is a separate action behind the word `processes`, see below.
 - `GET /v1/host/sysinfo` carries `cpuCores` (and `cpuPercent` for all cores): percent per core over the same kind of window.
+- `GET /v1/host/sysinfo` carries `nics` (0.16.0): `[{name, mac, up, ipv4:[cidr...], wol?}]`, the real network cards (wired and wireless) from `/sys/class/net`. Left out: `lo`, devices without `/sys/class/net/<n>/device` (bridges, VLANs, tunnels, veth), bridges, and names starting with docker, br-, virbr, tap, tun, veth and the like; a card without a usable address (all zero). `mac` is lower case `aa:bb:..`; `up` is `operstate == up`; `ipv4` comes from the address list the agent already reads (IPv4 only, empty when there is none); `wol` is true or false from `device/power/wakeup` (enabled, disabled) when that file is readable without root, otherwise the field is missing (the real Wake-on-LAN mode needs `ethtool` as root and is not read). Read only: no word.
 
 ## Process actions (0.15.0, word `processes`)
 Behind the word `processes` (never on by default; the installer only adds it with `--allow processes`, and installs the root helper for it). Three confirmed actions, each a job like the others (`POST` with a `job` id; one write action at a time; the result is kept in `GET /v1/host/jobs`):
@@ -59,3 +61,16 @@ Guards (the agent checks the form and itself, the root helper checks everything 
 - `nice`: outside `0..19`;
 - `start_changed`: see above;
 - `denied`: the kernel said no.
+
+## Wake-on-LAN (0.16.0, words `wol` and `wol-any`)
+`POST /v1/host/wol` sends one Wake-on-LAN packet (magic packet: 6 times `0xFF`, then the hardware address 16 times, UDP port 9) into the network of this machine, so the Rechner app can wake a sleeping PC through another machine that is on. The shape equals JulOS 0.14.1 (`wol_send`), plus the form with `mac`. It needs no root helper and is no job (no `job` id, no entry in `GET /v1/host/jobs`). Never on by default; the installer only adds the words with `--allow wol` / `--allow wol-any`. A machine with the word reports the capability `wol` in the hello.
+Targets live only in the root-owned permissions file, as lines `wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]` (NAME lower case, at most 32 characters; at most 4 targets; BROADCAST an IPv4 address, default `255.255.255.255`; a bad line is ignored with a warning; the first of a name counts). The caller chooses, it never gives an address:
+| Body | What happens |
+| --- | --- |
+| `{}` | the first target of the file |
+| `{"target":"NAME"}` | that target, sent to its BROADCAST from the file |
+| `{"mac":"aa:bb:cc:dd:ee:ff"}` | the same as naming the target whose hardware address this is |
+| `{"mac":"..."}` of any other address | only with the second word `wol-any`: sent to the broadcast address of each own network (every up, real network card, each IPv4 address up to /30) and to `255.255.255.255`, from that card's address; `target` is `null` |
+
+Answers: `200 {sent:true, target, mac}` (the form for an unknown address adds `to:[{iface, to}]`); `400 invalid_request` (not an object, a key other than `target` or `mac`, both together, a wrong type; a `broadcast` field is refused on purpose); `400 bad_mac` (not six hex pairs with colons, all zero, or a group or broadcast address such as `ff:ff:..`); `403 not_permitted` with `need:"wol"` (word missing) or `need:"wol-any"` (an unknown address without that word); `403 unknown_target`; `429 rate_limited` (5 s per target, or per address); `500 failed` (nothing could be sent).
+Why this way: the permission file is the owner's list of what may be woken, so a stolen link or a bad app cannot make the machine send packets for anyone. `wol-any` is a separate word because it widens the list to every address; even then the destination is only ever a broadcast address of this machine's own networks (never a unicast address, never the internet), and the caller can name no address at all. Tests send no real packet (socket and `/sys` are replaced).

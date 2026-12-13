@@ -18,14 +18,16 @@
 #   --dry-run          only show what would happen (needs no root, changes nothing, downloads nothing)
 #   --desktop | --host force the kind of installation (default: detect; an existing installation decides first)
 #   --user NAME        host: the service account (default rechner-agent, created when missing); desktop: the user whose session runs the agent (default: the user who called sudo)
-#   --allow WORDS      write these words to /etc/rechner-agent/permissions, comma separated, from: updates reboot services docker logs disks files-root processes. NEVER a default: without this option the agent can only read.
+#   --allow WORDS      write these words to /etc/rechner-agent/permissions, comma separated, from: updates reboot services docker logs disks files-root processes wol wol-any. NEVER a default: without this option the agent can only read.
 #                      Every action also needs your confirmation in the app each time and the "Aktionen" level for this host there. updates: install updates, refresh package lists (apt only);
 #                      reboot: reboot and power off; services: list/start/stop/restart systemd services; docker: start/stop/restart containers, pull images (needs Docker socket access:
 #                      see --docker-group); logs: read bounded logs of services and containers; disks: read the SMART health of the disks (read only, through the root helper);
 #                      files-root: the Files app may list, read, write, rename and delete files on this machine AS ROOT (only with the level "Alles" for this host in the app; every action
 #                      and every read is confirmed there and recorded; the agent's own files stay protected). That is almost as much as root itself: allow it only where you accept that.
 #                      processes: end, force-end and re-prioritise a process (through the root helper; never pid 1, the agent itself or a kernel thread);
-#                      listing processes needs no word.
+#                      listing processes needs no word;
+#                      wol: send a Wake-on-LAN packet (needs no root helper) for a target you name in /etc/rechner-agent/permissions with a line "wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]"
+#                      (at most 4; the caller only picks a name); wol-any: also for any hardware address the caller gives, but only into this machine's own networks.
 #                      The words only add; remove one by editing the file as root.
 #   --allow-updates    same as --allow updates
 #   --docker-group     host: let the service read the Docker socket (supplementary group "docker"; that group is root-equivalent, read the docs first).
@@ -53,7 +55,7 @@ HELPER_SOCKET_UNIT=rechner-agent-helper.socket
 HELPER_SERVICE_UNIT=rechner-agent-helper@.service
 HELPER_SOCKET_FILE=/etc/systemd/system/$HELPER_SOCKET_UNIT
 HELPER_SERVICE_FILE=/etc/systemd/system/$HELPER_SERVICE_UNIT
-KNOWN_WORDS="updates reboot services docker logs disks files-root processes"
+KNOWN_WORDS="updates reboot services docker logs disks files-root processes wol wol-any"
 
 SERVER="" CODE="" USER_OPT="" ALLOW_WORDS="" DOCKER_GROUP=0 ALLOW_HTTP=0 DRY=0 NO_START=0 UNINSTALL=0 FORCE_MODE="" WANT_SYSTEMD=0
 TMPDIRS=""
@@ -138,7 +140,7 @@ legacy_words_read() {
       case "$m" in *[2367]|*[2367]?) warn "$f or its folder can be written by others: its words are NOT carried over (set the words again with --allow)"; return 0 ;; *) ;; esac
     done
   fi
-  for w in $(sed -e 's/#.*//' "$f" | tr -s ' \t\r' '\n\n\n'); do
+  for w in $(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]].*//' "$f"); do          # only the first word of a line (a "wol NAME MAC" line gives wol, never its name)
     case " $KNOWN_WORDS " in *" $w "*) case " $LEGACY_WORDS " in *" $w "*) ;; *) LEGACY_WORDS="$LEGACY_WORDS $w" ;; esac ;; *) ;; esac
   done
   LEGACY_WORDS=${LEGACY_WORDS# }
@@ -556,6 +558,8 @@ install_permissions() {
 #   disks      read the SMART health of the disks (read only, through the root helper)
 #   files-root the Files app may list, read, write, rename and delete files as ROOT (needs the level "Alles" for this host in the app)
 #   processes  end, force-end and re-prioritise a process (through the root helper; never pid 1, the agent itself or a kernel thread)
+#   wol        send Wake-on-LAN packets for the targets named in lines "wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]" below (at most 4; the caller only picks a name)
+#   wol-any    also for any hardware address the caller gives, but only into this machine's own networks (the caller never names an address)
 PERMS
   fi
   chown root:root "$ETC_DIR/permissions" 2>/dev/null || true

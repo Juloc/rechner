@@ -605,7 +605,7 @@ def apply_update(server, message, script=None, allow_http=False, opener=None, cu
 # Lesen: Systemwerte, Update-Liste, fehlgeschlagene Dienste, Docker-Container. Schreiben (Stufe 3, Abschnitt "Schreib-Aktionen" weiter unten): nur feste Pfade,
 # nur mit lokaler Erlaubnis je Aktionsart, nur ein Auftrag zugleich.
 HOST_CAPS_ALL = ("sysinfo", "updates", "services", "docker")
-CONTROL_RIGHTS = ("updates", "reboot", "services", "docker", "logs", "disks", "files-root", "processes")
+CONTROL_RIGHTS = ("updates", "reboot", "services", "docker", "logs", "disks", "files-root", "processes", "wol", "wol-any")
 PERMISSIONS_FILE = os.environ.get("RECHNER_AGENT_PERMISSIONS") or "/etc/rechner-agent/permissions"
 DOCKER_SOCKET = os.environ.get("RECHNER_AGENT_DOCKER_SOCKET") or "/var/run/docker.sock"
 CMD_TIMEOUT = 30
@@ -641,27 +641,32 @@ def read_text(path, limit=1024 * 1024):
 
 # ---- Rechte (Stufe 3): am Server nach Stufe 'control' geprueft, hier noch einmal lokal
 def parse_permissions(text):
-    """Die Datei /etc/rechner-agent/permissions: je Zeile ein Recht (updates, reboot, services, docker, logs, disks, files-root, processes), '#' beginnt einen Kommentar. Unbekanntes wird ignoriert."""
+    """Die Datei /etc/rechner-agent/permissions: je Zeile ein Recht (updates, reboot, services, docker, logs, disks, files-root, processes, wol, wol-any; or lines 'wol NAME MAC [BROADCAST]'), '#' beginnt einen Kommentar. Unbekanntes wird ignoriert."""
     out = set()
     for line in text.splitlines():
         word = line.split("#", 1)[0].strip().lower()
-        if word in CONTROL_RIGHTS:
-            out.add(word)
+        first = word.split()[0] if word else ""
+        if word in CONTROL_RIGHTS or first == "wol":      # "wol" allein oder eine Zeile "wol NAME MAC [BROADCAST]", auch mit Tabs (Ziele: parse_wol_targets)
+            out.add("wol" if first == "wol" else word)
     return out
 
 
-def read_permissions(path=None, trusted_uids=(0,)):
-    """Rechte aus der lokalen Datei. Sie zaehlt nur, wenn sie einem vertrauten Benutzer (root) gehoert und fuer Gruppe und andere nicht beschreibbar ist:
-    der Agent selbst (eigener Benutzer) kann sich so keine Rechte geben."""
+def read_permission_text(path=None, trusted_uids=(0,)):
+    """Der Text der lokalen Rechte-Datei. Sie zaehlt nur, wenn sie einem vertrauten Benutzer (root) gehoert und fuer Gruppe und andere nicht beschreibbar ist:
+    der Agent selbst (eigener Benutzer) kann sich so keine Rechte geben. Sonst ''."""
     path = path or PERMISSIONS_FILE
     try:
         st = os.stat(path)
     except OSError:
-        return set()
+        return ""
     if st.st_uid not in trusted_uids or st.st_mode & 0o022 or not stat.S_ISREG(st.st_mode):
         log.warning("Rechte-Datei %s ignoriert: sie muss root gehoeren und darf nur root beschreibbar sein.", path)
-        return set()
-    return parse_permissions(read_text(path, 4096))
+        return ""
+    return read_text(path, 4096)
+
+
+def read_permissions(path=None, trusted_uids=(0,)):
+    return parse_permissions(read_permission_text(path, trusted_uids))
 
 
 def permissions(args=None):
@@ -849,12 +854,15 @@ def normal_mac(text):
     return text if MAC_RE.match(text) else None
 
 
-def read_nics(sysfs="/sys", addresses=None):
+SYSFS = "/sys"
+
+
+def read_nics(sysfs=None, addresses=None):
     """sysinfo.nics: [{name, mac, up, ipv4: [cidr...], wol?}] der echten Netzwerkkarten (Kabel und WLAN) aus /sys/class/net.
     Ohne lo, ohne virtuelle Geraete (kein /sys/class/net/<n>/device: Bruecken, veth, tun, VLANs), ohne Docker- und Bruecken-Namen.
     ipv4 stammt aus der Adressliste des Agenten (read_addresses), fehlt sie, bleibt die Liste leer. wol: nur wenn /sys/class/net/<n>/device/power/wakeup lesbar ist
     (enabled = true, disabled = false); sonst fehlt das Feld (der eigentliche WoL-Modus braucht ethtool und root)."""
-    base = os.path.join(sysfs, "class", "net")
+    base = os.path.join(sysfs or SYSFS, "class", "net")
     try:
         names = sorted(os.listdir(base))
     except OSError:
@@ -1121,7 +1129,7 @@ def cpu_fields(proc="/proc"):
     return {"cpuPercent": r["total"], "cpuCores": r["cores"]} if r else {}
 
 
-def collect_sysinfo(proc="/proc", etc="/etc", var_run="/var/run", statvfs=os.statvfs, exists=os.path.exists, sysfs="/sys"):
+def collect_sysinfo(proc="/proc", etc="/etc", var_run="/var/run", statvfs=os.statvfs, exists=os.path.exists, sysfs=None):
     osr = read_os_release(os.path.join(etc, "os-release"))
     un = os.uname()
     flag = exists(os.path.join(var_run, "reboot-required"))
@@ -1531,6 +1539,8 @@ def host_caps(exists=os.path.exists, which=shutil.which):
         caps.append("services")
     if exists(getattr(ARGS, "docker_socket", None) or DOCKER_SOCKET):
         caps.append("docker")
+    if "wol" in permissions():
+        caps.append("wol")
     return caps
 
 
@@ -2007,6 +2017,146 @@ def act_process(op):
     return run
 
 
+# ---- Wake-on-LAN (Wort wol, seit 0.16.0; die Form von JulOS 0.14.1 plus die Form {"mac"}): kein root-Helfer, kein Auftrag, nur ein UDP-Paket an eine Broadcast-Adresse
+# Die Ziele stehen NUR in der Rechte-Datei (Zeilen "wol NAME MAC [BROADCAST]"), der Aufrufer waehlt einen Namen. Eine MAC im Aufruf gilt nur, wenn sie ein Ziel der Datei ist
+# (dann wie dessen Name) oder wenn zusaetzlich das Wort wol-any in der Datei steht; dann geht das Paket nur an die Broadcast-Adressen der eigenen Netze, nie an eine Adresse des Aufrufers.
+WOL_MAX_TARGETS = 4
+WOL_PORT = 9
+WOL_MIN_GAP = 5.0            # Sekunden zwischen zwei Paketen an dasselbe Ziel
+WOL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}\Z")
+LIMITED_BROADCAST = "255.255.255.255"
+_WOL_LAST = {}
+
+
+def parse_wol_targets(text):
+    """Zeilen 'wol NAME MAC [BROADCAST]' (NAME klein, MAC aa:bb:cc:dd:ee:ff, BROADCAST eine IPv4-Adresse, Vorgabe 255.255.255.255). Ungueltige Zeilen werden ignoriert
+    (mit Warnung), hoechstens WOL_MAX_TARGETS; der erste Name gilt. Ergebnis: Liste (name, mac, broadcast) in Dateireihenfolge."""
+    out = []
+    for line in text.splitlines():
+        parts = line.split("#", 1)[0].strip().lower().split()
+        if not parts or parts[0] != "wol" or len(parts) == 1:
+            continue
+        name, mac = parts[1], parts[2] if len(parts) > 2 else ""
+        bc = parts[3] if len(parts) > 3 else LIMITED_BROADCAST
+        try:
+            ok = len(parts) <= 4 and WOL_NAME_RE.match(name) and MAC_RE.match(mac) and socket.inet_aton(bc) and bc.count(".") == 3 and not any(t[0] == name for t in out)
+        except OSError:
+            ok = False
+        if not ok:
+            log.warning("wol-Zeile ignoriert (Form: wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]).")
+            continue
+        if len(out) < WOL_MAX_TARGETS:
+            out.append((name, mac, bc))
+    return out
+
+
+def wol_mac(value):
+    """Die Hardware-Adresse aus einem Aufruf als aa:bb:cc:dd:ee:ff (klein), oder None: genau sechs Paare mit Doppelpunkt, nicht nur Nullen, keine Gruppen- oder Broadcast-Adresse (Bit 0 des ersten Bytes)."""
+    if not isinstance(value, str) or not MAC_RE.match(value.lower()):
+        return None
+    raw = bytes.fromhex(value.replace(":", ""))
+    return value.lower() if any(raw) and not raw[0] & 1 else None
+
+
+def wol_packet(mac):
+    """Das Magic Packet: 6 mal 0xFF, dann die MAC 16 mal."""
+    return b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
+
+
+def wol_networks(sysfs=None, addresses=None):
+    """Die eigenen Netze: je aufgeruhter, echter Netzwerkkarte und je IPv4-Adresse {iface, source, broadcast} (Broadcast-Adresse des Netzes; ab /31 gibt es keine)."""
+    if addresses is None:
+        addresses = read_addresses()
+    out = []
+    for nic in read_nics(sysfs, addresses):
+        if not nic["up"]:
+            continue
+        for cidr in nic["ipv4"]:
+            try:
+                iface = ipaddress.ip_interface(cidr)
+            except ValueError:
+                continue
+            if iface.network.prefixlen <= 30:
+                out.append({"iface": nic["name"], "source": str(iface.ip), "broadcast": str(iface.network.broadcast_address)})
+    return out
+
+
+def wol_send_own(packet, make_socket):
+    """Das Paket je eigenem Netz an dessen Broadcast-Adresse und an 255.255.255.255 (mit der Adresse der Karte als Absender); ohne Netz einmal an 255.255.255.255.
+    Gibt die erreichten Ziele zurueck [{iface, to}]. Das Ziel ist immer eine Broadcast-Adresse, nie eine Adresse des Aufrufers."""
+    sent = []
+    for t in wol_networks() or [{"iface": "", "source": None, "broadcast": None}]:
+        s = make_socket()
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            if t["source"]:
+                s.bind((t["source"], 0))
+            for to in dict.fromkeys(a for a in (t["broadcast"], LIMITED_BROADCAST) if a):
+                try:
+                    s.sendto(packet, (to, WOL_PORT))
+                    sent.append({"iface": t["iface"], "to": to})
+                except OSError as e:
+                    log.warning("wol an %s ueber %s fehlgeschlagen: %s", to, t["iface"] or "-", clean(e, 80))
+        except OSError as e:
+            log.warning("wol ueber %s fehlgeschlagen: %s", t["iface"] or "-", clean(e, 80))
+        finally:
+            s.close()
+    return sent
+
+
+def wol_send(body, now=time.monotonic, sock_factory=socket.socket, text=None):
+    """POST /v1/host/wol: {} (das erste Ziel der Datei), {"target": "name"} oder {"mac": "aa:.."}. Antwort 200 {sent, target, mac}; 400 invalid_request / bad_mac; 403 not_permitted
+    (need: wol oder wol-any) / unknown_target; 429 rate_limited (5 s je Ziel); 500 failed. Ein Ziel der Datei geht an dessen Broadcast-Adresse aus der Datei.
+    Eine MAC im Aufruf: ist sie ein Ziel der Datei, gilt sie wie dessen Name; sonst nur mit dem Wort wol-any, dann an die eigenen Netze (target null). Eine Adresse darf der Aufrufer nie angeben."""
+    if not isinstance(body, dict) or set(body) - {"target", "mac"} or ("target" in body and "mac" in body) or not isinstance(body.get("target", ""), str) or not isinstance(body.get("mac", ""), str):
+        return err(400, "invalid_request")
+    text = read_permission_text() if text is None else text
+    words = parse_permissions(text)
+    if "wol" not in words:
+        return 403, {"error": "not_permitted", "need": "wol"}
+    targets = parse_wol_targets(text)
+    mac_in = None
+    if "mac" in body:
+        mac_in = wol_mac(body["mac"])
+        if mac_in is None:
+            return err(400, "bad_mac")
+        hit = next((t for t in targets if t[1] == mac_in), None)
+    else:
+        want = body.get("target") or (targets[0][0] if targets else None)
+        hit = next((t for t in targets if t[0] == want), None)
+        if hit is None:
+            return err(403, "unknown_target")
+    if hit is None and "wol-any" not in words:
+        return 403, {"error": "not_permitted", "need": "wol-any"}
+    name = hit[0] if hit else None
+    key = name or "mac:" + mac_in
+    t = now()
+    if key in _WOL_LAST and t - _WOL_LAST[key] < WOL_MIN_GAP:
+        return err(429, "rate_limited")
+    make = lambda: sock_factory(socket.AF_INET, socket.SOCK_DGRAM)       # noqa: E731
+    if hit:
+        mac, bc = hit[1], hit[2]
+        s = make()
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            s.sendto(wol_packet(mac), (bc, WOL_PORT))
+        except OSError as e:
+            log.warning("wol an %s fehlgeschlagen: %s", name, clean(e, 80))
+            return err(500, "failed")
+        finally:
+            s.close()
+        res = {"sent": True, "target": name, "mac": mac}
+    else:
+        mac = mac_in
+        sent = wol_send_own(wol_packet(mac), make)
+        if not sent:
+            return err(500, "failed")
+        res = {"sent": True, "target": None, "mac": mac, "to": sent}
+    _WOL_LAST[key] = t
+    log.info("wol an %s gesendet", name or mac)
+    return 200, res
+
+
 def act_service(op):
     def run(body, ctx):
         unit = body.get("unit")
@@ -2271,6 +2421,8 @@ def host_api(method, path, body, emit=None):
             return 404, {"error": "unbekannt"}
         if method == "POST" and path.startswith("/v1/host/files/"):
             return files_root(path[len("/v1/host/files/"):], body)
+        if method == "POST" and path == "/v1/host/wol":
+            return wol_send(body)
         if method == "POST" and path in WRITE_ROUTES:
             need, action = WRITE_ROUTES[path]
             if need not in permissions():
