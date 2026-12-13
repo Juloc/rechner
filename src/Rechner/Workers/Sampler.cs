@@ -77,11 +77,23 @@ public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSou
             batch = [.. _pending];
         }
         if (batch.Length == 0) return 0;
-        await using var tx = await SqlTx.BeginAsync(db, ct);
-        await SampleLog.Write(tx, batch, ct);
-        await tx.CommitAsync(ct);
+        // one row of a machine and minute per statement: when a clock step made a minute twice, the later one wins (the table would refuse the batch otherwise)
+        var rows = batch.GroupBy(r => (r.HostId, r.Minute)).Select(g => g.Last()).ToArray();
+        try
+        {
+            await using var tx = await SqlTx.BeginAsync(db, ct);
+            await SampleLog.Write(tx, rows, ct);
+            await tx.CommitAsync(ct);
+        }
+        catch (PostgresException e) when (e.SqlState is { Length: >= 2 } state && state[..2] is "21" or "22" or "23")
+        {
+            // the database refuses what is in the batch, not the moment: trying again would block every later minute for good
+            log.LogWarning(e, "The database refused {Count} finished minutes ({State}); they are dropped.", batch.Length, e.SqlState);
+            lock (_gate) _pending.RemoveRange(0, Math.Min(batch.Length, _pending.Count));
+            return 0;
+        }
         lock (_gate) _pending.RemoveRange(0, Math.Min(batch.Length, _pending.Count));      // rows are only added at the end, so the first ones are the ones written
-        return batch.Length;
+        return rows.Length;
     }
 
     /// <summary>Finishes the minute in progress now, whatever the clock says, and writes it with every minute still waiting. Used when the app stops, so the readings of the last minute are not lost. Returns how many rows it wrote.</summary>

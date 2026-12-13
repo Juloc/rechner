@@ -238,6 +238,28 @@ public sealed class HistoryTests
     }
 
     [Fact]
+    public async Task A_minute_that_was_finished_twice_after_a_clock_step_is_written_once()
+    {
+        await using var kit = await AppKit.StartAsync(background: false);
+        var sampler = kit.App.Services.GetRequiredService<Sampler>();
+        var t = new DateTimeOffset(2026, 3, 10, 12, 0, 5, TimeSpan.Zero);
+        await sampler.TickAsync(t, default);
+        await Exec(kit, "alter table samples rename to samples_away");
+        try
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() => sampler.TickAsync(t.AddSeconds(60), default));     // 12:00 finished, not written
+            await Assert.ThrowsAnyAsync<Exception>(() => sampler.TickAsync(t, default));                    // the clock went back: 12:01 finished, 12:00 begins again
+            await Assert.ThrowsAnyAsync<Exception>(() => sampler.TickAsync(t.AddSeconds(60), default));     // 12:00 finished a second time
+        }
+        finally { await Exec(kit, "alter table samples_away rename to samples"); }
+        Assert.Equal(9, sampler.Pending);
+
+        Assert.Equal(6, await sampler.TickAsync(t.AddSeconds(125), default));      // three machines, two minutes: the doubled minute once
+        Assert.Equal(0, sampler.Pending);
+        Assert.Equal(1, await kit.CountSamplesAsync("host_id = '" + FakeHosts.Heim + "' and minute = '2026-03-10 12:00:00+00'"));
+    }
+
+    [Fact]
     public async Task Flushing_writes_the_minute_in_progress_and_leaves_nothing_in_memory()
     {
         await using var kit = await AppKit.StartAsync(background: false);
