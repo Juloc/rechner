@@ -460,4 +460,165 @@ public sealed class JulosHostsTests : IAsyncLifetime
         Assert.Equal(HostProblem.NotPermitted, (await Chosen(false).Hosts(FakeJulos.Sub)).Problem);
         Assert.Equal("Heimserver", (await Chosen(true).Hosts(FakeJulos.Sub)).Rows[0].Name);
     }
+
+    // ---- the actions ------------------------------------------------------------------------------------------------------------------------
+
+    static bool IsJob(string? text) => text is { Length: 32 } && text.All(char.IsAsciiHexDigitLower);
+
+    [Theory]
+    [InlineData(ActionKind.Reboot, "/v1/host/reboot")]
+    [InlineData(ActionKind.Poweroff, "/v1/host/poweroff")]
+    public async Task A_power_action_posts_to_the_path_of_the_agent_with_a_job_and_the_key_and_the_person(ActionKind kind, string path)
+    {
+        _julos.SetAgent(FakeJulos.Heim, path, 200, """{"ok":true,"delay":5,"job":"x","action":"power"}""");
+        using var source = Source();
+        var outcome = await source.Power(FakeJulos.Sub, FakeJulos.Heim, kind);
+        Assert.True(outcome!.Ok);
+        Assert.Equal("ok", outcome.Word);
+        var sent = Assert.Single(_julos.Requests, r => r.AgentPath == path);
+        Assert.Equal("POST", sent.Method);
+        Assert.Equal("/api/agent/v1/hosts/" + FakeJulos.Heim + "/request", sent.Path);
+        Assert.Equal("POST", sent.AgentMethod);
+        Assert.True(sent.KeyOk);
+        Assert.Equal(FakeJulos.Sub, sent.Person);
+        using var body = JsonDocument.Parse(sent.AgentBody!);
+        Assert.True(IsJob(body.RootElement.GetProperty("job").GetString()));          // the agent asks every action for its one-time job number
+        Assert.Single(body.RootElement.EnumerateObject());                             // and nothing else: no unit for a power action
+    }
+
+    [Theory]
+    [InlineData(ActionKind.Start, "/v1/host/service/start")]
+    [InlineData(ActionKind.Stop, "/v1/host/service/stop")]
+    [InlineData(ActionKind.Restart, "/v1/host/service/restart")]
+    public async Task A_service_action_posts_the_unit_and_a_job_and_the_list_of_services_is_read_again(ActionKind kind, string path)
+    {
+        _julos.SetAgent(FakeJulos.Heim, path, 200, """{"ok":true,"unit":"ssh.service","job":"x","action":"service"}""");
+        using var source = Source();
+        Assert.Equal(5, (await source.Services(FakeJulos.Sub, FakeJulos.Heim)).Rows.Count);
+        Assert.True((await source.ControlService(FakeJulos.Sub, FakeJulos.Heim, kind, "ssh.service"))!.Ok);
+        var sent = Assert.Single(_julos.Requests, r => r.AgentPath == path);
+        Assert.Equal("POST", sent.AgentMethod);
+        Assert.Equal(FakeJulos.Sub, sent.Person);
+        using var body = JsonDocument.Parse(sent.AgentBody!);
+        Assert.Equal("ssh.service", body.RootElement.GetProperty("unit").GetString());
+        Assert.True(IsJob(body.RootElement.GetProperty("job").GetString()));
+        await source.Services(FakeJulos.Sub, FakeJulos.Heim);
+        Assert.Equal(2, _julos.Requests.Count(r => r.AgentPath == "/v1/host/units"));           // no memory of the list that the action changed
+    }
+
+    [Fact]
+    public async Task Every_action_has_a_job_number_of_its_own()
+    {
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/reboot", 200, """{"ok":true}""");
+        using var source = Source();
+        await source.Power(FakeJulos.Sub, FakeJulos.Heim, ActionKind.Reboot);
+        await source.Power(FakeJulos.Sub, FakeJulos.Heim, ActionKind.Reboot);
+        var jobs = _julos.Requests.Where(r => r.AgentPath == "/v1/host/reboot").Select(r => JsonDocument.Parse(r.AgentBody!).RootElement.GetProperty("job").GetString()).ToList();
+        Assert.Equal(2, jobs.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task The_agent_that_does_not_allow_the_word_is_not_permitted()
+    {
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/reboot", 403, """{"error":"not_permitted","need":"reboot"}""");
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/service/stop", 403, """{"error":"not_permitted","need":"services"}""");
+        using var source = Source();
+        var power = await source.Power(FakeJulos.Sub, FakeJulos.Heim, ActionKind.Reboot);
+        Assert.Equal(HostProblem.NotPermitted, power!.Problem);
+        Assert.Equal("notpermitted", power.Word);
+        Assert.Equal(HostProblem.NotPermitted, (await source.ControlService(FakeJulos.Sub, FakeJulos.Heim, ActionKind.Stop, "ssh.service"))!.Problem);
+    }
+
+    [Theory]
+    [InlineData(404, """{"error":"unbekannt"}""", HostProblem.TooOld)]
+    [InlineData(409, """{"error":"busy"}""", HostProblem.Unreadable)]
+    [InlineData(409, """{"error":"protected_unit"}""", HostProblem.Unreadable)]
+    [InlineData(404, """{"error":"unknown_target"}""", HostProblem.Unreadable)]
+    [InlineData(500, """{"error":"action_failed"}""", HostProblem.Unreadable)]
+    [InlineData(503, """{"error":"helper_unavailable"}""", HostProblem.Unreadable)]
+    public async Task What_the_agent_answers_that_is_no_success_is_a_problem_word(int status, string body, HostProblem expected)
+    {
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/service/restart", status, body);
+        using var source = Source();
+        Assert.Equal(expected, (await source.ControlService(FakeJulos.Sub, FakeJulos.Heim, ActionKind.Restart, "ssh.service"))!.Problem);
+    }
+
+    [Theory]
+    [InlineData(409, "no_agent", HostProblem.NoAgent)]
+    [InlineData(409, "agent_offline", HostProblem.Offline)]
+    [InlineData(504, "agent_timeout", HostProblem.Unreadable)]
+    public async Task A_machine_that_is_off_or_does_not_answer_gets_no_action_or_a_problem(int status, string code, HostProblem expected)
+    {
+        _julos.FailMachine(FakeJulos.Heim, status, code);
+        using var source = Source();
+        Assert.Equal(expected, (await source.Power(FakeJulos.Sub, FakeJulos.Heim, ActionKind.Reboot))!.Problem);
+        Assert.DoesNotContain(_julos.Requests, r => r.AgentPath == "/v1/host/reboot");          // a machine known to be off is not asked
+    }
+
+    [Fact]
+    public async Task A_machine_without_an_agent_or_off_is_asked_nothing()
+    {
+        using var source = Source();
+        Assert.Equal(HostProblem.NoAgent, (await source.Power(FakeJulos.Sub, FakeJulos.Spare, ActionKind.Poweroff))!.Problem);
+        Assert.Equal(HostProblem.Offline, (await source.ControlService(FakeJulos.Sub, FakeJulos.Off, ActionKind.Start, "ssh.service"))!.Problem);
+        Assert.DoesNotContain(_julos.Requests, r => r.AgentMethod == "POST");          // the readings are GETs of the agent; an action is a POST
+    }
+
+    [Fact]
+    public async Task The_id_of_a_machine_of_another_person_sends_nothing_and_is_unknown()
+    {
+        const string Mine = "00000000-0000-7000-8000-0000000000c1";
+        _julos.HostsOf[Other] = SecondList(Mine, "Second");
+        _julos.SetAgent(Mine, "/v1/host/sysinfo", 200, FakeJulos.SysinfoJson);
+        _julos.SetAgent(Mine, "/v1/host/updates", 200, FakeJulos.UpdatesJson);
+        _julos.SetAgent(Mine, "/v1/host/reboot", 200, """{"ok":true}""");
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/reboot", 200, """{"ok":true}""");
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/service/start", 200, """{"ok":true}""");
+        using var source = Source();
+        // the second person guesses the id of the first person's machine, and the first the second's
+        Assert.Null(await source.Power(Other, FakeJulos.Heim, ActionKind.Reboot));
+        Assert.Null(await source.ControlService(Other, FakeJulos.Heim, ActionKind.Start, "ssh.service"));
+        Assert.Null(await source.Power(FakeJulos.Sub, Mine, ActionKind.Reboot));
+        Assert.Null(await source.Power(FakeJulos.Sub, "no-such-machine", ActionKind.Reboot));
+        Assert.DoesNotContain(_julos.Requests, r => r.AgentPath is "/v1/host/reboot" or "/v1/host/service/start");
+        // each one's own machine works, with their own header
+        Assert.True((await source.Power(Other, Mine, ActionKind.Reboot))!.Ok);
+        Assert.Equal(Other, Assert.Single(_julos.Requests, r => r.AgentPath == "/v1/host/reboot").Person);
+    }
+
+    [Fact]
+    public async Task A_name_that_is_no_service_and_a_kind_that_is_no_action_send_nothing()
+    {
+        using var source = Source();
+        Assert.Null(await source.ControlService(FakeJulos.Sub, FakeJulos.Heim, ActionKind.Restart, "ssh"));
+        Assert.Null(await source.ControlService(FakeJulos.Sub, FakeJulos.Heim, ActionKind.Restart, "../../x.service"));
+        Assert.Null(await source.ControlService(FakeJulos.Sub, FakeJulos.Heim, ActionKind.Reboot, "ssh.service"));
+        Assert.Null(await source.Power(FakeJulos.Sub, FakeJulos.Heim, ActionKind.Start));
+        Assert.DoesNotContain(_julos.Requests, r => r.AgentMethod == "POST");
+    }
+
+    [Fact]
+    public async Task Actions_without_JulOS_or_a_person_or_the_rights_are_problems_and_send_nothing()
+    {
+        using var source = Source();
+        Assert.Equal(HostProblem.NoPerson, (await source.Power(null, FakeJulos.Heim, ActionKind.Reboot))!.Problem);
+        _link.Connected = false;
+        using var none = Source();
+        Assert.Equal(HostProblem.NoJulos, (await none.Power(FakeJulos.Sub, FakeJulos.Heim, ActionKind.Reboot))!.Problem);
+        _link.Connected = true;
+        _link.Scopes = [HubDoor.Hosts];
+        using var narrow = Source();
+        Assert.Equal(HostProblem.NotPermitted, (await narrow.Power(FakeJulos.Sub, FakeJulos.Heim, ActionKind.Reboot))!.Problem);
+        Assert.DoesNotContain(_julos.Requests, r => r.AgentMethod == "POST");
+    }
+
+    [Fact]
+    public async Task An_action_logs_the_problem_word_only()
+    {
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/service/stop", 403, """{"error":"not_permitted","need":"services"}""");
+        using var source = Source();
+        await source.ControlService(FakeJulos.Sub, FakeJulos.Heim, ActionKind.Stop, "secret-name.service");
+        Assert.Contains(_log.Lines, l => l.Contains("NotPermitted"));
+        Assert.All(_log.Lines, l => { Assert.DoesNotContain("secret-name", l); Assert.DoesNotContain(FakeJulos.Sub, l); Assert.DoesNotContain(FakeJulos.Key, l); });
+    }
 }

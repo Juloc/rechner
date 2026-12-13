@@ -43,4 +43,8 @@ public sealed class ChosenHosts(IHubLink link, JulosHosts julos, FakeHosts fake,
     public async ValueTask<IReadOnlyList<HostUpdates>> Updates(string? person) => await Pick() is { } s ? await s.Updates(person) : [];
 
     public async ValueTask<OverviewData> Overview(string? person) => await Pick() is { } s ? await s.Overview(person) : new([], [], [], -1, await None());
+
+    public async ValueTask<ActionOutcome?> Power(string? person, string hostId, ActionKind kind) => await Pick() is { } s ? await s.Power(person, hostId, kind) : new ActionOutcome(await None());
+
+    public async ValueTask<ActionOutcome?> ControlService(string? person, string hostId, ActionKind kind, string unit) => await Pick() is { } s ? await s.ControlService(person, hostId, kind, unit) : new ActionOutcome(await None());
 }

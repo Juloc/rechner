@@ -1,5 +1,4 @@
 using Base.Core;
-using Base.Service;
 
 namespace Rechner.Hosts;
 
@@ -44,5 +43,13 @@ public sealed record ActionRow(Guid Id, string HostId, string HostName, ActionKi
     public bool Ok => Result == ActionLog.Ok;
 }
 
-/// <summary>What the page needs to ask before the button: the machine as the person sees it (its name) and whether it can be asked now.</summary>
-public sealed record ActionTarget(HostSummary Host, ActionKind Kind, string Unit);
+/// <summary>What the page needs to ask before the button: the machine as the person sees it (its name), why it cannot be asked now (<see cref="Problem"/>: JulOS, or the machine has no agent or is off), what is to be done and, for a service, its unit.</summary>
+public sealed record ActionTarget(HostSummary? Host, HostProblem Problem, ActionKind Kind, string Unit);
+
+/// <summary>How an action ended: <see cref="HostProblem.None"/> when the agent did it (or took it on, a restart of the machine answers before it goes down), else the word of what stopped it. The history keeps <see cref="Word"/>.</summary>
+public sealed record ActionOutcome(HostProblem Problem = HostProblem.None)
+{
+    public bool Ok => Problem == HostProblem.None;
+
+    public string Word => Ok ? ActionLog.Ok : Problem.ToString().ToLowerInvariant();
+}

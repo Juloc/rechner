@@ -281,4 +281,25 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
         ];
         return new(hosts, must, risky, 3);
     }
+
+    // ---- the actions ----------------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>What was asked of the made-up machines, in order (a test reads it; the machines themselves do not change).</summary>
+    public sealed record Done(string? Person, string HostId, ActionKind Kind, string? Unit);
+
+    private readonly List<Done> _done = [];
+
+    public IReadOnlyList<Done> Actions { get { lock (_done) return [.. _done]; } }
+
+    private async ValueTask<ActionOutcome?> Record(string? person, string hostId, ActionKind kind, string? unit)
+    {
+        if ((await Hosts(person)).Rows.FirstOrDefault(h => h.Id == hostId) is not { } host) return null;
+        if (!host.Online) return new(HostProblem.Offline);
+        lock (_done) _done.Add(new(person, hostId, kind, unit));
+        return new();
+    }
+
+    public ValueTask<ActionOutcome?> Power(string? person, string hostId, ActionKind kind) => kind is ActionKind.Reboot or ActionKind.Poweroff ? Record(person, hostId, kind, null) : new((ActionOutcome?)null);
+
+    public ValueTask<ActionOutcome?> ControlService(string? person, string hostId, ActionKind kind, string unit) => ActionKinds.IsService(kind) ? Record(person, hostId, kind, unit) : new((ActionOutcome?)null);
 }
