@@ -62,6 +62,9 @@ KNOWN_WORDS="updates reboot services docker logs disks files-root processes wol 
 SERVER="" CODE="" USER_OPT="" ALLOW_WORDS="" DOCKER_GROUP=0 ALLOW_HTTP=0 DRY=0 NO_START=0 UNINSTALL=0 FORCE_MODE="" WANT_SYSTEMD=0
 TMPDIRS=""
 
+# created_by_us NAME: this script created the account NAME (it is listed in $ETC_DIR/.created-user, one name per line). Only then it may take over or remove /var/lib/NAME.
+created_by_us() { [ -f "$ETC_DIR/.created-user" ] && grep -qx -- "$1" "$ETC_DIR/.created-user"; }
+
 say() { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -109,6 +112,9 @@ if [ -n "$USER_OPT" ]; then
   case "$USER_OPT" in
     *[!A-Za-z0-9._-]*|-*|.*) die "--user: letters, digits, . - and _ only" ;;
   esac
+  # The agent never runs as root: not as the service account (it would own its own permission file's folder, the helper socket, /var/lib/root) and not as the desktop user
+  [ "$USER_OPT" != root ] || die "--user root: the agent never runs as root (it runs as an account without rights; the root helper does what needs root)"
+  [ "$(id -u "$USER_OPT" 2>/dev/null || echo x)" != 0 ] || die "--user $USER_OPT has user id 0, which is root: the agent never runs as root"
 fi
 
 # ----------------------------------------------------------------------------------------------- the earlier installation (julos-agent)
@@ -329,11 +335,18 @@ uninstall_host() {
   [ ! -e "$UNIT_FILE" ] || act "remove $UNIT_FILE" rm -f "$UNIT_FILE"
   uninstall_root_parts
   [ ! -d "$HOST_APP_DIR" ] || act "remove $HOST_APP_DIR" rm -rf "$HOST_APP_DIR"
-  created=""
-  [ ! -f "$ETC_DIR/.created-user" ] || created=$(cat "$ETC_DIR/.created-user")
+  # the home /var/lib/NAME and the account only go when this script made the account (an existing account named with --user keeps its folder)
+  created=0
+  if created_by_us "$RUN_USER"; then created=1; fi
   [ ! -d "$ETC_DIR" ] || act "remove $ETC_DIR" rm -rf "$ETC_DIR"
-  [ ! -d "$RUN_HOME" ] || act "remove $RUN_HOME (log and the stored token)" rm -rf "$RUN_HOME"
-  if [ "$created" = "$RUN_USER" ] && id "$RUN_USER" >/dev/null 2>&1; then
+  if [ -d "$RUN_HOME" ]; then
+    if [ "$created" = 1 ]; then act "remove $RUN_HOME (log and the stored token)" rm -rf "$RUN_HOME"
+    else
+      say "  $RUN_HOME stays: the account $RUN_USER was not created by this script; only the agent's own token and log go (as $RUN_USER)"
+      act "remove $RUN_HOME/.config/rechner and $RUN_HOME/.local/state/rechner (the stored token and the log)" as_user rm -rf "$RUN_HOME/.config/rechner" "$RUN_HOME/.local/state/rechner"
+    fi
+  fi
+  if [ "$created" = 1 ] && id "$RUN_USER" >/dev/null 2>&1; then
     if have userdel; then act "remove the user $RUN_USER (created by this script)" userdel "$RUN_USER"
     elif have deluser; then act "remove the user $RUN_USER (created by this script)" deluser "$RUN_USER"
     fi
@@ -483,7 +496,7 @@ install_user() {
   elif [ "$DRY" = 1 ]; then warn "neither useradd nor adduser found"
   else die "neither useradd nor adduser found"
   fi
-  if [ "$DRY" = 0 ]; then mkdir -p "$ETC_DIR"; printf '%s\n' "$RUN_USER" > "$ETC_DIR/.created-user"; fi
+  if [ "$DRY" = 0 ]; then mkdir -p "$ETC_DIR"; printf '%s\n' "$RUN_USER" >> "$ETC_DIR/.created-user"; fi
 }
 
 # The agent's files. Host: /opt/rechner-agent, owned by the service account (the agent replaces its own file on an update). Desktop: owned by the user, same reason.
@@ -495,6 +508,13 @@ install_files() {
     act "create $APP_DIR (owned by $RUN_USER: the agent replaces its own file when you update it in the app)" as_user mkdir -p "$APP_DIR"
     act "create the state and upload folders of $RUN_USER (log, ~/julos-uploads)" as_user mkdir -p "$RUN_HOME/julos-uploads" "$RUN_HOME/.local/state/rechner"
   else
+    # /var/lib/NAME is the agent's home. Its owner is only set (and its mode) when it is new or when this script made the account; a folder that belongs to someone else stays as it is
+    HOME_OURS=0
+    if [ ! -e "$RUN_HOME" ] || created_by_us "$RUN_USER"; then HOME_OURS=1
+    elif [ "$(stat -c %U "$RUN_HOME" 2>/dev/null || echo x)" != "$RUN_USER" ]; then
+      msg="$RUN_HOME exists and is not owned by $RUN_USER, and this script did not create that account: it does not change the owner of a folder it did not make. Fix it by hand or name another --user"
+      if [ "$DRY" = 1 ]; then warn "$msg"; else die "$msg"; fi
+    fi
     act "create $APP_DIR (owned by $RUN_USER: the agent replaces its own file when you update it in the app)" mkdir -p "$APP_DIR"
     act "create $RUN_HOME (token, log; only $RUN_USER)" mkdir -p "$RUN_HOME"
   fi
@@ -531,8 +551,7 @@ install_files() {
   if [ "$MODE" = desktop ]; then
     as_user chmod 0700 "$RUN_HOME/.local/state/rechner" 2>/dev/null || true
   else
-    own_dir "$RUN_HOME"
-    chmod 0750 "$RUN_HOME"
+    if [ "$HOME_OURS" = 1 ]; then own_dir "$RUN_HOME"; chmod 0750 "$RUN_HOME"; fi
   fi
 }
 

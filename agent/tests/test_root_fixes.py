@@ -457,5 +457,59 @@ class HelperUnitTests(unittest.TestCase):
         self.assertNotIn("$PYTHON", SCRIPT_TEXT.split("helper_service_unit_text() {")[1].split("\n}\n")[0])
 
 
+def dry(*args, path_prefix=None):
+    env = dict(os.environ, RECHNER_INSTALL_FAKE_DESKTOP="0")
+    if path_prefix:
+        env["PATH"] = path_prefix + os.pathsep + env["PATH"]
+    with tempfile.TemporaryDirectory() as cwd:
+        env["RECHNER_INSTALL_FAKE_HOME"] = os.path.join(cwd, "home")
+        p = subprocess.run(["sh", SCRIPT, "--dry-run", *args], capture_output=True, text=True, cwd=cwd, timeout=60, env=env)
+        return p.returncode, p.stdout, p.stderr
+
+
+class UserAccountTests(TmpCase):                      # D11
+    def test_root_is_refused_as_the_user_in_every_form(self):
+        for kind in ("--host", "--desktop"):
+            rc, out, err = dry(kind, "--user", "root", "--server", "https://julos.example.org", "--code", "ABCDE-FGHIJ")
+            self.assertNotEqual(rc, 0, kind)
+            self.assertIn("never runs as root", err)
+        fake = self.p("bin")
+        os.makedirs(fake)
+        with open(os.path.join(fake, "id"), "w") as f:
+            f.write('#!/bin/sh\nif [ "$1" = -u ] && [ "$2" = fakeroot ]; then echo 0; else exec /usr/bin/id "$@"; fi\n')
+        os.chmod(os.path.join(fake, "id"), 0o755)
+        rc, out, err = dry("--host", "--user", "fakeroot", "--server", "https://julos.example.org", path_prefix=fake)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("user id 0", err)
+        rc, out, err = dry("--host", "--user", "jagent", "--server", "https://julos.example.org")
+        self.assertEqual(rc, 0, err)
+
+    def test_created_by_us_needs_the_name_on_a_line_of_its_own(self):
+        etc = self.p("etc")
+        os.makedirs(etc)
+        fn = shell_function("created_by_us")
+        check = lambda name: sh('ETC_DIR="%s"\n%s\ncreated_by_us "%s"' % (etc, fn, name))[0] == 0      # noqa: E731
+        self.assertFalse(check("rechner-agent"))                                            # keine Datei
+        with open(os.path.join(etc, ".created-user"), "w") as f:
+            f.write("rechner-agent\nother\n")
+        self.assertTrue(check("rechner-agent"))
+        self.assertTrue(check("other"))
+        self.assertFalse(check("rechner"))                                                  # kein Teilstring
+        self.assertFalse(check("www-data"))
+
+    def test_uninstall_leaves_the_folder_of_an_account_the_script_did_not_make(self):
+        rc, out, err = dry("--host", "--uninstall", "--user", "dpkg")                         # /var/lib/dpkg gibt es, ein .created-user mit diesem Namen nicht
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("remove /var/lib/dpkg (", out)
+        self.assertNotIn("userdel", out)
+        self.assertIn("/var/lib/dpkg stays", out)
+        self.assertIn("only the agent's own token and log go", out)
+
+    def test_the_installer_never_chowns_a_folder_it_did_not_make(self):
+        body = SCRIPT_TEXT.split("install_files() {")[1].split("\ninstall_permissions() {")[0]
+        self.assertIn('if [ "$HOME_OURS" = 1 ]; then own_dir "$RUN_HOME"', body)
+        self.assertNotIn("chown -R", body)
+
+
 if __name__ == "__main__":
     unittest.main()
