@@ -282,5 +282,55 @@ class OldFlagsTests(unittest.TestCase):
             self.assertEqual(agent.permissions(), {"logs"})
 
 
+class UpdateBusyTests(unittest.TestCase):
+    """C9: eine Aktualisierung beginnt nicht, solange eine Schreib-Aktion laeuft (der Neustart wuerde sie beenden)."""
+
+    class Jobs:
+        def snapshot(self):
+            return [{"state": "running", "job": "a" * 32, "action": "updates.install"}]
+
+    def setUp(self):
+        self.lock = threading.Lock()
+        self.replies, self.applied, self.restarted = [], [], []
+        self.link = agent.Link({"server": "http://127.0.0.1:1", "token": "jat_x", "allow_http": True}, handler=agent.host_api, restart=lambda: self.restarted.append(self.lock.locked()), transfers=False)
+        self.link.reply = lambda id, status, body: self.replies.append((id, status, body))
+        for m in (mock.patch.object(agent, "WRITE_LOCK", self.lock), mock.patch.object(agent, "job_store", lambda: self.Jobs()),
+                  mock.patch.object(agent, "apply_update", lambda *a, **k: (self.applied.append(1), ("9.9.9", True))[1]), mock.patch.object(agent.time, "sleep", lambda s: None)):
+            m.start()
+            self.addCleanup(m.stop)
+
+    def test_while_an_action_runs_the_update_is_refused_with_busy_and_nothing_is_replaced(self):
+        self.lock.acquire()
+        self.link.do_update(5, {"path": "/x"})
+        self.assertEqual(self.replies, [(5, 409, {"error": "busy", "job": "a" * 32, "action": "updates.install"})])
+        self.assertEqual((self.applied, self.restarted), ([], []))
+        self.assertTrue(self.lock.locked())                      # die Sperre der Aktion bleibt unberuehrt
+        self.assertTrue(self.link.updating.acquire(blocking=False))          # und die Aktualisierungs-Sperre ist wieder frei
+        self.link.updating.release()
+
+    def test_when_idle_the_update_runs_holds_the_lock_until_the_restart_and_frees_it_after(self):
+        self.link.do_update(6, {"path": "/x"})
+        self.assertEqual(self.replies, [(6, 200, {"ok": True, "version": "9.9.9", "restarting": True})])
+        self.assertEqual((self.applied, self.restarted), ([1], [True]))           # beim Neustart war die Sperre noch gehalten
+        self.assertFalse(self.lock.locked())
+
+    def test_an_action_cannot_start_during_the_update(self):
+        seen = []
+        orig = agent.apply_update
+        with mock.patch.object(agent, "apply_update", lambda *a, **k: (seen.append(self.lock.acquire(blocking=False)), orig(*a, **k))[1]):
+            self.link.do_update(7, {"path": "/x"})
+        self.assertEqual(seen, [False])
+
+    def test_a_refused_or_failed_update_frees_the_lock(self):
+        with mock.patch.object(agent, "apply_update", side_effect=agent.UpdateError(409, "alt")):
+            self.link.do_update(8, {"path": "/x"})
+        self.assertEqual(self.replies[-1][1], 409)
+        with mock.patch.object(agent, "apply_update", side_effect=OSError(13, "no")):
+            self.link.do_update(9, {"path": "/x"})
+        self.assertEqual(self.replies[-1][1], 500)
+        self.assertFalse(self.lock.locked())
+        self.assertTrue(self.link.updating.acquire(blocking=False))
+
+
 if __name__ == "__main__":
     unittest.main()

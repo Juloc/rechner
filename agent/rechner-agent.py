@@ -2375,8 +2375,7 @@ def perform(action, body, emit=None):
     if jobs.has(job):
         return err(409, "duplicate_job")                               # ein Auftrag laeuft nur einmal (Wiederholung einer Anfrage tut nichts)
     if not WRITE_LOCK.acquire(blocking=False):
-        running = next((j for j in jobs.snapshot() if j.get("state") == "running"), {})
-        return err(409, "busy", job=running.get("job"), action=running.get("action"))
+        return busy_error(jobs)
     release = True
     try:
         jobs.start(job, action, target_label(action, body))
@@ -2397,6 +2396,12 @@ def perform(action, body, emit=None):
             WRITE_LOCK.release()
         else:
             threading.Timer(120, WRITE_LOCK.release).start()
+
+
+def busy_error(jobs=None):
+    """409 busy: eine andere Schreib-Aktion (oder eine Aktualisierung) laeuft; wenn ein Auftrag laeuft, mit seiner Nummer und Art."""
+    running = next((j for j in (jobs or job_store()).snapshot() if j.get("state") == "running"), {})
+    return err(409, "busy", job=running.get("job"), action=running.get("action"))
 
 
 def public_jobs():
@@ -3338,6 +3343,9 @@ class Link:
     def do_update(self, id, m):
         if not self.updating.acquire(blocking=False):
             return self.reply(id, 409, {"error": "Eine Aktualisierung laeuft schon"})
+        if not WRITE_LOCK.acquire(blocking=False):           # laeuft eine Schreib-Aktion (apt, Neustart ...), wuerde der Neustart sie mitten im Lauf beenden: erst nach ihr
+            self.updating.release()
+            return self.reply(id, *busy_error())
         try:
             try:
                 version, replaced = apply_update(self.cfg["server"], m, allow_http=bool(self.cfg.get("allow_http")))
@@ -3351,13 +3359,14 @@ class Link:
                 return self.reply(id, 200, {"ok": True, "version": version, "restarting": False})
             self.log("Aktualisiert auf %s, starte neu" % version)
             self.reply(id, 200, {"ok": True, "version": version, "restarting": True})
+            time.sleep(0.5)                                  # die Antwort soll den Server noch erreichen; die Sperre bleibt bis zum Neustart (keine Aktion beginnt dazwischen)
+            if self.restart:
+                self.restart()
+            else:
+                GLib.idle_add(restart_agent)
         finally:
+            WRITE_LOCK.release()
             self.updating.release()
-        time.sleep(0.5)                                      # die Antwort soll den Server noch erreichen
-        if self.restart:
-            self.restart()
-        else:
-            GLib.idle_add(restart_agent)
 
     # ---- Bild aus der Zwischenablage zum Server
     def do_pull(self, id, limit):
