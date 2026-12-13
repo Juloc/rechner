@@ -3284,8 +3284,12 @@ class Link:
         elif t == "update" and isinstance(id, int):
             self.background(id, lambda: self.do_update(id, m))
         elif t == "pull" and isinstance(id, int):
+            try:
+                limit = int(m.get("max") or MAX_IMAGE)       # vor dem Vormerken: ein Fehler hier laesst keine Nummer zurueck
+            except (ValueError, TypeError, OverflowError):
+                return self.reply(id, 400, {"error": "max ungueltig"})
             self.pulls.add(id)
-            if not self.background(id, lambda: self.do_pull(id, int(m.get("max") or MAX_IMAGE))):
+            if not self.background(id, lambda: self.do_pull(id, limit)):
                 self.pulls.discard(id)
         elif t == "cancel" and isinstance(id, int):
             if self.put and self.put["id"] == id:

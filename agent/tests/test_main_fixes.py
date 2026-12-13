@@ -530,5 +530,27 @@ class UnitHelperTests(unittest.TestCase):
         self.assertEqual(calls, [{"verb": "service", "op": "start", "unit": "a.service"}, {"verb": "journal", "unit": "a.service", "lines": 50}])
 
 
+class PullStartTests(unittest.TestCase):
+    """Ein Abruf mit unbrauchbarem max laesst keine Nummer in pulls zurueck (die Umwandlung kommt vor dem Vormerken)."""
+
+    def test_a_bad_max_is_a_400_and_leaves_nothing(self):
+        link = agent.Link({"server": "http://127.0.0.1:1", "token": "jat_x"}, handler=agent.api, transfers=True)
+        replies = []
+        link.reply = lambda id, status, body: replies.append((id, status))
+        with mock.patch.object(link, "background", side_effect=AssertionError("background")):
+            for n, bad in enumerate(("x", [1], {"a": 1}, 1e999, "1.5")):
+                link.on_text({"t": "pull", "id": n, "max": bad})
+        self.assertEqual(replies, [(n, 400) for n in range(5)])
+        self.assertEqual(link.pulls, set())
+
+    def test_a_good_max_is_passed_on(self):
+        link = agent.Link({"server": "http://127.0.0.1:1", "token": "jat_x"}, handler=agent.api, transfers=True)
+        got = []
+        link.background = lambda id, fn: (got.append(id), True)[1]
+        link.on_text({"t": "pull", "id": 3, "max": 1000})
+        link.on_text({"t": "pull", "id": 4})
+        self.assertEqual((got, link.pulls), ([3, 4], {3, 4}))
+
+
 if __name__ == "__main__":
     unittest.main()
