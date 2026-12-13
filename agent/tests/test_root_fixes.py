@@ -4,6 +4,8 @@ ausgefuehrt; der Helfer bekommt Wegwerf-/proc und Wegwerf-Wurzel.
 """
 import os
 import re
+import contextlib
+import importlib.util
 import io
 import json
 import shutil
@@ -13,6 +15,7 @@ import sys
 import subprocess
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -652,6 +655,98 @@ class PermissionsFileAndDownloadTests(TmpCase):       # D14, D15
         rc, err, dest = self.wget_case(2097152)
         self.assertEqual(rc, 0, err)
         self.assertEqual(os.path.getsize(dest), 2097152)
+
+
+class ClipScanTests(TmpCase):                         # D16: rechner-clip.py mit einem Platzhalter fuer gi (ohne Anzeige, ohne GTK)
+    def setUp(self):
+        super().setUp()
+        repo = types.ModuleType("gi.repository")
+        for name in ("Gtk", "Gdk", "GdkPixbuf", "GLib"):
+            setattr(repo, name, mock.MagicMock(name=name))
+        gi = types.ModuleType("gi")
+        gi.require_version = lambda *a: None
+        gi.repository = repo
+        patches = [mock.patch.dict(sys.modules, {"gi": gi, "gi.repository": repo}), mock.patch.dict(os.environ, {"HOME": self.tmp}), mock.patch("ctypes.CDLL", mock.MagicMock())]
+        for m in patches:
+            m.start()
+            self.addCleanup(m.stop)
+        spec = importlib.util.spec_from_file_location("rechner_clip_under_test", os.path.join(ROOT, "rechner-clip.py"))
+        self.clip = importlib.util.module_from_spec(spec)
+        with contextlib.redirect_stdout(io.StringIO()):
+            spec.loader.exec_module(self.clip)
+        self.repo = repo
+        self.clip.print = lambda *a, **k: None            # kein Rauschen im Testlauf
+
+    def test_the_timer_is_started_once_and_scan_always_asks_for_the_next_round(self):
+        self.repo.GLib.timeout_add.assert_called_once_with(300, self.clip.scan)
+        for broken in ("scan_images", "scan_files", "scan_pull"):
+            with mock.patch.object(self.clip, broken, side_effect=RuntimeError("boom")):
+                self.assertIs(self.clip.scan(), True, broken)
+        for broken in ("scan_images", "scan_files", "scan_pull"):                          # und eine kaputte Suche haelt die anderen nicht auf
+            names = ("scan_images", "scan_files", "scan_pull")
+            mocks = {n: mock.patch.object(self.clip, n) for n in names}
+            started = {n: m.start() for n, m in mocks.items()}
+            try:
+                started[broken].side_effect = OSError("x")
+                self.clip.scan()
+                for n in names:
+                    started[n].assert_called_once_with()
+            finally:
+                for m in mocks.values():
+                    m.stop()
+
+    def test_an_entry_that_vanishes_does_not_stop_the_others(self):
+        up = self.clip.UP
+        for n in ("a.png", "b.png", "c.png"):
+            with open(os.path.join(up, n), "wb") as f:
+                f.write(b"x")
+        real = os.path.getmtime
+        def mtime(path):                                   # noqa: E306
+            if str(path).endswith("a.png"):
+                raise FileNotFoundError(path)              # weg zwischen Auflisten und Lesen
+            return real(path)
+        self.repo.GdkPixbuf.Pixbuf.new_from_file.side_effect = lambda f: mock.MagicMock(get_width=lambda: 1, get_height=lambda: 1)
+        with mock.patch("os.path.getmtime", mtime):
+            self.assertIs(self.clip.scan(), True)
+        self.assertTrue(os.path.exists(os.path.join(up, "b.png.ok")))
+        self.assertTrue(os.path.exists(os.path.join(up, "c.png.ok")))
+        self.assertFalse(os.path.exists(os.path.join(up, "a.png.ok")))
+
+    def test_files_and_pull_entries_that_vanish_are_skipped(self):
+        d1, d2 = os.path.join(self.clip.FILES, "id1"), os.path.join(self.clip.FILES, "id2")
+        for d in (d1, d2):
+            os.makedirs(d)
+            with open(os.path.join(d, "f.txt"), "w") as f:
+                f.write("x")
+        for n in ("1.req", "2.req"):
+            with open(os.path.join(self.clip.PULL, n), "w") as f:
+                f.write("")
+        real = os.path.getmtime
+        def mtime(path):                                   # noqa: E306
+            if str(path).endswith(("id1", "1.req")):
+                raise PermissionError(path)
+            return real(path)
+        self.clip.clip.wait_for_image.return_value = None
+        with mock.patch("os.path.getmtime", mtime):
+            self.assertIs(self.clip.scan(), True)
+        self.assertTrue(os.path.exists(os.path.join(d2, ".ok")))
+        self.assertTrue(os.path.exists(os.path.join(self.clip.PULL, "2.none")))
+        self.assertFalse(os.path.exists(os.path.join(d1, ".ok")))
+
+    def test_an_error_file_that_cannot_be_written_does_not_end_the_round(self):
+        self.repo.GdkPixbuf.Pixbuf.new_from_file.side_effect = RuntimeError("kein Bild")
+        with open(os.path.join(self.clip.UP, "bad.png"), "wb") as f:
+            f.write(b"x")
+        with open(os.path.join(self.clip.UP, "good.png"), "wb") as f:
+            f.write(b"x")
+        real_open = open
+        def deny(path, *a, **k):                           # noqa: E306
+            if str(path).endswith(".err"):
+                raise PermissionError(path)
+            return real_open(path, *a, **k)
+        with mock.patch("builtins.open", deny):
+            self.assertIs(self.clip.scan(), True)
+        self.clip.write_err(os.path.join(self.tmp, "nowhere", "x.err"), "grund")           # kein Ordner: kein Absturz
 
 
 if __name__ == "__main__":
