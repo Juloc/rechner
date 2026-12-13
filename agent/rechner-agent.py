@@ -2784,19 +2784,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def body(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > 8192:
-            return {}
+        """Der JSON-Rumpf einer Anfrage (ein Objekt, bei kaputtem JSON {}). Gibt (Status, Rumpf): Status 200, oder 400 (Laenge fehlerhaft oder negativ) / 413 (ueber 8192 Byte), dann ohne Rumpf."""
         try:
-            return json.loads(self.rfile.read(n) or b"{}")
+            n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
-            return {}
+            return 400, None
+        if n < 0:
+            return 400, None
+        if n > 8192:
+            return 413, None
+        try:
+            return 200, json.loads(self.rfile.read(n) or b"{}")
+        except (ValueError, RecursionError):
+            return 200, {}
 
     def do_GET(self):
         self.reply(*api("GET", self.path, {}))
 
     def do_POST(self):
-        self.reply(*api("POST", self.path, self.body()))
+        status, body = self.body()
+        if status != 200:
+            return self.reply(status, {"error": "ungueltig" if status == 400 else "zu gross"})
+        self.reply(*api("POST", self.path, body))
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):

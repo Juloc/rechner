@@ -1,5 +1,6 @@
 """Tests fuer die Korrekturen im Hauptteil des Agenten (rechner-agent.py, C1 bis C14 der Pruefung vom 13.12.2026).
 Kein Netz, kein echtes Signal, kein Paket: Sockets, Signale und Dateien sind ersetzt oder Wegwerfordner."""
+import io
 import json
 import os
 import shutil
@@ -413,6 +414,55 @@ class CancelTests(unittest.TestCase):
         self.assertEqual((link.pulls, link.replies[-1][:2]), (set(), (13, 429)))
         link.on_text({"t": "cancel", "id": 13})
         self.assertEqual(link.cancelled, set())
+
+
+class LocalSocketBodyTests(unittest.TestCase):
+    """C12: die Laenge des Rumpfs am lokalen Socket wird im try gelesen; negativ, unlesbar oder ueber 8192 Byte wird abgelehnt."""
+
+    def handler(self, length, raw=b"", method="POST"):
+        h = object.__new__(agent.Handler)
+        h.headers = {} if length is None else {"Content-Length": length}
+        h.rfile = io.BytesIO(raw)
+        h.path = "/v1/mode"
+        h.replies = []
+        h.reply = lambda code, obj: h.replies.append((code, obj))
+        return h
+
+    def post(self, length, raw=b""):
+        h = self.handler(length, raw)
+        with mock.patch.object(agent, "api", lambda m, p, b: (200, {"body": b})) as api:
+            h.do_POST()
+        return h, api
+
+    def test_a_good_body_reaches_the_api(self):
+        h, _ = self.post("13", b'{"mode":"a"}\n')
+        self.assertEqual(h.replies, [(200, {"body": {"mode": "a"}})])
+
+    def test_no_length_means_an_empty_body_and_broken_json_too(self):
+        self.assertEqual(self.post(None)[0].replies, [(200, {"body": {}})])
+        self.assertEqual(self.post("3", b"{x}")[0].replies, [(200, {"body": {}})])
+        self.assertEqual(self.post("20000", b"")[0].replies[0][0], 413)
+
+    def test_a_length_that_is_not_a_number_or_negative_is_a_400_and_nothing_reaches_the_api(self):
+        for length in ("abc", "-1", "-99999", "1e3", "0x10", "12 34"):
+            h = self.handler(length, b"{}")
+            with mock.patch.object(agent, "api", side_effect=AssertionError("api")):
+                h.do_POST()
+            self.assertEqual(h.replies, [(400, {"error": "ungueltig"})], length)
+
+    def test_over_8192_is_refused_without_reading_and_8192_is_still_taken(self):
+        h = self.handler("8193", b"x" * 9000)
+        with mock.patch.object(agent, "api", side_effect=AssertionError("api")):
+            h.do_POST()
+        self.assertEqual(h.replies, [(413, {"error": "zu gross"})])
+        self.assertEqual(h.rfile.tell(), 0)
+        body = b'{"a":"' + b"x" * (8192 - 8) + b'"}'
+        self.assertEqual(len(body), 8192)
+        self.assertEqual(self.post("8192", body)[0].replies[0][0], 200)
+
+    def test_deeply_nested_json_is_an_empty_body_not_a_crash(self):
+        raw = b"[" * 100000
+        self.assertEqual(self.post("8192", raw[:8192])[0].replies, [(200, {"body": {}})])
 
 
 if __name__ == "__main__":
