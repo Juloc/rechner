@@ -38,7 +38,8 @@
 #   --no-start         install, but do not start the agent
 #   --uninstall        stop and remove the agent, its files, configuration and token, the root helper and (host) the user if this script created it
 #   --help
-# Re-running is safe and updates an existing installation without a new code: present users, files and units are left alone unless they differ; a token stays.
+# Re-running is safe and updates an existing installation without a new code: present users, files and units are left alone unless they differ; a token stays. What an earlier
+# run set is read back and kept: the words of /etc/rechner-agent/permissions, the service account, the Docker group and --allow-http of the unit. A re-run only ever adds.
 # Without systemd the files are installed and the command to start the agent by hand is printed.
 # POSIX sh; checked with "shellcheck -s sh".
 
@@ -117,6 +118,11 @@ if [ -n "$USER_OPT" ]; then
   [ "$(id -u "$USER_OPT" 2>/dev/null || echo x)" != 0 ] || die "--user $USER_OPT has user id 0, which is root: the agent never runs as root"
 fi
 
+# RECHNER_INSTALL_FAKE_ETC / RECHNER_INSTALL_FAKE_UNIT_FILE: tests only, and only in a dry run (nothing is written): another folder for what an earlier run installed
+ETC_TRUST=1
+if [ "$DRY" = 1 ] && [ -n "${RECHNER_INSTALL_FAKE_ETC:-}" ]; then ETC_DIR=$RECHNER_INSTALL_FAKE_ETC; ETC_TRUST=0; fi
+if [ "$DRY" = 1 ] && [ -n "${RECHNER_INSTALL_FAKE_UNIT_FILE:-}" ]; then UNIT_FILE=$RECHNER_INSTALL_FAKE_UNIT_FILE; fi
+
 # ----------------------------------------------------------------------------------------------- the earlier installation (julos-agent)
 # This agent used to be the JulOS agent. An installation of that one is moved over: its token and its permission words are carried over (never fewer than before),
 # the old service, autostart entry and root helper are stopped and switched off, the old files stay (they are listed at the end so you can delete them).
@@ -135,27 +141,31 @@ LEGACY_HELPER_SERVICE_FILE=/etc/systemd/system/julos-agent-helper@.service
 LEGACY_HOST=0
 if [ -e "$LEGACY_UNIT_FILE" ] || [ -d "$LEGACY_APP" ] || [ -d "$LEGACY_HOME/.config/julos" ] || { [ "$DRY" = 1 ] && [ "${RECHNER_INSTALL_FAKE_LEGACY_HOST:-}" = 1 ]; }; then LEGACY_HOST=1; fi
 
-# The words of the old permission file: only when root owns the file and its folder and nobody else can write them (a file that anyone could have changed is not trusted:
-# then nothing is carried over, which is the safe side); only known words
-LEGACY_WORDS=""
-legacy_words_read() {
-  f=$LEGACY_ETC/permissions
+# words_in_file FILE DIR TRUST WHAT: the known words of a permission file on stdout (space separated, each once). Only when root owns the file and its folder and nobody
+# else can write them (a file that anyone could have changed is not trusted: then nothing is carried over, which is the safe side); only the first word of a line (a
+# "wol NAME MAC" line gives wol, never its name)
+words_in_file() {
+  f=$1 d=$2 trust=$3 what=$4
   [ -f "$f" ] || return 0
-  if [ "$LEGACY_TRUST" = 1 ]; then
-    if [ "$(stat -c %u "$f" 2>/dev/null || echo x)" != 0 ] || [ "$(stat -c %u "$LEGACY_ETC" 2>/dev/null || echo x)" != 0 ]; then
-      warn "$f is not owned by root: its words are NOT carried over (set the words again with --allow)"; return 0
+  if [ "$trust" = 1 ]; then
+    if [ "$(stat -c %u "$f" 2>/dev/null || echo x)" != 0 ] || [ "$(stat -c %u "$d" 2>/dev/null || echo x)" != 0 ]; then
+      warn "$f is not owned by root: its words are NOT carried over ($what)"; return 0
     fi
-    for m in "$(stat -c %a "$f")" "$(stat -c %a "$LEGACY_ETC")"; do
-      case "$m" in *[2367]|*[2367]?) warn "$f or its folder can be written by others: its words are NOT carried over (set the words again with --allow)"; return 0 ;; *) ;; esac
+    for m in "$(stat -c %a "$f")" "$(stat -c %a "$d")"; do
+      case "$m" in *[2367]|*[2367]?) warn "$f or its folder can be written by others: its words are NOT carried over ($what)"; return 0 ;; *) ;; esac
     done
   fi
-  for w in $(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]].*//' "$f"); do          # only the first word of a line (a "wol NAME MAC" line gives wol, never its name)
-    case " $KNOWN_WORDS " in *" $w "*) case " $LEGACY_WORDS " in *" $w "*) ;; *) LEGACY_WORDS="$LEGACY_WORDS $w" ;; esac ;; *) ;; esac
+  found=""
+  for w in $(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]].*//' "$f"); do
+    case " $KNOWN_WORDS " in *" $w "*) case " $found " in *" $w "*) ;; *) found="$found $w" ;; esac ;; *) ;; esac
   done
-  LEGACY_WORDS=${LEGACY_WORDS# }
+  printf '%s' "${found# }"
 }
-legacy_words_read
-ALLOW_WORDS="$ALLOW_WORDS $LEGACY_WORDS"
+# The words of the old permission file (julos-agent)
+LEGACY_WORDS=$(words_in_file "$LEGACY_ETC/permissions" "$LEGACY_ETC" "$LEGACY_TRUST" "set the words again with --allow")
+# The words an earlier run of this script left in the permission file: a re-run keeps them (it only ever adds; to take a word away edit the file as root)
+INSTALLED_WORDS=$(words_in_file "$ETC_DIR/permissions" "$ETC_DIR" "$ETC_TRUST" "set the words again with --allow")
+ALLOW_WORDS="$ALLOW_WORDS $LEGACY_WORDS $INSTALLED_WORDS"
 
 # The allowed words: only known ones, each once
 WORDS=""
@@ -166,6 +176,21 @@ for w in $ALLOW_WORDS; do
   esac
 done
 WORDS=${WORDS# }
+# What an earlier run put in the host unit: a re-run keeps the service account, the Docker group and --allow-http (it only ever adds)
+UNIT_DOCKER=0 UNIT_HTTP=0
+if [ -f "$UNIT_FILE" ]; then
+  grep -Eq '^SupplementaryGroups=docker' "$UNIT_FILE" && UNIT_DOCKER=1
+  grep -Eq '^ExecStart=.* --allow-http( |$)' "$UNIT_FILE" && UNIT_HTTP=1
+fi
+# host_user: the service account: --user, else the one of the installed unit (a user name that is plain and is not root), else the default
+host_user() {
+  if [ -n "$USER_OPT" ]; then printf '%s' "$USER_OPT"; return 0; fi
+  u=""
+  if [ -f "$UNIT_FILE" ]; then u=$(sed -n 's/^User=//p' "$UNIT_FILE" | head -n 1); fi
+  case "$u" in ''|*[!A-Za-z0-9._-]*|-*|.*|root) u="" ;; *) ;; esac
+  if [ -n "$u" ] && [ "$(id -u "$u" 2>/dev/null || echo x)" = 0 ]; then u=""; fi
+  printf '%s' "${u:-rechner-agent}"
+}
 has_word() { case " $WORDS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 # What needs root: apt, systemctl, journalctl, reboot, files as root. Docker goes through the socket the agent already reads.
 NEED_HELPER=0
@@ -274,13 +299,14 @@ if [ "$MODE" = desktop ]; then
   [ -n "$APP_DIR" ] || APP_DIR=$DESK_HOME/.local/share/rechner
   CONFIG_FILE=$DESK_HOME/.config/rechner/agent.json
 else
-  RUN_USER=${USER_OPT:-rechner-agent}
+  RUN_USER=$(host_user)
   RUN_HOME=/var/lib/$RUN_USER
   RUN_GROUP=$RUN_USER
   APP_DIR=$HOST_APP_DIR
   CONFIG_FILE=$RUN_HOME/.config/rechner/agent.json
   # an old service that could read the Docker socket keeps that (the same state as before, nothing more)
   if [ "$UNINSTALL" = 0 ] && [ -f "$LEGACY_UNIT_FILE" ] && grep -Eq '^SupplementaryGroups=docker' "$LEGACY_UNIT_FILE"; then DOCKER_GROUP=1; fi
+  if [ "$UNINSTALL" = 0 ] && [ "$UNIT_DOCKER" = 1 ]; then DOCKER_GROUP=1; fi        # the installed unit had it: it stays
   if [ "$UNINSTALL" = 0 ] && [ -n "$DESK_CONFIG_DIR" ] && [ "$DESK_EXISTS" = 1 ] && [ "$FORCE_MODE" = host ]; then
     warn "a desktop agent is installed for $DESK_USER as well: one machine, one agent. Remove one of them (--desktop --uninstall)"
   fi
@@ -389,7 +415,7 @@ if [ "$UNINSTALL" = 1 ]; then
   fi
   if [ "$FORCE_MODE" = host ] || { [ -z "$FORCE_MODE" ] && { [ "$HOST_EXISTS" = 1 ] || [ "$did" = 0 ]; }; }; then
     if [ "$DRY" = 0 ] && [ "$IS_ROOT" = 0 ]; then die "needs root: run it with sudo (or add --dry-run to only look)"; fi
-    RUN_USER=${USER_OPT:-rechner-agent}
+    RUN_USER=$(host_user)
     RUN_GROUP=$RUN_USER RUN_HOME=/var/lib/$RUN_USER
     uninstall_host
   fi
@@ -601,7 +627,7 @@ PERMS
   chmod 0644 "$ETC_DIR/permissions"
   ensure_final_newline "$ETC_DIR/permissions"
   for w in $WORDS; do
-    if ! grep -Eq "^[[:space:]]*${w}[[:space:]]*(#.*)?\$" "$ETC_DIR/permissions"; then printf '%s\n' "$w" >> "$ETC_DIR/permissions"; fi
+    if ! grep -Eq "^[[:space:]]*${w}([[:space:]#].*)?\$" "$ETC_DIR/permissions"; then printf '%s\n' "$w" >> "$ETC_DIR/permissions"; fi
   done
 }
 
@@ -715,7 +741,7 @@ unit_text() {
   groups=""
   if [ "$DOCKER_GROUP" = 1 ]; then groups="SupplementaryGroups=docker"; fi
   flags=""
-  [ "$ALLOW_HTTP" = 0 ] || flags=" --allow-http"
+  if [ "$ALLOW_HTTP" = 1 ] || [ "$UNIT_HTTP" = 1 ]; then flags=" --allow-http"; fi        # this run's flag, or the one the installed unit had (the server address check stays this run's)
   cat <<UNIT
 [Unit]
 Description=Rechner host agent (reports system values and updates to your server)

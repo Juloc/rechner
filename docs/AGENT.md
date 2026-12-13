@@ -20,7 +20,7 @@ the shared folder `~/julos-uploads` (socket and clipboard exchange with a server
 The helper runs with `/usr/bin/python3 -I` and answers only the user id of the agent's account (`--agent-uid N` in its unit, checked on the socket with `SO_PEERCRED`; a unit without it answers nobody), on top of the socket's own rights.
 The word `services` never reaches the agent's own units (`rechner-agent*`, for any operation) and does not stand for power: `systemd-reboot`, `-poweroff`, `-halt`, `-kexec` and `-soft-reboot` need the word `reboot`.
 The root helper (`/usr/local/libexec/rechner-agent/rechner-agent-helper.py`, socket `/run/rechner-agent-helper.sock`) is installed only when a word that needs root is set, and re-reads the file at every request.
-The installer only adds words (`--allow a,b`); it never removes one. Updates sent through the link replace only `rechner-agent.py` and never switch a word on.
+The installer only adds words (`--allow a,b`); it never removes one. A re-run reads back what an earlier run set (the words of the file, the service account, the Docker group and `--allow-http` of the unit) and keeps it, so a re-run to update the helper never undoes a choice; it only ever adds (to take a word away, edit the file as root). Updates sent through the link replace only `rechner-agent.py` and never switch a word on.
 
 ## Paths and names
 | What | Host | Desktop |
@@ -41,6 +41,9 @@ Run `install-agent.sh` on a machine that has the JulOS agent; no new code is nee
 - Old service: `julos-agent.service` and `julos-agent-helper.socket` are stopped and disabled, their unit files and the old helper folder removed; on a desktop the old agent is stopped, `julos-agent.desktop`, `julos-clip.desktop` and a user unit are removed.
 - Left behind (listed at the end): `/etc/julos-agent`, `/opt/julos-agent`, `/var/lib/julos-agent`, the user `julos-agent`; on a desktop `~/.local/share/julos` and `~/.config/julos`. Delete them when you are happy.
 - `--dry-run` shows every step. Not covered by tests: the real run (needs root and systemd).
+
+## Security fixes of the root side (agent 0.16.x)
+The installer writes and installs in the user's folder only as that user (a planted link is replaced, never followed by root), refuses root as `--user`, changes the owner of `/var/lib/NAME` and removes it only for an account it created itself, runs the helper as `/usr/bin/python3 -I --agent-uid N`, adds a newline before a new permission word and checks the size of a wget download. The root helper checks the process verb through a pidfd, refuses the agent's own units and the power units without the word `reboot`, reads program output with a deadline, drops a client that stops reading, checks that an opened folder is the checked one, never keeps setuid or setgid on a replaced file, reads only regular files (through `O_PATH`), and never takes a nested request line as a crash. The clipboard helper keeps scanning when an entry vanishes. Tests: `agent/tests/test_root_fixes.py`.
 
 ## Reading what the machine runs (0.14.0)
 - `GET /v1/host/processes`: `{processes:[{pid, ppid, name, user, state, cpu, rss, threads, start, nice, cmd}], count, truncated, windowMs}` from `/proc`. `cpu` is percent of one core over a short window of two readings (about 0.4 s); `rss` in bytes; `start` is seconds since the epoch; `cmd` is capped at 200 characters; at most 800 processes (the busiest by CPU, then by memory). Read only: no permission word. Ending or re-prioritising a process is a separate action behind the word `processes`, see below.

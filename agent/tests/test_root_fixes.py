@@ -760,5 +760,98 @@ class DeepJsonTests(unittest.TestCase):               # D17
             self.assertEqual(ran, [])
 
 
+class RerunKeepsEarlierChoicesTests(TmpCase):         # D18
+    SERVER = "https://julos.example.org"
+
+    def setUp(self):
+        super().setUp()
+        self.etc = self.p("etc")
+        os.makedirs(self.etc)
+        self.unit = self.p("rechner-agent.service")
+
+    def words(self, text):
+        with open(os.path.join(self.etc, "permissions"), "w") as f:
+            f.write(text)
+
+    def write_unit(self, user="jagent", docker=True, http=True):
+        with open(self.unit, "w") as f:
+            f.write("[Service]\nUser=%s\n%sExecStart=/usr/bin/python3 /opt/rechner-agent/rechner-agent.py --host%s\n" % (user, "SupplementaryGroups=docker\n" if docker else "", " --allow-http" if http else ""))
+
+    def rerun(self, *args):
+        env = dict(os.environ, RECHNER_INSTALL_FAKE_DESKTOP="0", RECHNER_INSTALL_FAKE_ETC=self.etc, RECHNER_INSTALL_FAKE_UNIT_FILE=self.unit)
+        with tempfile.TemporaryDirectory() as cwd:
+            env["RECHNER_INSTALL_FAKE_HOME"] = os.path.join(cwd, "home")
+            pr = subprocess.run(["sh", SCRIPT, "--dry-run", "--host", "--server", self.SERVER, *args], capture_output=True, text=True, cwd=cwd, timeout=60, env=env)
+        return pr.returncode, pr.stdout, pr.stderr
+
+    def test_the_words_of_the_permission_file_stay_without_being_named_again(self):
+        self.words("# header\nfiles-root\nwol nas aa:bb:cc:dd:ee:ff\nunknownword\n")
+        rc, out, err = self.rerun()
+        self.assertEqual(rc, 0, err)
+        self.assertIn("Actions you allow on this machine (each one still needs your confirmation in the app): files-root wol", out)
+        self.assertNotIn("No action words", out)
+        self.assertNotIn("unknownword", out)
+        self.assertIn("add the words: files-root wol", out)
+        rc, out, err = self.rerun("--allow", "logs")                                            # ... und was dieser Lauf nennt, kommt dazu
+        self.assertIn("files-root wol logs", out)
+
+    def test_an_empty_or_missing_file_means_no_word_as_before(self):
+        rc, out, err = self.rerun()
+        self.assertIn("No action words", out)
+        self.words("# nothing\n")
+        rc, out, err = self.rerun()
+        self.assertIn("No action words", out)
+
+    def test_a_word_that_is_held_by_a_wol_line_is_not_appended_again(self):
+        self.assertIn('([[:space:]#].*)?', SCRIPT_TEXT)
+        rc, out, _ = sh('grep -Eq "^[[:space:]]*wol([[:space:]#].*)?\\$" "%s" && echo held' % self.put("p", "wol nas aa:bb:cc:dd:ee:ff\n"))
+        self.assertIn("held", out)
+        rc, out, _ = sh('grep -Eq "^[[:space:]]*wol([[:space:]#].*)?\\$" "%s" || echo free' % self.put("q", "wol-any\n"))
+        self.assertIn("free", out)
+
+    def test_the_helper_unit_keeps_the_real_file_system_for_files_root_from_an_earlier_run(self):
+        unit = HelperUnitTests.unit
+        self.assertNotIn("ProtectHome=yes", unit(self, "files-root"))
+        self.assertIn("ProtectHome=yes", unit(self, "updates"))
+
+    def test_the_service_account_comes_from_the_installed_unit_unless_named(self):
+        self.write_unit(user="jagent")
+        rc, out, err = self.rerun()
+        self.assertEqual(rc, 0, err)
+        self.assertIn("service account jagent", out)
+        rc, out, err = self.rerun("--user", "other")
+        self.assertIn("service account other", out)                                              # was man nennt, gilt
+        for bad in ("root", "-x", "a b"):
+            self.write_unit(user=bad)
+            rc, out, err = self.rerun()
+            self.assertIn("service account rechner-agent", out, bad)                              # ein unbrauchbarer Name faellt auf den Standard zurueck
+        os.unlink(self.unit)
+        self.assertIn("service account rechner-agent", self.rerun()[1])
+
+    def test_the_docker_group_and_allow_http_of_the_installed_unit_stay(self):
+        self.words("docker\n")
+        rc, out, err = self.rerun()
+        self.assertIn("docker is allowed, but the agent has no access to the Docker socket", err)           # ohne Unit: die Warnung wie bisher
+        self.write_unit(docker=True, http=False)
+        rc, out, err = self.rerun()
+        self.assertNotIn("no access to the Docker socket", err)
+        body = SCRIPT_TEXT
+        unit_text = shell_function("unit_text")
+        for docker, http, want_docker, want_http in ((0, 0, False, False), (1, 0, True, False), (0, 1, False, True)):
+            rc, out, e = sh('RUN_USER=u RUN_GROUP=g PYTHON=/usr/bin/python3 APP_DIR=/opt/x RUN_HOME=/var/lib/u\nDOCKER_GROUP=%d ALLOW_HTTP=0 UNIT_HTTP=%d\n' % (docker, http) + unit_text + "\nunit_text")
+            self.assertEqual("SupplementaryGroups=docker" in out, want_docker)
+            self.assertEqual(" --allow-http" in out, want_http)
+        self.assertIn('[ "$UNIT_DOCKER" = 1 ]', body)
+
+    def test_the_installed_http_flag_never_opens_the_server_address_check(self):
+        self.write_unit(docker=False, http=True)
+        env_server = "http://example.org"
+        env = dict(os.environ, RECHNER_INSTALL_FAKE_DESKTOP="0", RECHNER_INSTALL_FAKE_ETC=self.etc, RECHNER_INSTALL_FAKE_UNIT_FILE=self.unit)
+        with tempfile.TemporaryDirectory() as cwd:
+            pr = subprocess.run(["sh", SCRIPT, "--dry-run", "--host", "--server", env_server], capture_output=True, text=True, cwd=cwd, timeout=60, env=env)
+        self.assertNotEqual(pr.returncode, 0)
+        self.assertIn("without TLS", pr.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
