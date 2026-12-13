@@ -3121,7 +3121,7 @@ class Link:
                 nap = 600
                 self.last_error = "Server weist diesen Agenten ab (zu alt)"
                 self.log(str(e))
-            except (WsError, OSError, ssl.SSLError, ValueError) as e:
+            except (WsError, OSError, ssl.SSLError, ValueError, RecursionError) as e:      # RecursionError: tief verschachteltes JSON im Rahmen
                 self.last_error = str(e)
                 self.log("getrennt:", e)
             self.ws = None
@@ -3147,7 +3147,9 @@ class Link:
                     if op == 2:
                         self.on_binary(data)
                     else:
-                        self.on_text(json.loads(data.decode()))
+                        m = json.loads(data.decode())
+                        if isinstance(m, dict):                # ein Rahmen, der kein Objekt ist (Zahl, Liste, null), gehoert zu nichts: verwerfen
+                            self.on_text(m)
             finally:
                 stop.set()
         finally:
