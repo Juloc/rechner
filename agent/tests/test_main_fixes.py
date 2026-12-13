@@ -332,5 +332,25 @@ class UpdateBusyTests(unittest.TestCase):
         self.assertTrue(self.link.updating.acquire(blocking=False))
 
 
+class UpdateVersionTests(unittest.TestCase):
+    """C10: die Version der Anweisung muss ganz eine Version sein, bevor etwas geladen wird."""
+
+    def test_a_version_with_a_tail_is_refused_before_anything_is_fetched(self):
+        sha = "0" * 64
+        for version in ("9.9.9+x", "9.9.9 ", "9.9.9\n", "9.9", "9.9.9.1", "v9.9.9", "9.9.9-rc1", "٩.٩.٩", "", None, 9, ["9.9.9"], "9.9.9\x00"):
+            with mock.patch.object(agent, "fetch_verified", side_effect=AssertionError("fetch")) as fetch, mock.patch.object(agent, "update_url", side_effect=AssertionError("url")):
+                with self.assertRaises(agent.UpdateError, msg=repr(version)) as cm:
+                    agent.apply_update("http://127.0.0.1:1", {"path": "/agent-files/rechner-agent.py", "sha256": sha, "version": version}, script="/nonexistent/x.py", allow_http=True, current="0.1.0")
+                self.assertEqual(cm.exception.status, 400)
+                fetch.assert_not_called()
+
+    def test_a_clean_version_goes_on_to_the_fetch(self):
+        with mock.patch.object(agent, "fetch_verified", side_effect=agent.UpdateError(502, "stop")) as fetch:
+            with self.assertRaises(agent.UpdateError) as cm:
+                agent.apply_update("http://127.0.0.1:1", {"path": "/agent-files/rechner-agent.py", "sha256": "0" * 64, "version": "99.0.1"}, script="/nonexistent/x.py", allow_http=True, current="0.1.0")
+        self.assertEqual(cm.exception.status, 502)
+        fetch.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

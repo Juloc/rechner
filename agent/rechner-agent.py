@@ -503,6 +503,9 @@ class UpdateError(Exception):
         self.status = status
 
 
+UPDATE_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+\Z")
+
+
 def version_tuple(text):
     m = re.match(r"^(\d+)\.(\d+)\.(\d+)", str(text or ""))
     return tuple(int(x) for x in m.groups()) if m else None
@@ -573,9 +576,9 @@ def apply_update(server, message, script=None, allow_http=False, opener=None, cu
     sha256, version = str(message.get("sha256", "")).lower(), message.get("version")
     if not re.fullmatch(r"[0-9a-f]{64}", sha256):
         raise UpdateError(400, "Pruefsumme ungueltig")
-    new_v = version_tuple(version)
-    if new_v is None:
+    if not isinstance(version, str) or not UPDATE_VERSION_RE.match(version):      # ganz, nicht nur der Anfang: "0.17.0+x" wuerde erst nach dem Laden an der Datei scheitern
         raise UpdateError(400, "Version ungueltig")
+    new_v = version_tuple(version)
     url = update_url(server, message.get("path"), allow_http)
     if new_v <= version_tuple(current):
         return current, False
