@@ -11,5 +11,5 @@ public sealed class ReadActions : Service<None, List<ActionRow>>
 
     public override ServiceInfo Info => new(Op.Read, RechnerPermissions.Read);
 
-    protected override async ValueTask<Result<List<ActionRow>>> Run(Call<None> c) => [.. await ActionLog.Recent(c.Sql, c.UserId, Shown, c.Ct)];
+    protected override async ValueTask<Result<List<ActionRow>>> Run(Call<None> c) => new List<ActionRow>(await ActionLog.Recent(c.Sql, c.UserId, Shown, c.Ct));
 }
