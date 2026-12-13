@@ -78,4 +78,55 @@ public sealed class RulesTests
         var c = UpdateRules.Count(ups);
         Assert.Equal(ups.Sum(h => h.Packages.Count), c.All);
     }
+
+    static ProcessInfo Proc(int pid, int parent, int depth, string name = "proc", string user = "root") =>
+        new(pid, parent, depth, name, user, ProcState.Sleep, new(OriginKind.System, ""), 0, 1, 0, 0, 1, null, 0, 0, name, []);
+
+    // 1 > 2 > 3 > 4 (a chain four deep), 10 alone
+    static readonly ProcessInfo[] Chain = [Proc(1, 0, 0, "init"), Proc(2, 1, 1, "sshd"), Proc(3, 2, 2, "bash", "anna"), Proc(4, 3, 3, "vim", "anna"), Proc(10, 0, 0, "cron")];
+
+    [Fact]
+    public void A_search_that_hits_a_grandchild_keeps_the_rows_above_it_and_nothing_else()
+    {
+        var tree = ProcessRules.Tree(Chain, "all", "bash");
+        Assert.Equal([1, 2, 3], tree.Select(p => p.Pid));
+    }
+
+    [Fact]
+    public void A_row_deeper_than_two_levels_stands_with_the_children_of_its_first_level_ancestor()
+    {
+        var map = ProcessRules.Children(Chain);
+        Assert.Equal([2], map[1].Select(p => p.Pid));
+        Assert.Equal([3, 4], map[2].Select(p => p.Pid));        // the depth-3 row is listed after the row above it
+        Assert.False(map.ContainsKey(3));
+        Assert.False(map.ContainsKey(10));
+    }
+
+    [Fact]
+    public void A_row_whose_parent_is_not_in_the_list_is_a_root()
+    {
+        var rows = new[] { Proc(7, 99, 2, "orphan"), Proc(8, 7, 3, "child") };
+        Assert.True(ProcessRules.IsRoot(rows, rows[0]));
+        Assert.False(ProcessRules.IsRoot(rows, rows[1]));
+        Assert.True(ProcessRules.IsRoot(Chain, Chain[0]));
+        Assert.Empty(ProcessRules.Children(rows).Where(e => e.Key == 99));
+    }
+
+    [Fact]
+    public void The_search_finds_a_name_in_any_case_and_a_user()
+    {
+        Assert.Equal([2], ProcessRules.Flat(Chain, "all", "SSHD", "pid", false).Select(p => p.Pid));
+        Assert.Equal([3, 4], ProcessRules.Flat(Chain, "all", "ANNA", "pid", false).Select(p => p.Pid));
+        Assert.Empty(ProcessRules.Flat(Chain, "all", "nobody", "pid", false));
+    }
+
+    [Fact]
+    public void Failed_services_come_first_and_the_rest_keep_the_order_of_the_machine()
+    {
+        MachineService S(string name, ServiceState state) => new(name, state, null, null, null, null);
+        var all = new[] { S("a", ServiceState.Run), S("b", ServiceState.Fail), S("c", ServiceState.Off), S("d", ServiceState.Fail), S("e", ServiceState.Start) };
+        Assert.Equal(["b", "d", "a", "c", "e"], ServiceRules.Rows(all, "all", "").Select(s => s.Name));
+        Assert.Equal(["b", "d"], ServiceRules.Rows(all, "failed", "").Select(s => s.Name));
+        Assert.Equal(["d"], ServiceRules.Rows(all, "all", "D").Select(s => s.Name));
+    }
 }
