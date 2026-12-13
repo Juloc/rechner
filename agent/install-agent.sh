@@ -64,7 +64,7 @@ SERVER="" CODE="" USER_OPT="" ALLOW_WORDS="" DOCKER_GROUP=0 ALLOW_HTTP=0 DRY=0 N
 TMPDIRS=""
 
 # created_by_us NAME: this script created the account NAME (it is listed in $ETC_DIR/.created-user, one name per line). Only then it may take over or remove /var/lib/NAME.
-created_by_us() { [ -f "$ETC_DIR/.created-user" ] && grep -qx -- "$1" "$ETC_DIR/.created-user"; }
+created_by_us() { [ -f "$ETC_DIR/.created-user" ] && grep -qxF -- "$1" "$ETC_DIR/.created-user"; }
 
 say() { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }

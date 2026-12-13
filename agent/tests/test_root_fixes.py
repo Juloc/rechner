@@ -499,6 +499,12 @@ class UserAccountTests(TmpCase):                      # D11
         self.assertTrue(check("other"))
         self.assertFalse(check("rechner"))                                                  # kein Teilstring
         self.assertFalse(check("www-data"))
+        with open(os.path.join(etc, ".created-user"), "w") as f:
+            f.write("myXagent\nmy.agent2\n")
+        self.assertFalse(check("my.agent"))                                                 # der Punkt im Namen ist kein Joker (grep -F)
+        with open(os.path.join(etc, ".created-user"), "a") as f:
+            f.write("my.agent\n")
+        self.assertTrue(check("my.agent"))
 
     def test_uninstall_leaves_the_folder_of_an_account_the_script_did_not_make(self):
         rc, out, err = dry("--host", "--uninstall", "--user", "dpkg")                         # /var/lib/dpkg gibt es, ein .created-user mit diesem Namen nicht
