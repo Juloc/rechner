@@ -36,7 +36,7 @@ import sys
 import time
 
 PERMISSIONS_FILE = "/etc/rechner-agent/permissions"       # absichtlich keine Umgebungsvariable: dieser Helfer laeuft als root
-RIGHTS = ("updates", "reboot", "services", "docker", "logs", "disks", "files-root")
+RIGHTS = ("updates", "reboot", "services", "docker", "logs", "disks", "files-root", "processes")
 VERB_RIGHT = {"apt.refresh": "updates", "apt.upgrade": "updates", "apt.repair": "updates", "power": "reboot", "service": "services", "journal": "logs", "smart.health": "disks",
               "files.list": "files-root", "files.stat": "files-root", "files.read": "files-root", "files.create": "files-root", "files.write": "files-root",
               "files.rename": "files-root", "files.delete": "files-root", "files.rmdir": "files-root", "files.mkdir": "files-root"}

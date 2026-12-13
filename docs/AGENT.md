@@ -14,7 +14,7 @@ the self-update accepts the path `/agent-files/rechner-agent.py` and, because a 
 the shared folder `~/julos-uploads` (socket and clipboard exchange with a server on the same machine) keeps its name.
 
 ## Permission words
-`/etc/rechner-agent/permissions`, owned by root, one word per line, empty by default (the agent can only read). The agent cannot change it. Words: `updates reboot services docker logs disks files-root`.
+`/etc/rechner-agent/permissions`, owned by root, one word per line, empty by default (the agent can only read). The agent cannot change it. Words: `updates reboot services docker logs disks files-root processes`.
 The root helper (`/usr/local/libexec/rechner-agent/rechner-agent-helper.py`, socket `/run/rechner-agent-helper.sock`) is installed only when a word that needs root is set, and re-reads the file at every request.
 The installer only adds words (`--allow a,b`); it never removes one. Updates sent through the link replace only `rechner-agent.py` and never switch a word on.
 

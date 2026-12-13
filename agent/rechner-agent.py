@@ -605,7 +605,7 @@ def apply_update(server, message, script=None, allow_http=False, opener=None, cu
 # Lesen: Systemwerte, Update-Liste, fehlgeschlagene Dienste, Docker-Container. Schreiben (Stufe 3, Abschnitt "Schreib-Aktionen" weiter unten): nur feste Pfade,
 # nur mit lokaler Erlaubnis je Aktionsart, nur ein Auftrag zugleich.
 HOST_CAPS_ALL = ("sysinfo", "updates", "services", "docker")
-CONTROL_RIGHTS = ("updates", "reboot", "services", "docker", "logs", "disks", "files-root")
+CONTROL_RIGHTS = ("updates", "reboot", "services", "docker", "logs", "disks", "files-root", "processes")
 PERMISSIONS_FILE = os.environ.get("RECHNER_AGENT_PERMISSIONS") or "/etc/rechner-agent/permissions"
 DOCKER_SOCKET = os.environ.get("RECHNER_AGENT_DOCKER_SOCKET") or "/var/run/docker.sock"
 CMD_TIMEOUT = 30
@@ -641,7 +641,7 @@ def read_text(path, limit=1024 * 1024):
 
 # ---- Rechte (Stufe 3): am Server nach Stufe 'control' geprueft, hier noch einmal lokal
 def parse_permissions(text):
-    """Die Datei /etc/rechner-agent/permissions: je Zeile ein Recht (updates, reboot, services, docker, logs, disks, files-root), '#' beginnt einen Kommentar. Unbekanntes wird ignoriert."""
+    """Die Datei /etc/rechner-agent/permissions: je Zeile ein Recht (updates, reboot, services, docker, logs, disks, files-root, processes), '#' beginnt einen Kommentar. Unbekanntes wird ignoriert."""
     out = set()
     for line in text.splitlines():
         word = line.split("#", 1)[0].strip().lower()
