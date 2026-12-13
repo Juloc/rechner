@@ -793,7 +793,8 @@ class RerunKeepsEarlierChoicesTests(TmpCase):         # D18
         self.assertNotIn("unknownword", out)
         self.assertIn("add the words: files-root wol", out)
         rc, out, err = self.rerun("--allow", "logs")                                            # ... und was dieser Lauf nennt, kommt dazu
-        self.assertIn("files-root wol logs", out)
+        actions = [l for l in out.splitlines() if l.startswith("Actions you allow")][0]
+        self.assertEqual(sorted(actions.split(": ")[-1].split()), ["files-root", "logs", "wol"])
 
     def test_an_empty_or_missing_file_means_no_word_as_before(self):
         rc, out, err = self.rerun()

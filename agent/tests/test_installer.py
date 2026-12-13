@@ -349,7 +349,7 @@ class MigrationTests(unittest.TestCase):
     def test_the_installer_never_writes_a_word_the_old_file_did_not_have(self):
         with open(SCRIPT) as f:
             text = f.read()
-        self.assertIn('ALLOW_WORDS="$ALLOW_WORDS $LEGACY_WORDS"', text)
+        self.assertIn('ALLOW_WORDS="$ALLOW_WORDS $LEGACY_WORDS $INSTALLED_WORDS"', text)
         self.assertNotIn("LEGACY_WORDS=\"$KNOWN_WORDS", text)
 
 
