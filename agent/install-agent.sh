@@ -295,8 +295,11 @@ as_user() {
     su -s /bin/sh -c "exec$line" "$RUN_USER"
   fi
 }
-# Folders and files that belong to the user (a desktop) or to the service account (a host): owner only when root does it
-own() { if [ "$IS_ROOT" = 1 ]; then chown "$RUN_USER":"$RUN_GROUP" "$@"; fi; }
+# own_dir DIR: the folder itself (never its content, never through a link) belongs to the agent's user. Only root changes an owner, and only of a folder that no one
+# but root could have replaced (the parents are root's: /opt, /var/lib). What is inside is written by the user itself (as_user), so root never follows the user's links.
+own_dir() { if [ "$IS_ROOT" = 1 ]; then chown -h "$RUN_USER":"$RUN_GROUP" "$1"; fi; }
+# install_file_as_user SRC DEST: mode 0755, written as the agent's user; install(1) removes an existing name (a link too) and creates a new file
+install_file_as_user() { as_user install -m 0755 "$1" "$2"; }
 
 NOLOGIN=/usr/sbin/nologin
 for n in /usr/sbin/nologin /sbin/nologin /usr/bin/nologin /bin/false; do
@@ -343,7 +346,7 @@ uninstall_desktop() {
     act "stop the agent and remove its autostart entry or user service, files, configuration, token and log (rechner-agent.py uninstall)" as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$DESK_HOME" "$PYTHON" "$agent_py" uninstall --yes
   else
     for f in "$DESK_CONFIG_DIR/autostart/rechner-agent.desktop" "$DESK_CONFIG_DIR/autostart/rechner-clip.desktop"; do
-      [ ! -e "$f" ] || act "remove $f" rm -f "$f"
+      [ ! -e "$f" ] || act "remove $f" as_user rm -f "$f"
     done
   fi
   say "The folder $DESK_HOME/julos-uploads (photos and files for the clipboard) stays."
@@ -509,22 +512,24 @@ install_files() {
     doing "download $files and SHA256SUMS from $SERVER"
     for f in $files; do fetch_checked "$f" "$tmp"; done
   fi
+  # The files are checked here, as root, in a folder only root can change; they are then put in place AS THE AGENT'S USER (install_file_as_user), so a link that the user
+  # planted in $APP_DIR is replaced and never followed by root, and root never changes the owner of a name in a folder the user controls.
+  chmod 0755 "$tmp"
+  [ "$MODE" = desktop ] || own_dir "$APP_DIR"          # the host's folders have root's parents; a desktop folder is made by the user itself (as_user mkdir above)
   for f in $files; do
     [ -f "$tmp/$f" ] || continue
+    chmod 0644 "$tmp/$f"
     got=$(sha256_of "$tmp/$f")
-    if [ -f "$APP_DIR/$f" ] && [ "$(sha256_of "$APP_DIR/$f")" = "$got" ]; then
+    if [ -f "$APP_DIR/$f" ] && [ ! -L "$APP_DIR/$f" ] && [ "$(sha256_of "$APP_DIR/$f")" = "$got" ]; then
       say "  $APP_DIR/$f is already this version"
     else
-      install -m 0755 "$tmp/$f" "$APP_DIR/$f"
+      install_file_as_user "$tmp/$f" "$APP_DIR/$f"
     fi
   done
   if [ "$MODE" = desktop ]; then
-    own "$APP_DIR/rechner-agent.py"
-    [ ! -f "$APP_DIR/rechner-clip.py" ] || own "$APP_DIR/rechner-clip.py"
-    own "$APP_DIR"
-    chmod 0700 "$RUN_HOME/.local/state/rechner" 2>/dev/null || true
+    as_user chmod 0700 "$RUN_HOME/.local/state/rechner" 2>/dev/null || true
   else
-    chown -R "$RUN_USER":"$RUN_GROUP" "$APP_DIR" "$RUN_HOME"
+    own_dir "$RUN_HOME"
     chmod 0750 "$RUN_HOME"
   fi
 }
@@ -783,14 +788,17 @@ user_systemctl() {
   as_user env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" systemctl --user "$@"
 }
 
-write_user_file() {   # dest, content on stdin: as the user, atomic
+# write_user_file DEST (content on stdin): written AS THE USER, never by root. The content goes to a temp file of root's (readable), the user copies it to a new
+# temp file in the target folder and renames that over DEST (a rename replaces a link, never follows it). Root never opens a name in the user's folder.
+write_user_file() {
   dest=$1
-  d=$(dirname "$dest")
-  as_user mkdir -p "$d"
+  as_user mkdir -p "$(dirname "$dest")"
   t=$(mktemp)
   cat > "$t"; chmod 0644 "$t"
-  if [ -f "$dest" ] && cmp -s "$t" "$dest"; then say "  $dest unchanged"; rm -f "$t"; return 0; fi
-  cp "$t" "$dest"; own "$dest"; rm -f "$t"
+  if as_user test ! -L "$dest" && as_user cmp -s "$t" "$dest" 2>/dev/null; then say "  $dest unchanged"; rm -f "$t"; return 0; fi
+  # shellcheck disable=SC2016  # the single-quoted script is run by the user's own sh: $1 and $2 are meant to expand there
+  as_user sh -c 'tmp=$(mktemp "$2.XXXXXX") || exit 1; if cat "$1" > "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$2"; then exit 0; fi; rm -f "$tmp"; exit 1' sh "$t" "$dest" || { rm -f "$t"; return 1; }
+  rm -f "$t"
 }
 
 stop_old_agent() {
@@ -825,7 +833,7 @@ install_desktop_start() {
   doing "write the autostart entries / user service of $RUN_USER"
   autostart_text rechner-clip | write_user_file "$auto_path/rechner-clip.desktop"
   if [ "$use_unit" = 1 ]; then
-    rm -f "$auto_path/rechner-agent.desktop"                       # do not start twice
+    as_user rm -f "$auto_path/rechner-agent.desktop"               # do not start twice (as the user: root never touches a name in the user's folder)
     user_unit_text | write_user_file "$unit_path"
     user_systemctl daemon-reload || warn "the user service manager of $RUN_USER is not reachable from here (not logged in?): the unit is written and starts at the next login"
     if [ "$NO_START" = 1 ]; then user_systemctl enable rechner-agent.service || true
@@ -833,7 +841,7 @@ install_desktop_start() {
   else
     autostart_text rechner-agent | write_user_file "$auto_path/rechner-agent.desktop"
     if [ -f "$unit_path" ]; then
-      user_systemctl disable --now rechner-agent.service 2>/dev/null || true; rm -f "$unit_path"; user_systemctl daemon-reload 2>/dev/null || true
+      user_systemctl disable --now rechner-agent.service 2>/dev/null || true; as_user rm -f "$unit_path"; user_systemctl daemon-reload 2>/dev/null || true
     fi
   fi
   if [ "$NO_START" = 1 ]; then say "  set up, nothing started (--no-start). Start: python3 $APP_DIR/rechner-agent.py --desktop"; return 0; fi
@@ -917,10 +925,10 @@ migrate_legacy_desktop() {
   fi
   if [ -f "$DESK_CONFIG_DIR/systemd/user/julos-agent.service" ]; then
     if [ "$DRY" = 1 ]; then plan "disable the old user service julos-agent.service and remove its unit"
-    else user_systemctl disable --now julos-agent.service 2>/dev/null || true; rm -f "$DESK_CONFIG_DIR/systemd/user/julos-agent.service"; user_systemctl daemon-reload 2>/dev/null || true; fi
+    else user_systemctl disable --now julos-agent.service 2>/dev/null || true; as_user rm -f "$DESK_CONFIG_DIR/systemd/user/julos-agent.service"; user_systemctl daemon-reload 2>/dev/null || true; fi
   fi
   for f in "$DESK_CONFIG_DIR/autostart/julos-agent.desktop" "$DESK_CONFIG_DIR/autostart/julos-clip.desktop"; do
-    [ ! -e "$f" ] || act "remove $f" rm -f "$f"
+    [ ! -e "$f" ] || act "remove $f" as_user rm -f "$f"
   done
   MIGRATED_NOTE="Left behind, delete when you are happy: $DESK_HOME/.local/share/julos and $DESK_HOME/.config/julos. The folder $DESK_HOME/julos-uploads is still used."
 }
