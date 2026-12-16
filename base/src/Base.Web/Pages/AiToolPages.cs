@@ -2,6 +2,7 @@ using Base.Accounts;
 using Base.Core;
 using Base.Service;
 using Base.Ui;
+using Base.Web.Settings;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Base.Web.Pages;
@@ -11,12 +12,13 @@ namespace Base.Web.Pages;
 /// "approval needed". The person may free a routine tool (it runs when an AI calls it) or, for one that names its undo, let it "do it, tell me, let me undo". A dangerous tool shows as "always asks" and has no choice. The names and the texts of the tools are normal
 /// texts of the app, <c>aitool.&lt;tool&gt;.title</c> and <c>.text</c>, in German and English (the start checks that they are there).
 /// </summary>
-[Page(AiToolsPage.Address, Permissions.Session)]
-internal sealed class AiToolsPage(ReadFreedTools read, BaseAppOptions options) : Page
+[Page(AiToolsPage.Address, Permissions.Session, MaxBody = 4096)]
+internal sealed class AiToolsPage(ReadFreedTools read, SaveSettings save, BaseAppOptions options) : Page
 {
     public const string Address = "/settings/ai-tools";
 
     private AiToolList _tools = new([]);
+    private bool _on = true;
 
     private static string StateKind(string state) => state switch { AiToolState.Free => "ok", AiToolState.DoAndTell => "accent", _ => "" };
 
@@ -39,12 +41,23 @@ internal sealed class AiToolsPage(ReadFreedTools read, BaseAppOptions options) :
         var result = await c.Run(read, default);
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _tools = result.Value;
+        _on = AiToolsSwitch.IsOn(c.Caller!.AiTools, options.AiToolsOffByDefault);          // came with the person's session: no trip of its own
+    }
+
+    /// <summary>The person's switch "The AI may use my tools in {app}" (decision 557): saved through the settings service like every setting of the person.</summary>
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var result = await c.Run(save, new SaveSettingsInput([SettingChange.Text(AiToolsSwitch.Key, form.Get("ai_tools") == "1" ? AiToolsSwitch.On : AiToolsSwitch.Off)]));
+        return result.Ok ? PageResult.Redirect(Address, "settings.saved") : PageResult.From(result.Error!);
     }
 
     public override void Define(PageBody page)
     {
         page.Title("aitools.title").Sub("aitools.intro").Layout("narrow stack");
         page.Add(AiTabs.Bar(options, AiToolsPage.Address));
+        page.Add(new Card(null, new Form(Address,
+            new FormSwitch("ai_tools", "aitools.switch", Form, _on, "aitools.switch_hint") { Words = [("app", options.Name)] },
+            new El(Tag.Div, new Button("common.save") { IconName = Ic.Check }).Class("form-actions"))));
         if (_tools.Tools.Count == 0) { page.Add(new Card(null, new EmptyState(Ic.Bolt, "aitools.empty")) { Flush = true }); return; }
         page.Add(new Card(null, new RowList([.. _tools.Tools.Select(t => (IComponent)new ToolRow(t))])) { Flush = true });
     }
@@ -62,10 +75,10 @@ internal sealed class AiToolsPage(ReadFreedTools read, BaseAppOptions options) :
 }
 
 /// <summary>
-/// One tool's choice: asks first, free, or "do it, tell me, let me undo" (only for a tool that names its undo). To free a tool asks the person to confirm who they are first (AUTH-15; the proof is used up, and the post is run again after it, so one press is enough);
+/// One tool's choice: asks first, free, or "do it, tell me, let me undo" (only for a tool that names its undo). To free a tool is a critical step (AUTH-15): the button of the form is the press that confirms it (decision 465), nobody is asked to sign in again (decision 762);
 /// to go back to "asks first" asks for nothing. A tool that does not exist, is not for this role or is dangerous is a 404: it has no choice to make.
 /// </summary>
-[Page(AiToolsPage.Address + "/{tool}", Permissions.Session, MaxBody = 4096, KeepOnStepUp = ["mode"])]
+[Page(AiToolsPage.Address + "/{tool}", Permissions.Session, MaxBody = 4096)]
 internal sealed class AiToolPage(ReadFreedTools read, FreeTool free, UnfreeTool unfree) : Page
 {
     private AiToolRow? _tool;
@@ -97,7 +110,7 @@ internal sealed class AiToolPage(ReadFreedTools read, FreeTool free, UnfreeTool 
         {
             new ProblemNotice(Form.Problem),
             new Words(t),
-            new Form(AiToolsPage.Address + "/" + Uri.EscapeDataString(t?.Name ?? ""), new FormSegmented("mode", "aitools.mode", Form, [.. choices], t?.State ?? AiToolState.Ask)) { Id = id },
+            new Form(AiToolsPage.Address + "/" + Uri.EscapeDataString(t?.Name ?? ""), new FormSegmented("mode", "aitools.mode", Form, [.. choices], t?.State ?? AiToolState.Ask)) { Id = id, Confirms = FreeTool.Purpose },
             new Muted("aitools.mode_hint"),
         };
         if (t is { HasUndo: true }) body.Add(new Muted("aitools.undo_hint"));
@@ -137,7 +150,7 @@ internal sealed class AiActivityPage(ReadToolActivity read, ReadToolUndo readUnd
     {
         "ok" => "ok",
         "approval_needed" or "approval_mismatch" or "step_up_needed" => "wait",
-        "read_only" or "forbidden" or "critical_tool" => "no",
+        "read_only" or "forbidden" or "critical_tool" or "tools_off" => "no",
         _ => "fail",
     };
 
@@ -151,7 +164,7 @@ internal sealed class AiActivityPage(ReadToolActivity read, ReadToolUndo readUnd
     {
         public void Write(ref Html h)
         {
-            h.Moment(r.At); h.Text(" · "); h.Text(r.Client);
+            h.Stamp(r.At); h.Text(" · "); h.Text(r.Client);
             if (r.Mode == AiToolState.DoAndTell && !r.Undone) { h.Text(" · "); h.T("aiact.did_and_told"); }
         }
     }
@@ -160,7 +173,8 @@ internal sealed class AiActivityPage(ReadToolActivity read, ReadToolUndo readUnd
     private static void Result(ref Html h, ToolActivityRow r)
     {
         if (r.Undone) { Badge.Write(ref h, "aiact.undone", "wait"); return; }
-        h.Open(Tag.Span); h.Class("badge"u8); h.Class(Badge.ClassOf(ResultKind(r.Result)));
+        if (r.NoUndo) { Badge.Write(ref h, "aiact.no_undo", "no"); return; }          // sent, not to be taken back: a note instead of the Undo button (decision 556)
+        h.Gap(); h.Open(Tag.Span); h.Class("badge"u8); h.Class(Badge.ClassOf(ResultKind(r.Result)));
         if (!h.TryT("aiact.result." + r.Result)) h.T("aiact.result.other");
         h.Close(Tag.Span);
     }
@@ -244,7 +258,7 @@ internal sealed class AiActivityPage(ReadToolActivity read, ReadToolUndo readUnd
         public void Write(ref Html h)
         {
             var title = new Inline<AiChangeRow>(static (ref Html w, AiChangeRow row) => { KindWord(ref w, row.Kind); w.Text(" · "); EntityWord(ref w, row.Entity); }, r);
-            var sub = new Inline<AiChangeRow>(static (ref Html w, AiChangeRow row) => { w.Moment(row.At); w.Text(" · "); AiToolsPage.Title(ref w, row.Tool); }, r);
+            var sub = new Inline<AiChangeRow>(static (ref Html w, AiChangeRow row) => { w.Stamp(row.At); w.Text(" · "); AiToolsPage.Title(ref w, row.Tool); }, r);
             var state = new Inline<AiChangeRow>(static (ref Html w, AiChangeRow row) =>
             {
                 if (row.ArchiveId is null) return;
@@ -338,7 +352,7 @@ internal sealed class AiChangePage(ReadAiChange read, ReadToolUndo readUndo, Rea
             var change = d.Change;
             body.Add(new ValuesBox(
                 new ValueLine(new T("aiact.fact.tool"), new Inline<string>(AiToolsPage.Title, change.Tool)),
-                new ValueLine(new T("aiact.fact.when"), new Inline<DateTimeOffset>(static (ref Html h, DateTimeOffset at) => h.Moment(at), change.At)),
+                new ValueLine(new T("aiact.fact.when"), new Inline<DateTimeOffset>(static (ref Html h, DateTimeOffset at) => h.Stamp(at), change.At)),
                 new ValueLine(new T("aiact.fact.kind"), new Inline<string>(AiActivityPage.KindWord, change.Kind)),
                 new ValueLine(new T("aiact.fact.thing"), new Inline<string>(AiActivityPage.EntityWord, change.Entity))));
             body.Add(new Side("aiact.before", change.Before));
@@ -360,16 +374,22 @@ internal sealed class Inline<T>(Inline<T>.Writer write, T value) : IComponent
     public void Write(ref Html h) => write(ref h, value);
 }
 
-/// <summary>The three pages of a person about their AI, one bar of tabs over them (the person menu has one entry, "AI", and the pages are its tabs). The tokens tab is there only where the app shows the settings pages, which map that page.</summary>
-internal static class AiTabs
+/// <summary>
+/// The pages of a person about their AI, one bar of tabs over them (the person menu has one entry, "AI", and the pages are its tabs). The tokens tab is there only where the app shows the settings pages, which map that page.
+/// An app's own tab (<see cref="BaseAppOptions.AiTab"/>) stands first; its page writes this bar too, with its own address as <paramref name="current"/> (decision 439).
+/// </summary>
+public static class AiTabs
 {
+    /// <summary>The bar of tabs of the AI area, <paramref name="current"/> marked.</summary>
     public static IComponent Bar(BaseAppOptions options, string current)
     {
-        var items = new List<NavLink>
+        var items = new List<NavLink>();
+        if (options.AiTab is { } tab) items.Add(new NavLink(tab.Path, tab.TextKey, current == tab.Path, tab.Icon));
+        items.AddRange(new List<NavLink>
         {
             new(AiToolsPage.Address, "aimenu.tools", current == AiToolsPage.Address, Ic.Bolt),
             new(AiActivityPage.Address, "aimenu.activity", current == AiActivityPage.Address, Ic.Activity),
-        };
+        });
         if (options.BaseApp.HasFlag(BasePageSet.Settings)) items.Add(new NavLink(AccessTokensPage.Address, "aimenu.tokens", current == AccessTokensPage.Address, Ic.Key));
         return new Tabs("aimenu.title", [.. items]);
     }
@@ -380,7 +400,7 @@ internal sealed class ChipLink(string href, string labelKey) : IComponent
 {
     public void Write(ref Html h)
     {
-        h.Open(Tag.A); h.Class("chip"u8); h.Set(Attr.Href, href); h.T(labelKey); h.Close(Tag.A);
+        h.Gap(); h.Open(Tag.A); h.Class("chip"u8); h.Set(Attr.Href, href); h.T(labelKey); h.Close(Tag.A);
     }
 }
 

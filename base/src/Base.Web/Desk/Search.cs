@@ -48,7 +48,7 @@ public sealed class SearchQuery
     public int RankOfKey(string textKey)
     {
         var best = -1;
-        foreach (var language in Texts.Languages)
+        foreach (var language in _texts.Languages)
         {
             var set = _texts.For(language);
             if (!set.TryGet(textKey, out var bytes)) continue;
@@ -100,7 +100,7 @@ public sealed class SearchSources
 }
 
 /// <summary>The apps of the host (<see cref="DeskOptions.Apps"/>) that match the words, by name or by their keywords.</summary>
-public sealed class AppsSource(BaseAppOptions options) : ISearchSource
+public sealed class AppsSource(BaseAppOptions options, IAppSymbols? symbols = null) : ISearchSource
 {
     public string Id => "apps";
     public string NameKey => "search.source.apps";
@@ -110,7 +110,8 @@ public sealed class AppsSource(BaseAppOptions options) : ISearchSource
     public ValueTask<IReadOnlyList<SearchHit>> SearchAsync(SearchQuery q, CancellationToken ct)
     {
         var apps = options.Desk?.Apps?.Invoke(q.Caller) ?? [];
-        IReadOnlyList<SearchHit> hits = [.. AppSearch.Filter(apps, q.Text).Select(a => new SearchHit(a.Name, a.Href) { Image = a.IconHref })];
+        if (symbols is not null) apps = symbols.Fill(apps);
+        IReadOnlyList<SearchHit> hits = [.. AppSearch.Filter(apps, q.Text).Select(a => new SearchHit(a.Name, a.Href) { Image = a.IconHref, Symbol = a.Symbol })];
         return ValueTask.FromResult(hits);
     }
 }

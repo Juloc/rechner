@@ -28,10 +28,17 @@ public sealed class PostButton(string action, string labelKey) : IComponent
     /// <summary>The address of the page that asks first (a page of this server): the button becomes a link to it and nothing is posted from here.</summary>
     public string? ConfirmHref { get; init; }
 
+    /// <summary>The purpose of the dangerous step this button posts to: the button is then the confirmation of that step (decision 465, <see cref="Form.Confirms"/>), so no page asks first. The button must name the action and the page show what it does.</summary>
+    public string? Confirms { get; init; }
+
+    /// <summary>The answer opens in a new tab: the form gets <c>target="_blank"</c> and <c>rel="noopener noreferrer"</c> (the link of <see cref="ConfirmHref"/> too). For a post whose answer is another place (the preview of a page, a one-time link). Works without script.</summary>
+    public bool NewTab { get; init; }
+
     public void Write(ref Html h)
     {
-        if (ConfirmHref is not null) { Link(ref h, ConfirmHref, labelKey, Kind, Mini, IconName, IconOnly); return; }
-        Form.Begin(ref h, action, "");
+        if (ConfirmHref is not null) { Link(ref h, ConfirmHref, labelKey, Kind, Mini, IconName, IconOnly, NewTab); return; }
+        Form.Begin(ref h, action, "", newTab: NewTab);
+        if (Confirms is { } purpose) Form.WriteConfirms(ref h, purpose);
         foreach (var f in Fields) Hidden(ref h, f.Name, f.Value);
         Button(ref h, labelKey, Kind, Mini, IconName, IconOnly, Name, Value);
         h.Close(Tag.Form);
@@ -55,6 +62,26 @@ public sealed class PostButton(string action, string labelKey) : IComponent
         h.Close(Tag.Form);
     }
 
+    /// <summary>Like <see cref="Write(ref Html, string, string, ButtonKind, string?, bool, ReadOnlySpan{ValueTuple{string, string}})"/> for a step that is confirmed by the button itself (<see cref="Confirms"/>).</summary>
+    public static void WriteConfirming(ref Html h, string purpose, string action, string labelKey, ButtonKind kind = ButtonKind.Quiet, string? icon = null, bool iconOnly = false, params ReadOnlySpan<(string Name, string Value)> fields)
+    {
+        Form.Begin(ref h, action, "");
+        Form.WriteConfirms(ref h, purpose);
+        foreach (var f in fields) Hidden(ref h, f.Name, f.Value);
+        Button(ref h, labelKey, kind, true, icon, iconOnly, null, null);
+        h.Close(Tag.Form);
+    }
+
+    /// <summary>The same for the address of an item of a list (a fixed start, the id, a fixed end).</summary>
+    public static void WriteConfirming(ref Html h, string purpose, string start, Guid id, string end, string labelKey, ButtonKind kind = ButtonKind.Quiet, string? icon = null, bool iconOnly = false, params ReadOnlySpan<(string Name, string Value)> fields)
+    {
+        Form.Begin(ref h, "", start, id, end);
+        Form.WriteConfirms(ref h, purpose);
+        foreach (var f in fields) Hidden(ref h, f.Name, f.Value);
+        Button(ref h, labelKey, kind, true, icon, iconOnly, null, null);
+        h.Close(Tag.Form);
+    }
+
     private static void Hidden(ref Html h, string name, string value)
     {
         h.Open(Tag.Input); h.Set(Attr.Type, "hidden"); h.Set(Attr.NameOf, name); h.Set(Attr.Value, value);
@@ -70,9 +97,9 @@ public sealed class PostButton(string action, string labelKey) : IComponent
         h.Close(Tag.Button);
     }
 
-    private static void Link(ref Html h, string href, string labelKey, ButtonKind kind, bool mini, string? icon, bool iconOnly)
+    private static void Link(ref Html h, string href, string labelKey, ButtonKind kind, bool mini, string? icon, bool iconOnly, bool newTab)
     {
-        h.Open(Tag.A); ButtonLook.Classes(ref h, kind, iconOnly, false); if (mini) h.Class("sm"u8); h.Set(Attr.Href, href);
+        h.Open(Tag.A); ButtonLook.Classes(ref h, kind, iconOnly, false); if (mini) h.Class("sm"u8); h.Set(Attr.Href, href); if (newTab) h.NewTab();
         ButtonLook.Content(ref h, labelKey, icon, iconOnly);
         ButtonLook.Inside(ref h, labelKey, icon, iconOnly);
         h.Close(Tag.A);

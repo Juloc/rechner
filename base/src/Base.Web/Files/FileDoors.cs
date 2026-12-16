@@ -77,8 +77,9 @@ internal static class FileDoors
         scope.SetClient(ctx.RequestServices.GetRequiredService<IClientReader>().Read(ctx));
         var request = ctx.Request;
         var app = ctx.RequestServices.GetRequiredService<AppId>();
-        var caller = await scope.ResolveCallerAsync(request.Cookies[Cookies.SessionName(app, request.IsHttps)], ctx.RequestAborted);
-        if (scope.NewSessionToken is { } fresh) ctx.Response.Cookies.Append(Cookies.SessionName(app, request.IsHttps), fresh, Cookies.Options(request, TimeSpan.FromDays(Cookies.SessionDays)));
+        var read = Cookies.ReadSession(app, request);
+        var caller = await scope.ResolveCallerAsync(read.Value, ctx.RequestAborted);
+        if (scope.NewSessionToken is { } fresh) Cookies.WriteSession(ctx.Response, request, app, fresh, read.Framed);
         if (caller is null) { await Errors(ctx).WriteAsync(ctx, Error.Unauthorized()); return null; }
         return (scope, caller);
     }
@@ -154,7 +155,6 @@ internal static class FileDoors
         if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } cap) cap.MaxRequestBodySize = limits.MaxFile + Slack;
         request.Body = new LimitedBody(request.Body, limits.MaxFile + Slack);
 
-        string? tempPath = null;
         var placed = Guid.Empty;
         try
         {
@@ -184,40 +184,13 @@ internal static class FileDoors
                 }
                 if (name != "file") continue;
 
-                // the file: written to a temporary file, counted, hashed and judged by its first bytes while it streams (FILE-01, FILE-02)
+                // the file: written to a temporary file, counted, hashed and judged by its first bytes while it streams (FILE-01, FILE-02); the same intake as a save of the server (FileSaver)
                 var shownName = FileNames.Clean(HeaderUtilities.RemoveQuotes(disposition.FileNameStar).Value ?? HeaderUtilities.RemoveQuotes(disposition.FileName).Value);
-                var declared = FileKinds.CleanDeclared(section.ContentType);
-                string? failed = null;
-                long total = 0;
-                var head = new byte[FileKinds.HeadBytes];
-                var headLength = 0;
-                var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                var buffer = ArrayPool<byte>.Shared.Rent(80 * 1024);
-                try
-                {
-                    await using var temp = disk.NewTemp(out tempPath);
-                    int read;
-                    while ((read = await section.Body.ReadAsync(buffer.AsMemory(), ct)) > 0)
-                    {
-                        total += read;
-                        if (total > limits.MaxFile) { failed = "files.too_large"; break; }
-                        if (limits.Used + total > limits.Quota) { failed = "files.quota"; break; }       // the early check: the one that holds is in SaveFile, under the lock of the person
-                        if (headLength < head.Length) { var take = Math.Min(read, head.Length - headLength); Array.Copy(buffer, 0, head, headLength, take); headLength += take; }
-                        sha.AppendData(buffer, 0, read);
-                        await temp.WriteAsync(buffer.AsMemory(0, read), ct);
-                    }
-                    if (failed is null) await temp.FlushAsync(ct);
-                }
-                finally { ArrayPool<byte>.Shared.Return(buffer); }
-
-                if (failed is null && total == 0) failed = "files.empty";
-                if (failed is not null) return Back(ctx, back, HintFor(failed));       // the temporary file goes in the finally below
-
-                var id = Guid.NewGuid();
-                disk.Place(tempPath!, id);
+                var taken = await FileIntake.TakeAsync(section.Body, disk, shownName, FileKinds.CleanDeclared(section.ContentType), ownerKey, limits, ct);
+                if (taken.Failed is not null) return Back(ctx, back, HintFor(taken.Failed));
+                var draft = taken.Draft!;
+                var id = draft.Id;
                 placed = id;
-                tempPath = null;
-                var draft = new FileDraft(id, ownerKey, shownName, FileKinds.Served(FileKinds.Sniff(head.AsSpan(0, headLength))), declared, total, sha.GetHashAndReset());
                 var saved = await scope.Run(save, draft, ct);
                 if (!saved.Ok)
                 {
@@ -226,11 +199,7 @@ internal static class FileDoors
                     return Back(ctx, back, HintFor(saved.Error!.Code));
                 }
                 placed = Guid.Empty;       // stored: from here on the sweep and the purge own the bytes
-                foreach (var observer in observers)
-                {
-                    try { await observer.SavedAsync(saved.Value, disk.PathOf(id), ct); }
-                    catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning(e, "A file observer failed for a stored file; the file stays."); }
-                }
+                await FileIntake.NotifyAsync(observers, saved.Value, disk.PathOf(id), log, ct);
                 return Back(ctx, back, "files.saved");
             }
             return Back(ctx, back, HintFor(tokenSeen ? "files.none" : "files.failed"));
@@ -243,7 +212,6 @@ internal static class FileDoors
         }
         finally
         {
-            if (tempPath is not null) FileDisk.DeleteTemp(tempPath);
             if (placed != Guid.Empty) disk.Delete(placed);
         }
     }
@@ -261,9 +229,14 @@ internal static class FileDoors
         return await ServeAsync(ctx, disk, found.Value, ctx.Request.Query["inline"] == "1", log);
     }
 
+    // the picture icon of the base (image) as a stand-alone drawing: an <img> does not inherit the page's colour, so the stroke is a mid grey that reads on light and dark
+    private static readonly byte[] PlaceholderThumb = System.Text.Encoding.UTF8.GetBytes(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#8a8f98\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\">"
+        + "<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2.5\"/><circle cx=\"9\" cy=\"9.5\" r=\"1.6\"/><path d=\"M3.5 17.5l5.5-5.5 4 4 2.5-2.5 5 5\"/></svg>");
+
     /// <summary>
     /// The thumbnail of a picture (FILE-06): the same session, the same rule of who may read (<see cref="OpenFile"/>: the owner, or a person the app's <see cref="IFileAccess"/> lets in) and the same strict headers as the file; WebP and nothing else,
-    /// <c>Cache-Control: private</c>, and a 404 (the same one as for a file that is not there) when the file is not a picture or has no thumbnail.
+    /// <c>Cache-Control: private</c>, and a 404 (the same one as for a file that is not there) when the file is not a picture; a picture without a thumbnail (yet) gets the picture icon as an SVG, never cached, so a list that wrote its <c>&lt;img&gt;</c> shows no broken image.
     /// </summary>
     private static async Task<IResult> ThumbAsync(HttpContext ctx, Guid id, OpenFile open, FileDisk disk)
     {
@@ -273,11 +246,14 @@ internal static class FileDoors
         var found = await scope.Run(open, id, ctx.RequestAborted);
         if (!found.Ok) { await Errors(ctx).WriteAsync(ctx, found.Error!, caller); return Results.Empty; }
         await scope.Sql.ReleaseAsync();
-        var stream = FileThumbnails.Wants(found.Value.MediaType) ? disk.OpenThumb(id) : null;
-        if (stream is null) { await Errors(ctx).WriteAsync(ctx, Error.NotFound()); return Results.Empty; }
+        var wants = FileThumbnails.Wants(found.Value.MediaType);
+        var stream = wants ? disk.OpenThumb(id) : null;
+        if (stream is null && !wants) { await Errors(ctx).WriteAsync(ctx, Error.NotFound()); return Results.Empty; }
         var headers = ctx.Response.Headers;
-        headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'";
+        headers.ContentSecurityPolicy = FileHeaders.Policy(ctx);
         headers["X-Content-Type-Options"] = "nosniff";
+        // a picture whose thumbnail is not there (not made yet, refused, or a seeded file without bytes): the page already wrote its <img>, so the answer is the picture icon, not a 404 and a broken image; never cached, so the real one shows as soon as it exists
+        if (stream is null) return Results.Bytes(PlaceholderThumb, "image/svg+xml");
         headers.CacheControl = "private";
         return Results.Stream(stream, "image/webp", null, null, new EntityTagHeaderValue("\"" + Convert.ToHexString(found.Value.Sha256).ToLowerInvariant()[..32] + "t\""), enableRangeProcessing: false);
     }
@@ -297,14 +273,7 @@ internal static class FileDoors
         }
         var type = FileKinds.Served(file.MediaType);
         var inline = wantInline && FileKinds.Inline.Contains(type);
-        var disposition = new ContentDispositionHeaderValue(inline ? "inline" : "attachment");
-        disposition.SetHttpFileName(file.Name);
-        var headers = ctx.Response.Headers;
-        headers.ContentDisposition = disposition.ToString();
-        // a PDF is drawn by the browser's own viewer, which a sandbox would stop; everything else is sandboxed with no source at all
-        headers.ContentSecurityPolicy = inline && type == "application/pdf" ? "default-src 'none'; frame-ancestors 'none'" : "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'";
-        headers["X-Content-Type-Options"] = "nosniff";
-        headers.CacheControl = "private, no-store";
+        FileHeaders.Write(ctx, type, inline, file.Name);
         return Results.Stream(stream, type, null, null, new EntityTagHeaderValue("\"" + Convert.ToHexString(file.Sha256).ToLowerInvariant()[..32] + "\""), enableRangeProcessing: true);
     }
 

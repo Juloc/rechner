@@ -28,7 +28,7 @@ internal static class PageDocument
     /// <summary>Whether the client asks for a page: a browser's <c>Accept</c> names <c>text/html</c>. A script or a tool that does not keeps the short plain text.</summary>
     public static bool AcceptsHtml(HttpRequest request) => request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase);
 
-    public static void WriteHead(Html h, string? titleKey, string? titleText, string? appName, TextSet set, Caller? caller, Assets assets, PageUses uses, bool installable = false, Look? look = null, string? styleNonce = null)
+    public static void WriteHead(Html h, string? titleKey, string? titleText, string? appName, TextSet set, Caller? caller, Assets assets, PageUses uses, bool installable = false, Look? look = null, string? styleNonce = null, string? deskOrigin = null, bool designedIcons = false)
     {
         h.Raw("<!doctype html>"u8);
         h.Open(Tag.Html); h.Set(Attr.Lang, set.Language);
@@ -44,6 +44,8 @@ internal static class PageDocument
         h.Open(Tag.Meta); h.Set(Attr.NameOf, "viewport"); h.Set(Attr.Content, "width=device-width, initial-scale=1");
         // the nonce of a page that declared StyleNonce, for its script to read (SEC-02); no other page has the element
         if (styleNonce is not null) { h.Open(Tag.Meta); h.Set(Attr.NameOf, "style-nonce"); h.Set(Attr.Content, styleNonce); }
+        // an app that opted in to the dock (decision 475) names the origin of the desk that frames it, taken from its own settings by the server (the one it allows in frame-ancestors), never from a request; dock.js posts to that origin only
+        if (deskOrigin is not null) { h.Open(Tag.Meta); h.Set(Attr.NameOf, "base-desk"); h.Set(Attr.Content, deskOrigin); }
         h.Open(Tag.Title);
         if (titleKey is not null) h.T(titleKey); else if (titleText is not null) h.Text(titleText);
         if (appName is not null) { if (titleKey is not null || titleText is not null) h.Text(" · "); h.Text(appName); }
@@ -52,7 +54,14 @@ internal static class PageDocument
         if (installable && caller is not null)
         {
             h.Open(Tag.Link); h.Set(Attr.Rel, "manifest"); h.Set(Attr.Href, "/manifest.webmanifest");
-            h.Open(Tag.Link); h.Set(Attr.Rel, "icon"); h.Set(Attr.Type, "image/svg+xml"); h.Set(Attr.Href, "/icon.svg");
+            if (designedIcons)
+            {
+                // the hand-drawn small favicons of the designed set: the svg for browsers that take it, the 32 px png and the ico for the others
+                h.Open(Tag.Link); h.Set(Attr.Rel, "icon"); h.Set(Attr.Type, "image/svg+xml"); h.Set(Attr.Href, "/favicon.svg");
+                h.Open(Tag.Link); h.Set(Attr.Rel, "icon"); h.Set(Attr.Type, "image/png"); h.Set(Attr.Sizes, "32x32"); h.Set(Attr.Href, "/favicon-32.png");
+                h.Open(Tag.Link); h.Set(Attr.Rel, "icon"); h.Set(Attr.Sizes, "48x48"); h.Set(Attr.Href, "/favicon.ico");
+            }
+            else { h.Open(Tag.Link); h.Set(Attr.Rel, "icon"); h.Set(Attr.Type, "image/svg+xml"); h.Set(Attr.Href, "/icon.svg"); }
             h.Open(Tag.Link); h.Set(Attr.Rel, "apple-touch-icon"); h.Set(Attr.Href, "/apple-touch-icon.png");
         }
         // the font of the look is asked for at once, with the stylesheets, not only when the first text has been laid out: it is the exact address tokens.css names, so it is fetched once.
@@ -75,6 +84,7 @@ internal static class PageDocument
             h.Open(Tag.Link); h.Set(Attr.Rel, "stylesheet"); h.Set(Attr.Href, "/accent/" + accent + ".css");
         }
         // the modules last: a module is deferred by the browser anyway, and a page that used no scripted part links none (CODE-06, PAGE-01)
+        if (deskOrigin is not null && assets.Has("dock.js")) { h.Open(Tag.Script); h.Set(Attr.Type, "module"); h.Set(Attr.Src, assets.Url("dock.js")); h.Close(Tag.Script); }      // first, so the page's own modules find baseDock
         foreach (var file in uses.Files)
             if (file.EndsWith(".js", StringComparison.Ordinal))
             {
@@ -82,15 +92,11 @@ internal static class PageDocument
             }
         if (installable && caller is not null)
         {
-            // the texts of the offer "new version" come as attributes, as every script gets its texts (I18N-01); the module registers /sw.js and shows the offer when a new worker waits (decision 78)
-            h.Open(Tag.Script); h.Set(Attr.Type, "module"); h.Set(Attr.Src, assets.Url("pwa.js"));
-            h.AttrT(DataUpdate, "pwa.update"); h.AttrT(DataUpdateNow, "pwa.update_now");
-            h.Close(Tag.Script);
+            // the module only registers /sw.js; a new version needs no click (decision 742)
+            h.Open(Tag.Script); h.Set(Attr.Type, "module"); h.Set(Attr.Src, assets.Url("pwa.js")); h.Close(Tag.Script);
         }
         h.Close(Tag.Head);
     }
-
-    private static readonly Attr DataUpdate = Attr.Data("update"), DataUpdateNow = Attr.Data("update-now");
 
     private static bool IsStyle(string file) => file.EndsWith(".css", StringComparison.Ordinal);
 

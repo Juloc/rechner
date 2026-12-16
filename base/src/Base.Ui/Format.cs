@@ -31,6 +31,10 @@ public sealed class FormatSpec
     public string Decimal { get; init; } = ".";
     public string Group { get; init; } = ",";
     public Around Percent { get; init; } = new("", "%");
+    /// <summary>A rate of bytes: <c>{n}/s</c> around a size (<c>12 MB/s</c>).</summary>
+    public Around Rate { get; init; } = new("", "/s");
+    /// <summary>A time span in its largest whole unit: seconds, minutes, hours, days (<c>{n} s</c>, <c>{n} min</c>, <c>{n} h</c>, <c>{n} d</c>).</summary>
+    public Around[] Duration { get; init; } = [new("", " s"), new("", " min"), new("", " h"), new("", " d")];
     /// <summary>The thousands, millions and billions of a compact number.</summary>
     public Around[] Compact { get; init; } = [new("", "K"), new("", "M"), new("", "B")];
     /// <summary>The units of a size: bytes, kilo-, mega-, giga-, terabytes (powers of 1000).</summary>
@@ -45,6 +49,13 @@ public sealed class FormatSpec
     public string ShortDate { get; init; } = "{wd} {d} {mon}";
     /// <summary>The short date of another year: the same with <c>{yyyy}</c>.</summary>
     public string ShortDateYear { get; init; } = "{wd} {d} {mon} {yyyy}";
+    /// <summary>A date for a chart's axis: the short date without the weekday, <c>{d}</c> and <c>{mon}</c>.</summary>
+    public string Axis { get; init; } = "{d} {mon}";
+    /// <summary>A moment (decision 522): <c>{d}</c>, <c>{mon}</c>, <c>{yyyy}</c> and <c>{t}</c> (the clock, <c>17:37</c>); the year is always there.</summary>
+    public string Stamp { get; init; } = "{d} {mon} {yyyy}, {t}";
+    /// <summary>A moment of today and one of yesterday: only <c>{t}</c> and the word.</summary>
+    public string StampToday { get; init; } = "today {t}";
+    public string StampYesterday { get; init; } = "yesterday {t}";
 
     private static string Of(TextSet set, string key, string fallback) => set.TryGet(key, out var bytes) ? Encoding.UTF8.GetString(bytes) : fallback;
 
@@ -56,6 +67,8 @@ public sealed class FormatSpec
             Decimal = Of(set, "fmt.decimal", d.Decimal),
             Group = Of(set, "fmt.group", d.Group),
             Percent = Around.Parse(Of(set, "fmt.percent", "{n}%")),
+            Rate = Around.Parse(Of(set, "fmt.rate", "{n}/s")),
+            Duration = [Around.Parse(Of(set, "fmt.dur.s", "{n} s")), Around.Parse(Of(set, "fmt.dur.m", "{n} min")), Around.Parse(Of(set, "fmt.dur.h", "{n} h")), Around.Parse(Of(set, "fmt.dur.d", "{n} d"))],
             Compact = [Around.Parse(Of(set, "fmt.compact.k", "{n}K")), Around.Parse(Of(set, "fmt.compact.m", "{n}M")), Around.Parse(Of(set, "fmt.compact.b", "{n}B"))],
             Units = [Of(set, "fmt.unit.b", "B"), Of(set, "fmt.unit.k", "kB"), Of(set, "fmt.unit.m", "MB"), Of(set, "fmt.unit.g", "GB"), Of(set, "fmt.unit.t", "TB")],
             Date = Of(set, "fmt.date", d.Date),
@@ -63,6 +76,10 @@ public sealed class FormatSpec
             Months = Enumerable.Range(1, 12).Select(i => Of(set, "fmt.month." + i, d.Months[i - 1])).ToArray(),
             ShortDate = Of(set, "fmt.short", d.ShortDate),
             ShortDateYear = Of(set, "fmt.short_year", d.ShortDateYear),
+            Axis = Of(set, "fmt.axis", d.Axis),
+            Stamp = Of(set, "fmt.stamp", d.Stamp),
+            StampToday = Of(set, "fmt.stamp_today", d.StampToday),
+            StampYesterday = Of(set, "fmt.stamp_yesterday", d.StampYesterday),
         };
     }
 }
@@ -150,9 +167,11 @@ public static class Format
     }
 
     /// <summary>A size in bytes by powers of 1000: <c>999 B</c>, <c>1.5 MB</c>, <c>12 MB</c> (one decimal below ten of a unit).</summary>
-    public static int Bytes(Span<char> dest, long value, FormatSpec s)
+    public static int Bytes(Span<char> dest, long value, FormatSpec s) => Size(dest, value, s);
+
+    private static int Size(Span<char> dest, double value, FormatSpec s)
     {
-        var abs = Math.Abs((double)value);
+        var abs = Math.Abs(value);
         var tier = 0;
         var scaled = abs;
         while (tier < 4 && scaled >= 1000) { scaled /= 1000; tier++; }
@@ -167,6 +186,24 @@ public static class Format
         dest[n++] = NoBreakSpace;
         s.Units[tier].CopyTo(dest[n..]);
         return n + s.Units[tier].Length;
+    }
+
+    /// <summary>A rate of bytes per second by the rule of <see cref="Bytes"/> inside the pattern of the language: <c>12 MB/s</c>.</summary>
+    public static int Rate(Span<char> dest, double bytesPerSecond, FormatSpec s)
+    {
+        Span<char> size = stackalloc char[40];
+        var len = Size(size, double.IsFinite(bytesPerSecond) ? bytesPerSecond : 0, s);
+        return Around(dest, s.Rate, size[..len]);
+    }
+
+    /// <summary>A span in its largest whole unit, floored: <c>41 d</c> (German <c>41 Tg.</c>), <c>2 h</c>, <c>5 min</c>, <c>59 s</c>; a negative span is 0 s.</summary>
+    public static int Duration(Span<char> dest, TimeSpan span, FormatSpec s)
+    {
+        var seconds = Math.Max(0, (long)span.TotalSeconds);
+        var (tier, n) = seconds >= 86400 ? (3, seconds / 86400) : seconds >= 3600 ? (2, seconds / 3600) : seconds >= 60 ? (1, seconds / 60) : (0, seconds);
+        Span<char> number = stackalloc char[24];
+        var len = Number(number, n, 0, s);
+        return Around(dest, s.Duration[tier], number[..len]);
     }
 
     /// <summary>A fraction as a percentage: <c>0.125</c> with one decimal is <c>12.5%</c> (German: <c>12,5 %</c>).</summary>
@@ -236,6 +273,43 @@ public static class Format
     public static int ShortDate(Span<char> dest, DateTimeOffset at, DateTimeOffset now, TimeZoneInfo zone, FormatSpec s) =>
         ShortDate(dest, DateOnly.FromDateTime(In(at, zone).DateTime), DateOnly.FromDateTime(In(now, zone).DateTime), s);
 
+    /// <summary>Fills a pattern of <c>{wd}</c>, <c>{d}</c>, <c>{mon}</c>, <c>{yyyy}</c> and <c>{t}</c> (the clock) for a local moment.</summary>
+    private static int Fill(Span<char> dest, string text, DateTime local, FormatSpec s, string name)
+    {
+        var pattern = text.AsSpan();
+        var n = 0;
+        while (!pattern.IsEmpty)
+        {
+            var open = pattern.IndexOf('{');
+            var close = open < 0 ? -1 : pattern[open..].IndexOf('}');
+            if (open < 0 || close < 0) { pattern.CopyTo(dest[n..]); return n + pattern.Length; }
+            pattern[..open].CopyTo(dest[n..]); n += open;
+            var token = pattern.Slice(open + 1, close - 1);
+            if (token.SequenceEqual("wd")) { var w = s.Weekdays[((int)local.DayOfWeek + 6) % 7]; w.CopyTo(dest[n..]); n += w.Length; }
+            else if (token.SequenceEqual("mon")) { var m = s.Months[local.Month - 1]; m.CopyTo(dest[n..]); n += m.Length; }
+            else if (token.SequenceEqual("d")) { local.Day.TryFormat(dest[n..], out var w, default, CultureInfo.InvariantCulture); n += w; }
+            else if (token.SequenceEqual("yyyy")) { local.Year.TryFormat(dest[n..], out var w, "0000", CultureInfo.InvariantCulture); n += w; }
+            else if (token.SequenceEqual("t")) { Two(dest, ref n, local.Hour); dest[n++] = ':'; Two(dest, ref n, local.Minute); }
+            else throw new InvalidOperationException($"The text {name} has the place '{{{token}}}', which is not one of wd, d, mon, yyyy and t.");
+            pattern = pattern[(open + close + 1)..];
+        }
+        return n;
+    }
+
+    /// <summary>A date for a chart's axis (<c>19 Oct</c>, German <c>19. Okt.</c>): the short date without the weekday (decision 522).</summary>
+    public static int Axis(Span<char> dest, DateOnly date, FormatSpec s) => Fill(dest, s.Axis, date.ToDateTime(TimeOnly.MinValue), s, "fmt.axis");
+
+    /// <summary>
+    /// A moment as the family writes it (decision 522): <c>2 Dec 2026, 17:37</c> (German <c>2. Dez. 2026, 17:37</c>), and near now only the word and the clock: <c>today 17:37</c> (<c>heute 17:37</c>),
+    /// <c>yesterday 17:37</c> (<c>gestern 17:37</c>). A date alone in a list is <see cref="ShortDate(Span{char}, DateTimeOffset, DateTimeOffset, TimeZoneInfo, FormatSpec)"/>.
+    /// </summary>
+    public static int Stamp(Span<char> dest, DateTimeOffset at, DateTimeOffset now, TimeZoneInfo zone, FormatSpec s)
+    {
+        var diff = DayDiff(at, now, zone);
+        var local = In(at, zone).DateTime;
+        return diff == 0 ? Fill(dest, s.StampToday, local, s, "fmt.stamp_today") : diff == -1 ? Fill(dest, s.StampYesterday, local, s, "fmt.stamp_yesterday") : Fill(dest, s.Stamp, local, s, "fmt.stamp");
+    }
+
     /// <summary>The time of day on a 24 hour clock in the zone: <c>14:05</c>.</summary>
     public static int Clock(Span<char> dest, DateTimeOffset at, TimeZoneInfo zone)
     {
@@ -244,6 +318,16 @@ public static class Format
         Two(dest, ref n, l.Hour);
         dest[n++] = ':';
         Two(dest, ref n, l.Minute);
+        return n;
+    }
+
+    /// <summary>The time of day with seconds on a 24 hour clock in the zone: <c>14:05:09</c>.</summary>
+    public static int ClockSeconds(Span<char> dest, DateTimeOffset at, TimeZoneInfo zone)
+    {
+        var l = In(at, zone);
+        var n = Clock(dest, at, zone);
+        dest[n++] = ':';
+        Two(dest, ref n, l.Second);
         return n;
     }
 
