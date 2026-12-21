@@ -1,0 +1,127 @@
+class	src/Rechner/Components/MachineBar.cs	btn
+class	src/Rechner/Components/MachineBar.cs	icon-only
+class	src/Rechner/Components/MachineBar.cs	mb-facts
+class	src/Rechner/Components/MachineBar.cs	mb-facts
+class	src/Rechner/Components/MachineBar.cs	mb-i
+class	src/Rechner/Components/MachineBar.cs	mb-ic
+class	src/Rechner/Components/MachineBar.cs	mb-live
+class	src/Rechner/Components/MachineBar.cs	mb-name
+class	src/Rechner/Components/MachineBar.cs	mbar
+class	src/Rechner/Components/MachineBar.cs	quiet
+class	src/Rechner/Components/MachineBar.cs	sm
+class	src/Rechner/Components/Tiles.cs	(expression)
+class	src/Rechner/Components/Tiles.cs	big
+class	src/Rechner/Components/Tiles.cs	k
+class	src/Rechner/Components/Tiles.cs	k
+class	src/Rechner/Components/Tiles.cs	on
+class	src/Rechner/Components/Tiles.cs	rk-core
+class	src/Rechner/Components/Tiles.cs	rk-cores
+class	src/Rechner/Components/Tiles.cs	rk-facts
+class	src/Rechner/Components/Tiles.cs	rk-tile
+class	src/Rechner/Components/Tiles.cs	rk-tiles
+class	src/Rechner/Components/Tiles.cs	rm
+class	src/Rechner/Components/Tiles.cs	rm
+class	src/Rechner/Components/Tiles.cs	stat-tile
+class	src/Rechner/Components/Tiles.cs	stat-tiles
+class	src/Rechner/Components/Tiles.cs	w
+class	src/Rechner/Pages/Hosts/OverviewPage.cs	ov-two
+class	src/Rechner/Pages/Hosts/OverviewPage.cs	sec
+class	src/Rechner/Pages/Hosts/OverviewPage.cs	sec
+class	src/Rechner/Pages/Hosts/PerformancePage.cs	ct
+class	src/Rechner/Pages/Hosts/PerformancePage.cs	muted
+class	src/Rechner/Pages/Hosts/PerformancePage.cs	muted
+class	src/Rechner/Pages/Hosts/PerformancePage.cs	muted
+class	src/Rechner/Pages/Hosts/PerformancePage.cs	ov-top
+class	src/Rechner/Pages/Hosts/PerformancePage.cs	rk-big
+class	src/Rechner/Pages/Hosts/PerformancePage.cs	rk-head
+class	src/Rechner/Pages/Hosts/PerformancePage.cs	rk-later
+class	src/Rechner/Pages/Hosts/PerformancePage.cs	rk-two
+class	src/Rechner/Pages/Hosts/ProcessPanel.cs	muted
+class	src/Rechner/Pages/Hosts/ProcessPanel.cs	pan-acts
+class	src/Rechner/Pages/Hosts/ProcessPanel.cs	pan-head
+class	src/Rechner/Pages/Hosts/ProcessPanel.cs	pan-sec
+class	src/Rechner/Pages/Hosts/ProcessPanel.cs	pan-sec
+class	src/Rechner/Pages/Hosts/ProcessPanel.cs	rm
+class	src/Rechner/Pages/Hosts/ProcessesPage.cs	table-bar-head
+class	src/Rechner/Pages/Hosts/ServicesPage.cs	cut
+class	src/Rechner/Pages/Hosts/ServicesPage.cs	rm
+class	src/Rechner/Pages/Hosts/ServicesPage.cs	rm
+class	src/Rechner/Pages/Hosts/ServicesPage.cs	table-bar-head
+class	src/Rechner/Pages/Hosts/SoonPage.cs	muted
+class	src/Rechner/Pages/Hosts/UpdatesPage.cs	rm
+class	src/Rechner/Pages/Hosts/UpdatesPage.cs	table-bar-head
+css	src/Rechner/Assets/app.css	.cut
+css	src/Rechner/Assets/app.css	.mbar
+css	src/Rechner/Assets/app.css	.mbar .chips
+css	src/Rechner/Assets/app.css	.mbar .grow
+css	src/Rechner/Assets/app.css	.mbar .mb-facts
+css	src/Rechner/Assets/app.css	.mbar .mb-facts
+css	src/Rechner/Assets/app.css	.mbar .mb-i
+css	src/Rechner/Assets/app.css	.mbar .mb-i
+css	src/Rechner/Assets/app.css	.mbar .mb-ic
+css	src/Rechner/Assets/app.css	.mbar .mb-live
+css	src/Rechner/Assets/app.css	.mbar .mb-live i
+css	src/Rechner/Assets/app.css	.mbar .mb-name
+css	src/Rechner/Assets/app.css	.mbar .mb-name + .mb-i
+css	src/Rechner/Assets/app.css	.mbar .mb-name .icon
+css	src/Rechner/Assets/app.css	.ov-top
+css	src/Rechner/Assets/app.css	.ov-top .meter-label
+css	src/Rechner/Assets/app.css	.ov-top a
+css	src/Rechner/Assets/app.css	.ov-top a:hover
+css	src/Rechner/Assets/app.css	.ov-top b
+css	src/Rechner/Assets/app.css	.ov-top li
+css	src/Rechner/Assets/app.css	.ov-two, .rk-two
+css	src/Rechner/Assets/app.css	.ov-two, .rk-two
+css	src/Rechner/Assets/app.css	.pan-acts
+css	src/Rechner/Assets/app.css	.pan-acts .btn
+css	src/Rechner/Assets/app.css	.pan-head
+css	src/Rechner/Assets/app.css	.pan-sec
+css	src/Rechner/Assets/app.css	.pan-sec .spark
+css	src/Rechner/Assets/app.css	.pan-sec h3
+css	src/Rechner/Assets/app.css	.rk-big
+css	src/Rechner/Assets/app.css	.rk-big
+css	src/Rechner/Assets/app.css	.rk-core
+css	src/Rechner/Assets/app.css	.rk-core .spark
+css	src/Rechner/Assets/app.css	.rk-core > span
+css	src/Rechner/Assets/app.css	.rk-core > span b
+css	src/Rechner/Assets/app.css	.rk-cores
+css	src/Rechner/Assets/app.css	.rk-facts
+css	src/Rechner/Assets/app.css	.rk-facts .big dd
+css	src/Rechner/Assets/app.css	.rk-facts .big dd
+css	src/Rechner/Assets/app.css	.rk-facts > div
+css	src/Rechner/Assets/app.css	.rk-facts dd
+css	src/Rechner/Assets/app.css	.rk-facts dt
+css	src/Rechner/Assets/app.css	.rk-head
+css	src/Rechner/Assets/app.css	.rk-head .ct
+css	src/Rechner/Assets/app.css	.rk-later
+css	src/Rechner/Assets/app.css	.rk-tile
+css	src/Rechner/Assets/app.css	.rk-tile .rm
+css	src/Rechner/Assets/app.css	.rk-tile .spark
+css	src/Rechner/Assets/app.css	.rk-tile b
+css	src/Rechner/Assets/app.css	.rk-tile.on
+css	src/Rechner/Assets/app.css	.rk-tile.w b
+css	src/Rechner/Assets/app.css	.rk-tiles
+css	src/Rechner/Assets/app.css	.rk-two
+css	src/Rechner/Assets/app.css	.rm
+css	src/Rechner/Assets/app.css	.sec
+css	src/Rechner/Assets/app.css	.side-panel .facts
+css	src/Rechner/Assets/app.css	.side-panel .facts dd
+css	src/Rechner/Assets/app.css	.side-panel .facts dt
+css	src/Rechner/Assets/app.css	.stat-tile
+css	src/Rechner/Assets/app.css	.stat-tile .k
+css	src/Rechner/Assets/app.css	.stat-tile b
+css	src/Rechner/Assets/app.css	.stat-tile.d b
+css	src/Rechner/Assets/app.css	.stat-tile.w b
+css	src/Rechner/Assets/app.css	.stat-tile:last-child
+css	src/Rechner/Assets/app.css	.stat-tiles
+css	src/Rechner/Assets/app.css	.stat-tiles
+css	src/Rechner/Assets/app.css	.t-explorer td .meter-row
+css	src/Rechner/Assets/app.css	.t-explorer td .rm
+css	src/Rechner/Assets/app.css	.t-explorer td .spark
+css	src/Rechner/Assets/app.css	.t-explorer td .spark .sp-area
+css	src/Rechner/Assets/app.css	@media (max-width: 899px)
+css	src/Rechner/Assets/app.css	@media (max-width: 899px)
+css	src/Rechner/Assets/app.css	@media (max-width: 899px)
+css	src/Rechner/Assets/app.css	@media (max-width: 899px)
+css	src/Rechner/Assets/app.css	a.rk-tile:hover
+css	src/Rechner/Assets/app.css	a.stat-tile:hover
