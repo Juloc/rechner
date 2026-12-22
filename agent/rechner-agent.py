@@ -42,7 +42,7 @@ if sys.version_info < MIN_PYTHON:
 import argparse, base64, hashlib, hmac, http.client, http.server, ipaddress, json, logging, logging.handlers, os, queue, random, re, shutil, signal, socket, socketserver, ssl, stat, struct, subprocess, tempfile, threading, time
 import urllib.error, urllib.parse, urllib.request
 
-AGENT_VERSION = "0.18.1"     # der Server lehnt aeltere ab (AgentLinks.MinAgentVersion); ab 0.18.0 gibt es --role host|desktop (zwei Agenten je Rechner), --code-stdin und die von Apps gesetzten Wake-on-LAN-Ziele (/v1/host/wol/targets); ab 0.17.0 verlangen die Prozess-Aktionen die Startzeit, der Agent hat keine Optionen --allow-updates/--allow-reboot mehr und ein Update wartet, solange eine Schreib-Aktion laeuft; ab 0.16.0 nennt sysinfo die Netzwerkkarten (nics) und es gibt mit dem Wort wol /v1/host/wol (Wake-on-LAN); ab 0.15.0 gibt es mit dem Wort processes /v1/host/process/end|kill|renice; ab 0.4.0 aktualisiert er sich auf Anweisung selbst; ab 0.5.0 gibt es den Host-Modus; ab 0.6.0 Schreib-Aktionen; ab 0.7.0 beantwortet auch der Desktop-Agent die Host-Anfragen (hello: caps desktop/host); ab 0.8.0 Dateien als root (Wort files-root, /v1/host/files/*); ab 0.9.1 erkennt der Agent eine tote Verbindung in rund 10 s (Ping alle 5 s, Frist 10 s, hello: hb) und verbindet mit zufaellig gestreutem Abstand neu; ab 0.10.0 nennt /v1/apps je Programm die Fensterklasse (wmclass) fuer den Dock; ab 0.11.0 nennt sysinfo die Temperatur echter CPU- und Board-Sensoren (temps); ab 0.12.0 nennt /v1/windows den Arbeitsbereich ohne Panels (workarea), damit JulOS die Leiste aus dem Bild schneidet; ab 0.14.0 gibt es /v1/host/processes und cpuPercent/cpuCores in sysinfo; der Agent heisst jetzt rechner-agent (Pfade /etc/rechner-agent, Dienst rechner-agent; das Link-Protokoll ist unveraendert); ab 0.13.0 nennt /v1/apps je Programm die Kategorien der .desktop-Datei (categories) fuer das Startmenue; ab 0.18.1 zeigt die Update-Liste halb eingerichtete Pakete auch, wenn `dpkg --audit` mit 1 endet, und sagt mit brokenKnown, ob sie es weiss
+AGENT_VERSION = "0.18.1"     # der Server lehnt aeltere ab (AgentLinks.MinAgentVersion); ab 0.18.0 gibt es --role host|desktop (zwei Agenten je Rechner), --code-stdin und die von Apps gesetzten Wake-on-LAN-Ziele (/v1/host/wol/targets); ab 0.17.0 verlangen die Prozess-Aktionen die Startzeit, der Agent hat keine Optionen --allow-updates/--allow-reboot mehr und ein Update wartet, solange eine Schreib-Aktion laeuft; ab 0.16.0 nennt sysinfo die Netzwerkkarten (nics) und es gibt mit dem Wort wol /v1/host/wol (Wake-on-LAN); ab 0.15.0 gibt es mit dem Wort processes /v1/host/process/end|kill|renice; ab 0.4.0 aktualisiert er sich auf Anweisung selbst; ab 0.5.0 gibt es den Host-Modus; ab 0.6.0 Schreib-Aktionen; ab 0.7.0 beantwortet auch der Desktop-Agent die Host-Anfragen (hello: caps desktop/host); ab 0.8.0 Dateien als root (Wort files-root, /v1/host/files/*); ab 0.9.1 erkennt der Agent eine tote Verbindung in rund 10 s (Ping alle 5 s, Frist 10 s, hello: hb) und verbindet mit zufaellig gestreutem Abstand neu; ab 0.10.0 nennt /v1/apps je Programm die Fensterklasse (wmclass) fuer den Dock; ab 0.11.0 nennt sysinfo die Temperatur echter CPU- und Board-Sensoren (temps); ab 0.12.0 nennt /v1/windows den Arbeitsbereich ohne Panels (workarea), damit JulOS die Leiste aus dem Bild schneidet; ab 0.14.0 gibt es /v1/host/processes und cpuPercent/cpuCores in sysinfo; der Agent heisst jetzt rechner-agent (Pfade /etc/rechner-agent, Dienst rechner-agent; das Link-Protokoll ist unveraendert); ab 0.13.0 nennt /v1/apps je Programm die Kategorien der .desktop-Datei (categories) fuer das Startmenue; ab 0.18.1 zeigt die Update-Liste halb eingerichtete Pakete (gelesen mit dpkg-query statt `dpkg --audit`, das ohne Root nicht laeuft) und sagt mit brokenKnown, ob sie es weiss
 API_VERSION = 1
 PLATFORM = "linux-x11"         # im Host-Modus "linux-host" (HOST_PLATFORM)
 HOST_PLATFORM = "linux-host"
@@ -1360,16 +1360,30 @@ def apt_lists_checked(lists="/var/lib/apt/lists", stamp="/var/lib/apt/periodic/u
     return int(max(times)) if times else None
 
 
+BROKEN_STATES = ("half-installed", "unpacked", "half-configured", "triggers-awaited", "triggers-pending")
+DPKG_STATES = BROKEN_STATES + ("installed", "config-files", "not-installed")
+DPKG_FORMAT = "${binary:Package}\\t${db:Status-Want}\\t${db:Status-Status}\\t${db:Status-Eflag}\\n"
+
+
 def broken_packages():
-    """(Pakete, bekannt): die halb eingerichteten Pakete (`dpkg --audit`, lesend, ohne Root). dpkg endet mit 1, wenn es etwas findet; jeder andere Ausgang als 0 und 1, keine Antwort oder
-    eine Ausgabe ohne Paketnamen heisst "unbekannt" (bekannt = False), nie "nichts"."""
-    r = run_cmd(["dpkg", "--audit"], 15)
-    if not r or r[0] not in (0, 1):
+    """(Pakete, bekannt): die halb eingerichteten Pakete. Nicht `dpkg --audit`: das prueft die Sperrdatei und endet fuer den Agenten (ohne Root) mit 2. `dpkg-query -W` liest ohne Rechte
+    /var/lib/dpkg/status samt dem Journal in updates/ (nach einem abgebrochenen Lauf steht der Stand erst dort). Halb eingerichtet: Zustand aus BROKEN_STATES oder ein Fehlerzeichen
+    ("reinstreq"). Bekannt nur bei Ende 0 und mindestens einer wohlgeformten Zeile (und, wenn nichts gefunden wurde, ungekuerzter Ausgabe); alles andere heisst "unbekannt", nie "nichts".
+    Waehrend apt laeuft, sind solche Zustaende normal: der Server entscheidet, der Agent meldet nur, was er liest."""
+    r = run_cmd(["dpkg-query", "-W", "--showformat=" + DPKG_FORMAT], 15)
+    if not r or r[0] != 0:
         return [], False
-    if not r[1].strip():
-        return [], r[0] == 0
-    names = summarize_apt(r[1].splitlines())["failedPackages"]
-    return names, bool(names)
+    names, read = [], False
+    for line in r[1].splitlines():
+        part = line.split("\t")
+        if len(part) != 4 or not PKG_RE.match(part[0]) or part[2] not in DPKG_STATES or not part[3]:
+            continue
+        read = True
+        if part[2] in BROKEN_STATES or part[3] != "ok":
+            names.append(part[0])
+    if names:
+        return names, True
+    return [], read and len(r[1]) < MAX_OUTPUT
 
 
 def collect_updates_apt():

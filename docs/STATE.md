@@ -59,7 +59,7 @@ Owner decisions of 13 Dec: Rechner 1.0 only with the actions; wake through anoth
 - Page-wide counts come from the 15 sample processes.
 
 ## The agent (A1, A2 of docs/DESIGN.md, "The Rechner agent")
-- `agent/` on this branch is the one of `dev` (0.18.0) plus 0.18.1: `dpkg --audit` ending with 1 counts as a finding, and the update list says `brokenKnown`.
+- `agent/` on this branch is the one of `dev` (0.18.0) plus 0.18.1: half set up packages are read with `dpkg-query` (the agent has no root, `dpkg --audit` wants the lock file), and the update list says `brokenKnown`.
 - `agent/` holds the agent copied from JulOS `next/src/JulOS/AgentFiles` (origin/dev, agent 0.13.0) and renamed: `rechner-agent.py` (0.14.0), `rechner-agent-helper.py`, `rechner-clip.py`, `install-agent.sh`; Python tests in `agent/tests` (the 9 JulOS test files, adapted, plus `test_processes.py`). Run from `agent/`: `python3 -I -m unittest discover -s tests -t tests` (run as a normal user with `SUDO_USER=`; as root the desktop-branch installer tests find no user, and `test_the_user_service_is_an_option_...` needs systemd: both also fail in JulOS under the same conditions). The old `install-host-agent.sh` and `install-linux-agent.sh` shims are not copied. Description, words, paths and the migration: `docs/AGENT.md`.
 - The link protocol is unchanged (the hello and enrolment fields are the same; self-update accepts `/agent-files/rechner-agent.py` and the old `/agent-files/julos-agent.py`; `~/julos-uploads` keeps its name). Not checked against a running JulOS server.
 - New read paths (no permission word, behind the existing capability `sysinfo`, so the hello has no new word): `GET /v1/host/processes` and `cpuPercent`/`cpuCores` in sysinfo.
