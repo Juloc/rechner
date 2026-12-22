@@ -4,6 +4,7 @@ on:
   push:
     branches: [main, dev]
   pull_request:
+  workflow_dispatch:                         # base/tools/check-gh.sh runs the full check for a work branch
 
 permissions:
   contents: read
@@ -33,6 +34,8 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+      - name: Agent tests (Python, standard library only)
+        run: python3 -m unittest discover -s agent/tests
       - name: Build
         run: dotnet build Rechner.slnx
       - name: Tests (with database; the page budgets are among them)

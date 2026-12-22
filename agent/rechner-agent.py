@@ -39,10 +39,10 @@ MIN_PYTHON = (3, 8)
 if sys.version_info < MIN_PYTHON:
     sys.exit("rechner-agent braucht Python %d.%d oder neuer (gefunden: %s). Auf Debian/Ubuntu: neueres python3 installieren." % (MIN_PYTHON + (sys.version.split()[0],)))
 
-import argparse, base64, hashlib, hmac, http.client, http.server, json, logging, logging.handlers, os, queue, random, re, shutil, signal, socket, socketserver, ssl, stat, struct, subprocess, tempfile, threading, time
+import argparse, base64, hashlib, hmac, http.client, http.server, ipaddress, json, logging, logging.handlers, os, queue, random, re, shutil, signal, socket, socketserver, ssl, stat, struct, subprocess, tempfile, threading, time
 import urllib.error, urllib.parse, urllib.request
 
-AGENT_VERSION = "0.14.0"     # der Server lehnt aeltere ab (AgentLinks.MinAgentVersion); ab 0.4.0 aktualisiert er sich auf Anweisung selbst; ab 0.5.0 gibt es den Host-Modus; ab 0.6.0 Schreib-Aktionen; ab 0.7.0 beantwortet auch der Desktop-Agent die Host-Anfragen (hello: caps desktop/host); ab 0.8.0 Dateien als root (Wort files-root, /v1/host/files/*); ab 0.9.1 erkennt der Agent eine tote Verbindung in rund 10 s (Ping alle 5 s, Frist 10 s, hello: hb) und verbindet mit zufaellig gestreutem Abstand neu; ab 0.10.0 nennt /v1/apps je Programm die Fensterklasse (wmclass) fuer den Dock; ab 0.11.0 nennt sysinfo die Temperatur echter CPU- und Board-Sensoren (temps); ab 0.12.0 nennt /v1/windows den Arbeitsbereich ohne Panels (workarea), damit JulOS die Leiste aus dem Bild schneidet; ab 0.14.0 gibt es /v1/host/processes und cpuPercent/cpuCores in sysinfo; der Agent heisst jetzt rechner-agent (Pfade /etc/rechner-agent, Dienst rechner-agent; das Link-Protokoll ist unveraendert); ab 0.13.0 nennt /v1/apps je Programm die Kategorien der .desktop-Datei (categories) fuer das Startmenue
+AGENT_VERSION = "0.17.0"     # der Server lehnt aeltere ab (AgentLinks.MinAgentVersion); ab 0.17.0 verlangen die Prozess-Aktionen die Startzeit, der Agent hat keine Optionen --allow-updates/--allow-reboot mehr und ein Update wartet, solange eine Schreib-Aktion laeuft; ab 0.16.0 nennt sysinfo die Netzwerkkarten (nics) und es gibt mit dem Wort wol /v1/host/wol (Wake-on-LAN); ab 0.15.0 gibt es mit dem Wort processes /v1/host/process/end|kill|renice; ab 0.4.0 aktualisiert er sich auf Anweisung selbst; ab 0.5.0 gibt es den Host-Modus; ab 0.6.0 Schreib-Aktionen; ab 0.7.0 beantwortet auch der Desktop-Agent die Host-Anfragen (hello: caps desktop/host); ab 0.8.0 Dateien als root (Wort files-root, /v1/host/files/*); ab 0.9.1 erkennt der Agent eine tote Verbindung in rund 10 s (Ping alle 5 s, Frist 10 s, hello: hb) und verbindet mit zufaellig gestreutem Abstand neu; ab 0.10.0 nennt /v1/apps je Programm die Fensterklasse (wmclass) fuer den Dock; ab 0.11.0 nennt sysinfo die Temperatur echter CPU- und Board-Sensoren (temps); ab 0.12.0 nennt /v1/windows den Arbeitsbereich ohne Panels (workarea), damit JulOS die Leiste aus dem Bild schneidet; ab 0.14.0 gibt es /v1/host/processes und cpuPercent/cpuCores in sysinfo; der Agent heisst jetzt rechner-agent (Pfade /etc/rechner-agent, Dienst rechner-agent; das Link-Protokoll ist unveraendert); ab 0.13.0 nennt /v1/apps je Programm die Kategorien der .desktop-Datei (categories) fuer das Startmenue
 API_VERSION = 1
 PLATFORM = "linux-x11"         # im Host-Modus "linux-host" (HOST_PLATFORM)
 HOST_PLATFORM = "linux-host"
@@ -143,8 +143,6 @@ def parse_args(argv=None):
     p.add_argument("--no-socket", action="store_true", help="den lokalen Unix-Socket nicht anbieten")
     p.add_argument("--host", action="store_true", help="Host-Modus (Rechner ohne Desktop: Systemwerte, Updates, Dienste, Docker; nur Python-Standardbibliothek)")
     p.add_argument("--desktop", action="store_true", help="Desktop-Modus erzwingen (ohne GTK/Anzeige mit Fehlermeldung beenden statt in den Host-Modus zu wechseln); er beantwortet auch die Host-Anfragen")
-    p.add_argument("--allow-updates", action="store_true", help="Host-Faehigkeiten (Host-Modus und Desktop-Agent): Installieren von Updates erlauben (wirkt erst mit Stufe 3 des Host-Agenten; sonst /etc/rechner-agent/permissions)")
-    p.add_argument("--allow-reboot", action="store_true", help="Host-Faehigkeiten: Neustart erlauben (wirkt erst mit Stufe 3 des Host-Agenten)")
     p.add_argument("--docker-socket", help="Host-Faehigkeiten: Docker-Socket (Standard /var/run/docker.sock); nur lesend benutzt, ein Socket-Proxy ist besser als die Gruppe docker")
     p.add_argument("--forget", action="store_true", help="gespeicherte Einrichtung loeschen und beenden")
     p.add_argument("--yes", action="store_true", help="uninstall: ohne Rueckfrage")
@@ -505,6 +503,9 @@ class UpdateError(Exception):
         self.status = status
 
 
+UPDATE_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+\Z")
+
+
 def version_tuple(text):
     m = re.match(r"^(\d+)\.(\d+)\.(\d+)", str(text or ""))
     return tuple(int(x) for x in m.groups()) if m else None
@@ -575,9 +576,9 @@ def apply_update(server, message, script=None, allow_http=False, opener=None, cu
     sha256, version = str(message.get("sha256", "")).lower(), message.get("version")
     if not re.fullmatch(r"[0-9a-f]{64}", sha256):
         raise UpdateError(400, "Pruefsumme ungueltig")
-    new_v = version_tuple(version)
-    if new_v is None:
+    if not isinstance(version, str) or not UPDATE_VERSION_RE.match(version):      # ganz, nicht nur der Anfang: "0.17.0+x" wuerde erst nach dem Laden an der Datei scheitern
         raise UpdateError(400, "Version ungueltig")
+    new_v = version_tuple(version)
     url = update_url(server, message.get("path"), allow_http)
     if new_v <= version_tuple(current):
         return current, False
@@ -605,7 +606,7 @@ def apply_update(server, message, script=None, allow_http=False, opener=None, cu
 # Lesen: Systemwerte, Update-Liste, fehlgeschlagene Dienste, Docker-Container. Schreiben (Stufe 3, Abschnitt "Schreib-Aktionen" weiter unten): nur feste Pfade,
 # nur mit lokaler Erlaubnis je Aktionsart, nur ein Auftrag zugleich.
 HOST_CAPS_ALL = ("sysinfo", "updates", "services", "docker")
-CONTROL_RIGHTS = ("updates", "reboot", "services", "docker", "logs", "disks", "files-root")
+CONTROL_RIGHTS = ("updates", "reboot", "services", "docker", "logs", "disks", "files-root", "processes", "wol", "wol-any")
 PERMISSIONS_FILE = os.environ.get("RECHNER_AGENT_PERMISSIONS") or "/etc/rechner-agent/permissions"
 DOCKER_SOCKET = os.environ.get("RECHNER_AGENT_DOCKER_SOCKET") or "/var/run/docker.sock"
 CMD_TIMEOUT = 30
@@ -641,38 +642,45 @@ def read_text(path, limit=1024 * 1024):
 
 # ---- Rechte (Stufe 3): am Server nach Stufe 'control' geprueft, hier noch einmal lokal
 def parse_permissions(text):
-    """Die Datei /etc/rechner-agent/permissions: je Zeile ein Recht (updates, reboot, services, docker, logs, disks, files-root), '#' beginnt einen Kommentar. Unbekanntes wird ignoriert."""
+    """Die Datei /etc/rechner-agent/permissions: je Zeile ein Recht (updates, reboot, services, docker, logs, disks, files-root, processes, wol, wol-any; or lines 'wol NAME MAC [BROADCAST]'), '#' beginnt einen Kommentar. Unbekanntes wird ignoriert."""
     out = set()
     for line in text.splitlines():
         word = line.split("#", 1)[0].strip().lower()
         if word in CONTROL_RIGHTS:
             out.add(word)
+    if parse_wol_targets(text, warn=False):      # das Recht wol auch durch eine Zeile "wol NAME MAC [BROADCAST]": nur eine, die parse_wol_targets annimmt (eine kaputte Zeile gibt nichts frei)
+        out.add("wol")
     return out
 
 
-def read_permissions(path=None, trusted_uids=(0,)):
-    """Rechte aus der lokalen Datei. Sie zaehlt nur, wenn sie einem vertrauten Benutzer (root) gehoert und fuer Gruppe und andere nicht beschreibbar ist:
-    der Agent selbst (eigener Benutzer) kann sich so keine Rechte geben."""
+def read_permission_text(path=None, trusted_uids=(0,)):
+    """Der Text der lokalen Rechte-Datei. Sie zaehlt nur, wenn sie einem vertrauten Benutzer (root) gehoert und fuer Gruppe und andere nicht beschreibbar ist:
+    der Agent selbst (eigener Benutzer) kann sich so keine Rechte geben. Sonst ''."""
     path = path or PERMISSIONS_FILE
     try:
-        st = os.stat(path)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))      # einmal oeffnen, kein Link, kein Warten auf eine FIFO
     except OSError:
-        return set()
-    if st.st_uid not in trusted_uids or st.st_mode & 0o022 or not stat.S_ISREG(st.st_mode):
-        log.warning("Rechte-Datei %s ignoriert: sie muss root gehoeren und darf nur root beschreibbar sein.", path)
-        return set()
-    return parse_permissions(read_text(path, 4096))
+        return ""
+    try:
+        st = os.fstat(fd)                                  # Besitzer und Rechte dieser geoeffneten Datei, nicht eines Namens, der inzwischen woanders hinzeigt
+        if st.st_uid not in trusted_uids or st.st_mode & 0o022 or not stat.S_ISREG(st.st_mode):
+            log.warning("Rechte-Datei %s ignoriert: sie muss root gehoeren und darf nur root beschreibbar sein.", path)
+            return ""
+        with os.fdopen(fd, "r", encoding="utf-8", errors="replace", closefd=False) as f:
+            return f.read(4096)
+    except OSError:
+        return ""
+    finally:
+        os.close(fd)
 
 
-def permissions(args=None):
-    """Was dieser Agent lokal erlaubt: Aufrufparameter (--allow-updates, --allow-reboot) plus Datei."""
-    args = args if args is not None else ARGS
-    granted = set(read_permissions())
-    if getattr(args, "allow_updates", False):
-        granted.add("updates")
-    if getattr(args, "allow_reboot", False):
-        granted.add("reboot")
-    return granted
+def read_permissions(path=None, trusted_uids=(0,)):
+    return parse_permissions(read_permission_text(path, trusted_uids))
+
+
+def permissions():
+    """Was dieser Agent lokal erlaubt: allein die Rechte-Datei (root gehoert sie; der Installer schreibt sie). Aufrufparameter geben kein Recht."""
+    return set(read_permissions())
 
 
 # ---- Systemwerte
@@ -835,6 +843,50 @@ def read_netdev(proc="/proc"):
             continue
         if int(f[0]) or int(f[8]):
             out.append({"iface": clean(name, 20), "rxBytes": int(f[0]), "txBytes": int(f[8])})
+    return out[:MAX_ITEMS]
+
+
+# ---- Netzwerkkarten mit Hardware-Adresse (seit 0.16.0; nur /sys/class/net lesen, kein Wort noetig)
+VIRTUAL_NIC_PREFIXES = ("veth", "docker", "br-", "virbr", "tap", "tun", "wg", "vnet", "dummy", "ifb", "bond", "macvtap", "flannel", "cni", "cali")
+MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}\Z")
+
+
+def normal_mac(text):
+    """Hardware-Adresse als aa:bb:cc:dd:ee:ff (klein geschrieben), oder None, wenn sie keine ist. Genau sechs Paare mit Doppelpunkt."""
+    text = str(text or "").strip().lower()
+    return text if MAC_RE.match(text) else None
+
+
+SYSFS = "/sys"
+
+
+def read_nics(sysfs=None, addresses=None):
+    """sysinfo.nics: [{name, mac, up, ipv4: [cidr...], wol?}] der echten Netzwerkkarten (Kabel und WLAN) aus /sys/class/net.
+    Ohne lo, ohne virtuelle Geraete (kein /sys/class/net/<n>/device: Bruecken, veth, tun, VLANs), ohne Docker- und Bruecken-Namen.
+    ipv4 stammt aus der Adressliste des Agenten (read_addresses), fehlt sie, bleibt die Liste leer. wol: nur wenn /sys/class/net/<n>/device/power/wakeup lesbar ist
+    (enabled = true, disabled = false); sonst fehlt das Feld (der eigentliche WoL-Modus braucht ethtool und root)."""
+    base = os.path.join(sysfs or SYSFS, "class", "net")
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return []
+    ips = {}
+    for a in addresses or []:
+        if a.get("family") == 4 and a.get("iface"):
+            ips.setdefault(a["iface"], []).append("%s/%d" % (a["address"], a["prefix"]))
+    out = []
+    for name in names:
+        d = os.path.join(base, name)
+        if name == "lo" or name.startswith(VIRTUAL_NIC_PREFIXES) or not os.path.isdir(os.path.join(d, "device")) or os.path.isdir(os.path.join(d, "bridge")):
+            continue
+        mac = normal_mac(read_text(os.path.join(d, "address"), 64))
+        if not mac or mac == "00:00:00:00:00:00":
+            continue
+        nic = {"name": clean(name, 20), "mac": mac, "up": read_text(os.path.join(d, "operstate"), 32).strip() == "up", "ipv4": ips.get(name, [])[:8]}
+        wake = read_text(os.path.join(d, "device", "power", "wakeup"), 32).strip()
+        if wake in ("enabled", "disabled"):
+            nic["wol"] = wake == "enabled"
+        out.append(nic)
     return out[:MAX_ITEMS]
 
 
@@ -1080,7 +1132,7 @@ def cpu_fields(proc="/proc"):
     return {"cpuPercent": r["total"], "cpuCores": r["cores"]} if r else {}
 
 
-def collect_sysinfo(proc="/proc", etc="/etc", var_run="/var/run", statvfs=os.statvfs, exists=os.path.exists):
+def collect_sysinfo(proc="/proc", etc="/etc", var_run="/var/run", statvfs=os.statvfs, exists=os.path.exists, sysfs=None):
     osr = read_os_release(os.path.join(etc, "os-release"))
     un = os.uname()
     flag = exists(os.path.join(var_run, "reboot-required"))
@@ -1088,12 +1140,13 @@ def collect_sysinfo(proc="/proc", etc="/etc", var_run="/var/run", statvfs=os.sta
     new_kernel = kernel_pending(un.release, read_installed_kernels())      # neuer Kernel installiert, laeuft noch nicht: Neustart noetig, auch ohne die Datei
     reboot = flag or bool(new_kernel)
     virt = detect_virt(proc, exists)
+    addresses = read_addresses(proc)
     return {
         "hostname": clean(socket.gethostname(), 64),
         "os": clean(osr.get("PRETTY_NAME") or osr.get("NAME"), 64), "osId": clean(osr.get("ID"), 24), "osVersion": clean(osr.get("VERSION_ID"), 24),
         "kernel": clean(un.release, 64), "arch": clean(un.machine, 16),
         "uptimeSeconds": read_uptime(proc), "load": read_load(proc), "cpuCount": os.cpu_count() or 0, **cpu_fields(proc),
-        "memory": read_meminfo(proc), "disks": read_disks(proc, statvfs), "addresses": read_addresses(proc), "network": read_netdev(proc),
+        "memory": read_meminfo(proc), "disks": read_disks(proc, statvfs), "addresses": addresses, "nics": read_nics(sysfs, addresses), "network": read_netdev(proc),
         "health": health_snapshot(),
         "rebootRequired": reboot, "rebootPackages": pkgs, "newKernel": new_kernel,
         "virt": virt, "proxmox": detect_proxmox(exists), "temps": read_temps(virt_kind=virt["kind"]),
@@ -1489,6 +1542,8 @@ def host_caps(exists=os.path.exists, which=shutil.which):
         caps.append("services")
     if exists(getattr(ARGS, "docker_socket", None) or DOCKER_SOCKET):
         caps.append("docker")
+    if "wol" in permissions():
+        caps.append("wol")
     return caps
 
 
@@ -1515,6 +1570,7 @@ JOB_RE = re.compile(r"^[0-9a-f]{32}\Z")
 PKG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9+.\-]*[a-z0-9+.])?(?::[a-z0-9]+)?\Z")
 UNIT_RE = re.compile(r"^(?!-)[A-Za-z0-9:_.@\-]{1,100}\.service\Z")
 CONTAINER_RE = re.compile(r"^[0-9a-f]{12}\Z")
+CODE_RE = re.compile(r"^[a-z_]{1,32}\Z")            # Fehlercode und Grund aus der Antwort des Helfers (\Z: kein Zeilenumbruch am Ende)
 IMAGE_RE = re.compile(r"^[a-z0-9][a-zA-Z0-9._/:\-]{0,199}\Z")
 MAX_UNITS = 300
 MAX_PACKAGES_PER_ACTION = 20
@@ -1538,7 +1594,12 @@ WRITE_ROUTES = {
     "/v1/host/docker/pull": ("docker", "docker.pull"),
     "/v1/host/logs/unit": ("logs", "logs.unit"),
     "/v1/host/logs/container": ("logs", "logs.container"),
+    "/v1/host/process/end": ("processes", "process.end"),          # seit 0.15.0: ein Prozess (pid), ueber den root-Helfer
+    "/v1/host/process/kill": ("processes", "process.kill"),
+    "/v1/host/process/renice": ("processes", "process.renice"),
 }
+PID_MAX = 4194304
+NICE_LOW, NICE_HIGH = 0, 19      # nur weniger wichtig machen (siehe docs/AGENT.md)
 WRITE_LOCK = threading.Lock()
 _JOBS = None
 
@@ -1654,6 +1715,8 @@ def helper_call(request, on_line=None, timeout=3600, path=None):
             elif msg.get("a"):
                 return {"ok": True, "accepted": True}
             elif isinstance(msg.get("r"), dict):
+                if msg["r"].get("code") == "peer_refused":
+                    return None                                  # der Helfer antwortet diesem Benutzer nicht (seine Unit nennt einen anderen): fuer den Agenten ist er nicht da
                 return msg["r"]
         return {"ok": False, "code": "timeout"}
     except (OSError, socket.timeout):
@@ -1782,7 +1845,7 @@ def from_helper(r, **extra):
             out["output"] = tail_text(clean_lines(r["output"], 40))
         add_log(out, r)
         return 200, out
-    code = r.get("code") if isinstance(r.get("code"), str) and re.match(r"^[a-z_]{1,32}$", r["code"]) else "action_failed"
+    code = r.get("code") if isinstance(r.get("code"), str) and CODE_RE.match(r["code"]) else "action_failed"
     out = {"error": code, **extra}
     if isinstance(r.get("output"), str):
         out["output"] = tail_text(clean_lines(r["output"], 40))
@@ -1845,7 +1908,7 @@ def known_containers():
 
 
 def protected_unit(unit):
-    """Dienste, die der Agent nicht stoppen oder neu starten darf: er selbst und sein Helfer (sonst waere die Verbindung weg und niemand koennte ihn wieder starten)."""
+    """Dienste, mit denen der Agent nichts tun darf (keine Operation, auch nicht start): er selbst und sein Helfer, alles was mit rechner-agent beginnt (sonst waere die Verbindung weg oder eine Dienstdatei umgeleitet)."""
     return unit.startswith("rechner-agent") or unit == UNIT_NAME
 
 
@@ -1925,36 +1988,246 @@ def act_power(op):
     return run
 
 
+def act_process(op):
+    """Einen Prozess beenden (end: SIGTERM), hart beenden (kill: SIGKILL) oder weniger wichtig machen (renice). Der Agent prueft die Form und sich selbst; alles andere (pid 1, Eltern des Helfers
+    und des Agenten, Kernel-Threads, Startzeit) prueft der root-Helfer noch einmal. Antwort: 200 ok, 404 gone (den Prozess gibt es nicht mehr), 409 refused (mit reason)."""
+    verb_op = {"end": "term", "kill": "kill", "renice": "renice"}[op]
+
+    def run(body, ctx):
+        pid, start, nice = body.get("pid"), body.get("start"), body.get("nice")
+        isint = lambda v: isinstance(v, int) and not isinstance(v, bool)       # noqa: E731
+        if not isint(pid):
+            return err(400, "invalid_request", field="pid")
+        if not (isint(start) and start >= 0):
+            return err(400, "invalid_request", field="start")            # der Helfer verlangt die Startzeit immer (sonst koennte die Nummer schon einem anderen Prozess gehoeren)
+        if op == "renice" and not (isint(nice) and NICE_LOW <= nice <= NICE_HIGH):
+            return err(400, "invalid_request", field="nice")
+        if pid <= 1 or pid > PID_MAX:
+            return err(409, "refused", reason="pid", pid=pid)
+        if pid == os.getpid() or pid == os.getppid():
+            return err(409, "refused", reason="protected", pid=pid)
+        ctx.line("%s %d" % (op, pid))
+        request = {"verb": "process", "op": verb_op, "pid": pid, "start": start}
+        if op == "renice":
+            request["nice"] = nice
+        r = helper_call(request, None, 30)
+        if isinstance(r, dict) and not r.get("ok"):
+            if r.get("code") == "gone":
+                return err(404, "gone", pid=pid)
+            if r.get("code") == "refused":
+                # die Gruende des Helfers (pid, protected, kernel_thread, thread, zombie, nice, no_pidfd, start_changed, denied) gehen durch; freier Text nie
+                reason = r.get("reason") if isinstance(r.get("reason"), str) and CODE_RE.match(r["reason"]) else "refused"
+                return err(409, "refused", reason=reason, pid=pid)
+        return from_helper(r, pid=pid, **({"nice": nice} if op == "renice" else {}))
+    return run
+
+
+# ---- Wake-on-LAN (Wort wol, seit 0.16.0; die Form von JulOS 0.14.1 plus die Form {"mac"}): kein root-Helfer, kein Auftrag, nur ein UDP-Paket an eine Broadcast-Adresse
+# Die Ziele stehen NUR in der Rechte-Datei (Zeilen "wol NAME MAC [BROADCAST]"), der Aufrufer waehlt einen Namen. Eine MAC im Aufruf gilt nur, wenn sie ein Ziel der Datei ist
+# (dann wie dessen Name) oder wenn zusaetzlich das Wort wol-any in der Datei steht; dann geht das Paket nur an die Broadcast-Adressen der eigenen Netze, nie an eine Adresse des Aufrufers.
+WOL_MAX_TARGETS = 4
+WOL_PORT = 9
+WOL_MIN_GAP = 5.0            # Sekunden zwischen zwei Paketen an dasselbe Ziel
+WOL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}\Z")
+LIMITED_BROADCAST = "255.255.255.255"
+_WOL_LAST = {}
+_WOL_LOCK = threading.Lock()      # Pruefung und Vormerken der Zeit in einem Schritt: zwei gleichzeitige Aufrufe senden nicht beide
+WOL_ANY_KEY = "*"            # alle MACs ausserhalb der Datei teilen eine Sperre (kein Eintrag je MAC: der Speicher waechst nicht)
+
+
+def parse_wol_targets(text, warn=True):
+    """Zeilen 'wol NAME MAC [BROADCAST]' (NAME klein, MAC aa:bb:cc:dd:ee:ff, BROADCAST eine IPv4-Adresse, Vorgabe 255.255.255.255). Ungueltige Zeilen werden ignoriert
+    (mit Warnung), hoechstens WOL_MAX_TARGETS; der erste Name gilt. Ergebnis: Liste (name, mac, broadcast) in Dateireihenfolge."""
+    out = []
+    for line in text.splitlines():
+        parts = line.split("#", 1)[0].strip().lower().split()
+        if not parts or parts[0] != "wol" or len(parts) == 1:
+            continue
+        name, mac = parts[1], parts[2] if len(parts) > 2 else ""
+        bc = parts[3] if len(parts) > 3 else LIMITED_BROADCAST
+        try:
+            ok = len(parts) <= 4 and WOL_NAME_RE.match(name) and MAC_RE.match(mac) and socket.inet_aton(bc) and bc.count(".") == 3 and not any(t[0] == name for t in out)
+        except (OSError, ValueError):               # ValueError: ein NUL-Zeichen in der Adresse
+            ok = False
+        if not ok:
+            if warn:
+                log.warning("wol-Zeile ignoriert (Form: wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]).")
+            continue
+        if len(out) < WOL_MAX_TARGETS:
+            out.append((name, mac, bc))
+    return out
+
+
+def wol_mac(value):
+    """Die Hardware-Adresse aus einem Aufruf als aa:bb:cc:dd:ee:ff (klein), oder None: genau sechs Paare mit Doppelpunkt, nicht nur Nullen, keine Gruppen- oder Broadcast-Adresse (Bit 0 des ersten Bytes)."""
+    if not isinstance(value, str) or not MAC_RE.match(value.lower()):
+        return None
+    raw = bytes.fromhex(value.replace(":", ""))
+    return value.lower() if any(raw) and not raw[0] & 1 else None
+
+
+def wol_packet(mac):
+    """Das Magic Packet: 6 mal 0xFF, dann die MAC 16 mal."""
+    return b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
+
+
+def nic_bridge(name, sysfs=None):
+    """Der Name der Bruecke, deren Mitglied die Karte ist (/sys/class/net/<n>/master zeigt auf ein Geraet mit bridge/), sonst None (Proxmox: die Karte hat keine Adresse, vmbr0 hat sie)."""
+    base = os.path.join(sysfs or SYSFS, "class", "net")
+    link = os.path.join(base, name, "master")
+    if not os.path.islink(link):
+        return None
+    master = os.path.basename(os.path.realpath(link))
+    if master and master != name and os.path.isdir(os.path.join(base, master, "bridge")):
+        return master
+    return None
+
+
+def wol_networks(sysfs=None, addresses=None):
+    """Die eigenen Netze: je aufgeruhter, echter Netzwerkkarte und je IPv4-Adresse {iface, source, broadcast} (Broadcast-Adresse des Netzes; ab /31 gibt es keine).
+    Ist die Karte Mitglied einer Bruecke (Proxmox: vmbr0 traegt die Adresse), gelten die Adressen der Bruecke; ein Netz wird nur einmal genannt."""
+    if addresses is None:
+        addresses = read_addresses()
+    out, seen = [], set()
+    for nic in read_nics(sysfs, addresses):
+        if not nic["up"]:
+            continue
+        iface, cidrs = nic["name"], list(nic["ipv4"])
+        bridge = nic_bridge(nic["name"], sysfs)
+        if bridge:
+            iface = clean(bridge, 20)
+            cidrs += ["%s/%d" % (a["address"], a["prefix"]) for a in addresses if a.get("family") == 4 and a.get("iface") == bridge][:8]
+        for cidr in cidrs:
+            try:
+                net = ipaddress.ip_interface(cidr)
+            except ValueError:
+                continue
+            if net.network.prefixlen <= 30 and (iface, str(net.ip)) not in seen:
+                seen.add((iface, str(net.ip)))
+                out.append({"iface": iface, "source": str(net.ip), "broadcast": str(net.network.broadcast_address)})
+    return out
+
+
+def wol_send_own(packet, make_socket):
+    """Das Paket je eigenem Netz an dessen Broadcast-Adresse und an 255.255.255.255 (mit der Adresse der Karte als Absender); ohne Netz einmal an 255.255.255.255.
+    Gibt die erreichten Ziele zurueck [{iface, to}]. Das Ziel ist immer eine Broadcast-Adresse, nie eine Adresse des Aufrufers."""
+    sent = []
+    for t in wol_networks() or [{"iface": "", "source": None, "broadcast": None}]:
+        s = make_socket()
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            if t["source"]:
+                s.bind((t["source"], 0))
+            for to in dict.fromkeys(a for a in (t["broadcast"], LIMITED_BROADCAST) if a):
+                try:
+                    s.sendto(packet, (to, WOL_PORT))
+                    sent.append({"iface": t["iface"], "to": to})
+                except OSError as e:
+                    log.warning("wol an %s ueber %s fehlgeschlagen: %s", to, t["iface"] or "-", clean(e, 80))
+        except OSError as e:
+            log.warning("wol ueber %s fehlgeschlagen: %s", t["iface"] or "-", clean(e, 80))
+        finally:
+            s.close()
+    return sent
+
+
+def wol_send(body, now=time.monotonic, sock_factory=socket.socket, text=None):
+    """POST /v1/host/wol: {} (das erste Ziel der Datei), {"target": "name"} oder {"mac": "aa:.."}. Antwort 200 {sent, target, mac}; 400 invalid_request / bad_mac; 403 not_permitted
+    (need: wol oder wol-any) / unknown_target; 429 rate_limited (5 s je Ziel der Datei, ueber alle MACs ausserhalb der Datei zusammen ebenfalls 5 s); 500 failed. Ein Ziel der Datei geht an dessen Broadcast-Adresse aus der Datei; hat es keine (oder 255.255.255.255), je eigenem Netz.
+    Eine MAC im Aufruf: ist sie ein Ziel der Datei, gilt sie wie dessen Name; sonst nur mit dem Wort wol-any, dann an die eigenen Netze (target null). Eine Adresse darf der Aufrufer nie angeben."""
+    if not isinstance(body, dict) or set(body) - {"target", "mac"} or ("target" in body and "mac" in body) or not isinstance(body.get("target", ""), str) or not isinstance(body.get("mac", ""), str):
+        return err(400, "invalid_request")
+    text = read_permission_text() if text is None else text
+    words = parse_permissions(text)
+    if "wol" not in words:
+        return 403, {"error": "not_permitted", "need": "wol"}
+    targets = parse_wol_targets(text)
+    mac_in = None
+    if "mac" in body:
+        mac_in = wol_mac(body["mac"])
+        if mac_in is None:
+            return err(400, "bad_mac")
+        hit = next((t for t in targets if t[1] == mac_in), None)
+    else:
+        want = body.get("target") or (targets[0][0] if targets else None)
+        hit = next((t for t in targets if t[0] == want), None)
+        if hit is None:
+            return err(403, "unknown_target")
+    if hit is None and "wol-any" not in words:
+        return 403, {"error": "not_permitted", "need": "wol-any"}
+    name = hit[0] if hit else None
+    key = name or WOL_ANY_KEY
+    t = now()
+    with _WOL_LOCK:
+        before = _WOL_LAST.get(key)
+        if before is not None and t - before < WOL_MIN_GAP:
+            return err(429, "rate_limited")
+        _WOL_LAST[key] = t                       # vorgemerkt, bevor gesendet wird; ein Fehlschlag gibt es unten wieder frei
+
+    def release():
+        with _WOL_LOCK:
+            if _WOL_LAST.get(key) == t:
+                if before is None:
+                    del _WOL_LAST[key]
+                else:
+                    _WOL_LAST[key] = before
+    make = lambda: sock_factory(socket.AF_INET, socket.SOCK_DGRAM)       # noqa: E731
+    if hit and hit[2] != LIMITED_BROADCAST:
+        mac, bc = hit[1], hit[2]
+        s = make()
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            s.sendto(wol_packet(mac), (bc, WOL_PORT))
+        except OSError as e:
+            log.warning("wol an %s fehlgeschlagen: %s", name, clean(e, 80))
+            release()
+            return err(500, "failed")
+        finally:
+            s.close()
+        res = {"sent": True, "target": name, "mac": mac}
+    else:
+        # eine MAC ausserhalb der Datei, oder ein Ziel ohne eigene Broadcast-Adresse: je eigenem Netz (ein ungebundener Socket nahme nur den Weg der Standardroute)
+        mac = hit[1] if hit else mac_in
+        sent = wol_send_own(wol_packet(mac), make)
+        if not sent:
+            release()
+            return err(500, "failed")
+        res = {"sent": True, "target": name, "mac": mac} if hit else {"sent": True, "target": None, "mac": mac, "to": sent}
+    log.info("wol an %s gesendet", name or mac)
+    return 200, res
+
+
+def _unit(body):
+    """(Name, None) fuer einen Dienst aus der eigenen Liste, sonst (None, Fehlerantwort); wie _container fuer Container."""
+    unit = body.get("unit")
+    if not isinstance(unit, str) or not UNIT_RE.match(unit):
+        return None, err(400, "invalid_request", field="unit")
+    if not systemd_running():
+        return None, err(404, "unsupported")
+    units = known_units()
+    if units is None:
+        return None, err(500, "systemctl_failed")
+    if unit not in units:
+        return None, err(404, "unknown_target")                        # nur Dienste aus der gemeldeten Liste
+    return unit, None
+
+
 def act_service(op):
     def run(body, ctx):
-        unit = body.get("unit")
-        if not isinstance(unit, str) or not UNIT_RE.match(unit):
-            return err(400, "invalid_request", field="unit")
-        if not systemd_running():
-            return err(404, "unsupported")
-        units = known_units()
-        if units is None:
-            return err(500, "systemctl_failed")
-        if unit not in units:
-            return err(404, "unknown_target")                          # nur Dienste aus der gemeldeten Liste
-        if op != "start" and protected_unit(unit):
-            return err(409, "protected_unit")
+        unit, bad = _unit(body)
+        if bad:
+            return bad
+        if protected_unit(unit):
+            return err(409, "protected_unit")                       # jede Operation, auch start (dieselbe Regel wie im Helfer)
         ctx.line("systemctl %s %s" % (op, unit))
         return from_helper(helper_call({"verb": "service", "op": op, "unit": unit}, None, 120), unit=unit)
     return run
 
 
 def act_logs_unit(body, ctx):
-    unit = body.get("unit")
-    if not isinstance(unit, str) or not UNIT_RE.match(unit):
-        return err(400, "invalid_request", field="unit")
-    if not systemd_running():
-        return err(404, "unsupported")
-    units = known_units()
-    if units is None:
-        return err(500, "systemctl_failed")
-    if unit not in units:
-        return err(404, "unknown_target")
+    unit, bad = _unit(body)
+    if bad:
+        return bad
     n = int_in(body.get("lines"), LOG_LINES_MIN, LOG_LINES_MAX, LOG_LINES_DEFAULT)
     return from_helper(helper_call({"verb": "journal", "unit": unit, "lines": n}, None, 60), unit=unit)
 
@@ -2083,6 +2356,9 @@ ACTIONS = {
     "docker.pull": act_docker_pull,
     "logs.unit": act_logs_unit,
     "logs.container": act_logs_container,
+    "process.end": act_process("end"),
+    "process.kill": act_process("kill"),
+    "process.renice": act_process("renice"),
 }
 KEEP_BUSY_AFTER = {"power.reboot", "power.poweroff"}       # der Rechner faehrt herunter: bis dahin keine weitere schreibende Aktion
 
@@ -2090,7 +2366,7 @@ KEEP_BUSY_AFTER = {"power.reboot", "power.poweroff"}       # der Rechner faehrt 
 def target_label(action, body):
     if action == "updates.install":
         return "all" if body.get("all") is True else ",".join(str(p) for p in (body.get("packages") if isinstance(body.get("packages"), list) else [])[:MAX_PACKAGES_PER_ACTION])[:200]
-    return clean(body.get("unit") or body.get("id") or "", 100)
+    return clean(body.get("unit") or body.get("id") or body.get("pid") or "", 100)
 
 
 def perform(action, body, emit=None):
@@ -2105,8 +2381,7 @@ def perform(action, body, emit=None):
     if jobs.has(job):
         return err(409, "duplicate_job")                               # ein Auftrag laeuft nur einmal (Wiederholung einer Anfrage tut nichts)
     if not WRITE_LOCK.acquire(blocking=False):
-        running = next((j for j in jobs.snapshot() if j.get("state") == "running"), {})
-        return err(409, "busy", job=running.get("job"), action=running.get("action"))
+        return busy_error(jobs)
     release = True
     try:
         jobs.start(job, action, target_label(action, body))
@@ -2127,6 +2402,12 @@ def perform(action, body, emit=None):
             WRITE_LOCK.release()
         else:
             threading.Timer(120, WRITE_LOCK.release).start()
+
+
+def busy_error(jobs=None):
+    """409 busy: eine andere Schreib-Aktion (oder eine Aktualisierung) laeuft; wenn ein Auftrag laeuft, mit seiner Nummer und Art."""
+    running = next((j for j in (jobs or job_store()).snapshot() if j.get("state") == "running"), {})
+    return err(409, "busy", job=running.get("job"), action=running.get("action"))
 
 
 def public_jobs():
@@ -2159,7 +2440,7 @@ def files_root(verb, body):
         return err(503, "helper_unavailable")
     if r.get("ok"):
         return 200, {k: v for k, v in r.items() if k != "code"}
-    code = r.get("code") if isinstance(r.get("code"), str) and re.match(r"^[a-z_]{1,32}\Z", r.get("code")) else "failed"
+    code = r.get("code") if isinstance(r.get("code"), str) and CODE_RE.match(r["code"]) else "failed"
     return FILE_STATUS.get(code, 500 if code in ("helper_closed", "timeout", "failed") else 400), {"error": code}
 
 
@@ -2186,6 +2467,8 @@ def host_api(method, path, body, emit=None):
             return 404, {"error": "unbekannt"}
         if method == "POST" and path.startswith("/v1/host/files/"):
             return files_root(path[len("/v1/host/files/"):], body)
+        if method == "POST" and path == "/v1/host/wol":
+            return wol_send(body)
         if method == "POST" and path in WRITE_ROUTES:
             need, action = WRITE_ROUTES[path]
             if need not in permissions():
@@ -2213,7 +2496,7 @@ if __name__ == "__main__":
     ARGS = parse_args()
 else:
     ARGS = argparse.Namespace(command="run", server=None, code=None, allow_http=False, no_socket=False, forget=False, yes=False, keep_config=False,
-                          host=False, desktop=False, allow_updates=False, allow_reboot=False, docker_socket=None)
+                          host=False, desktop=False, docker_socket=None)
 
 SOCK_DIR = os.environ.get("RECHNER_AGENT_DIR") or os.path.join(UPLOADS, ".agent")   # im Upload-Ordner, den ein Server auf demselben Rechner einbindet
 SOCK = os.path.join(SOCK_DIR, "agent.sock")
@@ -2504,19 +2787,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def body(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > 8192:
-            return {}
+        """Der JSON-Rumpf einer Anfrage (ein Objekt, bei kaputtem JSON {}). Gibt (Status, Rumpf): Status 200, oder 400 (Laenge fehlerhaft oder negativ) / 413 (ueber 8192 Byte), dann ohne Rumpf."""
         try:
-            return json.loads(self.rfile.read(n) or b"{}")
+            n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
-            return {}
+            return 400, None
+        if n < 0:
+            return 400, None
+        if n > 8192:
+            return 413, None
+        try:
+            return 200, json.loads(self.rfile.read(n) or b"{}")
+        except (ValueError, RecursionError):
+            return 200, {}
 
     def do_GET(self):
         self.reply(*api("GET", self.path, {}))
 
     def do_POST(self):
-        self.reply(*api("POST", self.path, self.body()))
+        status, body = self.body()
+        if status != 200:
+            return self.reply(status, {"error": "ungueltig" if status == 400 else "zu gross"})
+        self.reply(*api("POST", self.path, body))
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
@@ -2858,7 +3150,9 @@ class Link:
         self.transfers = transfers
         self.ws = None
         self.put = None                       # die gerade ankommende Uebertragung
-        self.cancelled = set()
+        self.cancelled = set()                # Nummern laufender Abrufe, die der Server abgebrochen hat (nur solche, nie beliebige Nummern)
+        self.pulls = set()                    # Nummern der gerade laufenden Abrufe (pull)
+        self.pull_lock = threading.Lock()     # Pruefen+Vormerken eines Abbruchs und das Aufraeumen des Abrufs in einem Schritt (Link-Thread gegen Arbeitsthread)
         self.workers = threading.BoundedSemaphore(6)
         self.updating = threading.Lock()
         self.last_error = ""
@@ -2884,7 +3178,7 @@ class Link:
                 nap = 600
                 self.last_error = "Server weist diesen Agenten ab (zu alt)"
                 self.log(str(e))
-            except (WsError, OSError, ssl.SSLError, ValueError) as e:
+            except (WsError, OSError, ssl.SSLError, ValueError, RecursionError) as e:      # RecursionError: tief verschachteltes JSON im Rahmen
                 self.last_error = str(e)
                 self.log("getrennt:", e)
             self.ws = None
@@ -2910,7 +3204,9 @@ class Link:
                     if op == 2:
                         self.on_binary(data)
                     else:
-                        self.on_text(json.loads(data.decode()))
+                        m = json.loads(data.decode())
+                        if isinstance(m, dict):                # ein Rahmen, der kein Objekt ist (Zahl, Liste, null), gehoert zu nichts: verwerfen
+                            self.on_text(m)
             finally:
                 stop.set()
         finally:
@@ -2951,7 +3247,8 @@ class Link:
     def background(self, id, fn):
         """Langsames (GTK-Hauptthread, Helfer abwarten) neben dem Empfang erledigen."""
         if not self.workers.acquire(blocking=False):
-            return self.reply(id, 429, {"error": "zu viele gleichzeitige Anfragen"})
+            self.reply(id, 429, {"error": "zu viele gleichzeitige Anfragen"})
+            return False
 
         def run():
             try:
@@ -2961,6 +3258,7 @@ class Link:
             finally:
                 self.workers.release()
         threading.Thread(target=run, daemon=True).start()
+        return True
 
     # ---- Nachrichten des Servers
     def on_text(self, m):
@@ -2988,11 +3286,22 @@ class Link:
         elif t == "update" and isinstance(id, int):
             self.background(id, lambda: self.do_update(id, m))
         elif t == "pull" and isinstance(id, int):
-            self.background(id, lambda: self.do_pull(id, int(m.get("max") or MAX_IMAGE)))
+            try:
+                limit = int(m.get("max") or MAX_IMAGE)       # vor dem Vormerken: ein Fehler hier laesst keine Nummer zurueck
+            except (ValueError, TypeError, OverflowError):
+                return self.reply(id, 400, {"error": "max ungueltig"})
+            with self.pull_lock:
+                self.pulls.add(id)
+            if not self.background(id, lambda: self.do_pull(id, limit)):
+                with self.pull_lock:
+                    self.pulls.discard(id)
         elif t == "cancel" and isinstance(id, int):
-            self.cancelled.add(id)
             if self.put and self.put["id"] == id:
                 self.abort_put()
+            else:
+                with self.pull_lock:
+                    if id in self.pulls:
+                        self.cancelled.add(id)               # eine unbekannte Nummer wird vergessen: die Menge waechst nicht
 
     def on_binary(self, data):
         p = self.put
@@ -3039,7 +3348,6 @@ class Link:
             f = open(path, "xb")
         except OSError as e:
             return self.reply(id, 500, {"error": "Ordner nicht beschreibbar: %s" % e.strerror})
-        self.cancelled.discard(id)
         self.put = {"id": id, "kind": kind, "size": size, "got": 0, "f": f, "tmp": tmp, "final": final}
 
     def end_put(self, id):
@@ -3064,6 +3372,10 @@ class Link:
     def do_update(self, id, m):
         if not self.updating.acquire(blocking=False):
             return self.reply(id, 409, {"error": "Eine Aktualisierung laeuft schon"})
+        if not WRITE_LOCK.acquire(blocking=False):           # laeuft eine Schreib-Aktion (apt, Neustart ...), wuerde der Neustart sie mitten im Lauf beenden: erst nach ihr
+            self.updating.release()
+            return self.reply(id, *busy_error())
+        handed_over = False
         try:
             try:
                 version, replaced = apply_update(self.cfg["server"], m, allow_http=bool(self.cfg.get("allow_http")))
@@ -3077,29 +3389,36 @@ class Link:
                 return self.reply(id, 200, {"ok": True, "version": version, "restarting": False})
             self.log("Aktualisiert auf %s, starte neu" % version)
             self.reply(id, 200, {"ok": True, "version": version, "restarting": True})
+            time.sleep(0.5)                                  # die Antwort soll den Server noch erreichen; die Sperre bleibt bis zum Neustart (keine Aktion beginnt dazwischen)
+            if self.restart:
+                self.restart()
+            else:
+                handed_over = True                           # der GTK-Hauptthread startet gleich neu: die Sperre bleibt, bis der Neustart misslingt
+                GLib.idle_add(restart_desktop)
         finally:
+            if not handed_over:
+                WRITE_LOCK.release()
             self.updating.release()
-        time.sleep(0.5)                                      # die Antwort soll den Server noch erreichen
-        if self.restart:
-            self.restart()
-        else:
-            GLib.idle_add(restart_agent)
 
     # ---- Bild aus der Zwischenablage zum Server
     def do_pull(self, id, limit):
-        status, data = ask_clipboard_image()
-        if status != 200:
-            return self.reply(id, status, {} if status == 204 else {"error": data})
-        if len(data) > min(limit, MAX_IMAGE):
-            return self.reply(id, 500, {"error": "Bild zu gross"})
-        self.send({"t": "blob", "id": id, "size": len(data)})
-        head = struct.pack(">I", id)
-        for off in range(0, len(data), CHUNK):
-            if id in self.cancelled:
+        try:
+            status, data = ask_clipboard_image()
+            if status != 200:
+                return self.reply(id, status, {} if status == 204 else {"error": data})
+            if len(data) > min(limit, MAX_IMAGE):
+                return self.reply(id, 500, {"error": "Bild zu gross"})
+            self.send({"t": "blob", "id": id, "size": len(data)})
+            head = struct.pack(">I", id)
+            for off in range(0, len(data), CHUNK):
+                if id in self.cancelled:
+                    return
+                self.ws.send_frame(0x2, head + data[off:off + CHUNK])
+            self.reply(id, 200, {})
+        finally:
+            with self.pull_lock:
+                self.pulls.discard(id)
                 self.cancelled.discard(id)
-                return
-            self.ws.send_frame(0x2, head + data[off:off + CHUNK])
-        self.reply(id, 200, {})
 
 
 def restart_agent():
@@ -3112,6 +3431,14 @@ def restart_agent():
     except OSError as e:
         log.error("Neustart nicht moeglich (%s): der Agent laeuft in der alten Version weiter", e)
     return False
+
+
+def restart_desktop():
+    """Der Neustart des Desktop-Agenten im GTK-Hauptthread (GLib.idle_add): exec ersetzt den Prozess; kehrt restart_agent zurueck, ist er misslungen, und erst jetzt wird die Schreib-Sperre frei."""
+    try:
+        return restart_agent()
+    finally:
+        WRITE_LOCK.release()
 
 
 def cleanup(*_):

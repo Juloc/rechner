@@ -2,6 +2,9 @@
 
 Slices 1 (read only, stand-in machines), 2 (history of the curves) and 3 (real data through JulOS) are built. Handing over:
 
+## 22 Dec: agent 0.17.0 merged
+`agent-fixes` (agent 0.17.0: process actions, Wake-on-LAN, the reviewed fixes C and D of `docs/reviews/2026-12-13-FIXES.md`) is in this branch line; JulOS still ships its own 0.14.2 without them. Next: the wake targets an app may set (JulOS decision 137, only in 0.14.2) go into this agent, then JulOS drops its copy (step A5 of DESIGN.md; the live switch needs the owner's yes).
+
 ## Hand-over 13 Dec 18:00 (work moves to the dev VM)
 `dev` is still the state before base 2.0.0; everything new is on branches, all pushed:
 - `sync-base-2.0.0`: base 2.0.0 (from dev.47). Full check 13 Dec: build, file rules, budgets, tests green; walkthrough red only on base's own catalogue (`/base/catalog` form without script, `base-catalog-desk` layout shift at phone width; reported to the base chief). Rechner's pages: 0 faults.

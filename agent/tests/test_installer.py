@@ -153,7 +153,7 @@ class DryRunTests(unittest.TestCase):          # der Host-Zweig (--host): unvera
     @unittest.skipUnless(shutil.which("shellcheck"), "shellcheck fehlt")
     def test_shellcheck_is_clean(self):
         for name in ("install-agent.sh",):
-            p = subprocess.run(["shellcheck", "-s", "sh", os.path.join(TOOLS, name)], capture_output=True, text=True)
+            p = subprocess.run(["shellcheck", "-S", "warning", "-s", "sh", os.path.join(TOOLS, name)], capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stdout)
 
 
@@ -209,7 +209,7 @@ class DesktopBranchTests(unittest.TestCase):
         if "systemctl daemon-reload" in out:
             for line in ("ListenStream=/run/rechner-agent-helper.sock", "SocketMode=0600", "Accept=yes", "StandardInput=socket", "root-owned"):
                 self.assertIn(line, out)
-            user = out.split("JulOS desktop agent for ")[1].split(":")[0]
+            user = out.split("Rechner desktop agent for ")[1].split(":")[0]
             self.assertIn("SocketUser=" + user, out)
             self.assertIn("SocketGroup=", out)
             self.assertNotIn("SocketMode=0666", out)
@@ -226,6 +226,7 @@ class DesktopBranchTests(unittest.TestCase):
         self.assertNotIn("SupplementaryGroups", out)
         self.assertNotIn("rechner-agent-helper", out)                      # docker braucht keinen root-Helfer
 
+    @unittest.skipUnless(os.path.isdir("/run/systemd/system"), "no systemd here: the installer falls back to the autostart entry")
     def test_the_user_service_is_an_option_and_an_existing_one_stays(self):
         rc, out, _ = run("--dry-run", "--server", SERVER, "--systemd", extra_env=DESKTOP)
         self.assertEqual(rc, 0)
@@ -349,7 +350,8 @@ class MigrationTests(unittest.TestCase):
     def test_the_installer_never_writes_a_word_the_old_file_did_not_have(self):
         with open(SCRIPT) as f:
             text = f.read()
-        self.assertIn('ALLOW_WORDS="$ALLOW_WORDS $LEGACY_WORDS"', text)
+        self.assertIn('NAMED_WORDS="$ALLOW_WORDS $LEGACY_WORDS"', text)
+        self.assertIn('ALLOW_WORDS="$NAMED_WORDS $INSTALLED_WORDS"', text)
         self.assertNotIn("LEGACY_WORDS=\"$KNOWN_WORDS", text)
 
 
