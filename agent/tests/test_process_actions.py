@@ -283,7 +283,7 @@ class AgentProcessTests(AgentActionBase):
         self.assertEqual(agent.public_jobs()["jobs"][0]["target"], "4242")
 
     def test_the_version_is_0_17_0(self):
-        self.assertEqual(agent.AGENT_VERSION, "0.17.0")
+        self.assertEqual(agent.AGENT_VERSION, "0.18.0")
 
     def test_the_paths_take_only_post(self):
         self.assertEqual(agent.host_api("GET", "/v1/host/process/end", None), (404, {"error": "unbekannt"}))      # nur POST

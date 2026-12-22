@@ -2,6 +2,9 @@
 
 Slices 1 (read only, stand-in machines), 2 (history of the curves) and 3 (real data through JulOS) are built. Handing over:
 
+## 22 Dec: agent 0.18.0 on `feat/agent-wake-targets` (not merged)
+The JulOS agent's changes since the copy are ported: roles `host`/`desktop`, `--code-stdin`, app-set wake targets (`docs/AGENT.md`), installer for two agents and the move from JulOS. Not run: a real installer run, systemd, a real packet or link. Next: review, merge, then JulOS drops its copy (step A5 of DESIGN.md; the live switch needs the owner's yes).
+
 ## 22 Dec: agent 0.17.0 merged
 `agent-fixes` (agent 0.17.0: process actions, Wake-on-LAN, the reviewed fixes C and D of `docs/reviews/2026-12-13-FIXES.md`) is in this branch line; JulOS still ships its own 0.14.2 without them. Next: the wake targets an app may set (JulOS decision 137, only in 0.14.2) go into this agent, then JulOS drops its copy (step A5 of DESIGN.md; the live switch needs the owner's yes).
 

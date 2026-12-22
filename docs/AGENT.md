@@ -1,13 +1,22 @@
 # The Rechner agent
 
-Source: `agent/`. It began as the JulOS agent (agent 0.13.0, copied from JulOS `next/src/JulOS/AgentFiles`, branch `dev`) and became the Rechner agent with 0.14.0; 0.15.0 adds process actions; 0.16.0 adds the network cards (`nics`) and Wake-on-LAN; 0.17.0 (current) closes the last gaps of the security review (see "Security fixes").
+Source: `agent/`. It began as the JulOS agent (agent 0.13.0, copied from JulOS `next/src/JulOS/AgentFiles`, branch `dev`) and became the Rechner agent with 0.14.0; 0.15.0 adds process actions; 0.16.0 adds the network cards (`nics`) and Wake-on-LAN; 0.17.0 closes the last gaps of the security review (see "Security fixes"); 0.18.0 (current) takes over what the JulOS agent gained since the copy (two roles per machine, `--code-stdin`, app-set wake targets).
 Decision and the steps A1 to A5: [DESIGN.md](DESIGN.md), "The Rechner agent".
 
 ## What it does
-One agent per machine, two groups of abilities in one process, one enrolment, one outbound WebSocket link (`/api/agent-link`):
+Up to two agents per machine (see "Two agents on a desktop machine"), each with its own enrolment and one outbound WebSocket link (`/api/agent-link`), with two groups of abilities:
 - **Host abilities** (every mode): `GET /v1/host/sysinfo|updates|services|docker|processes` read only; confirmed actions (updates, reboot, services, containers, logs, SMART, files as root, process actions) only with a permission word.
 - **Desktop abilities** (a machine with a graphical session): windows, programs, mode, photo, file and clipboard.
-- Modes: `--host` (system service `rechner-agent`, own user, standard library only) and `--desktop` (the user's own process in the session, never root). The installer decides; an existing installation decides first.
+- Modes: `--host` (system service `rechner-agent`, own user, standard library only) and `--desktop` (the user's own process in the session, never root).
+
+## Two agents on a desktop machine (0.18.0)
+| Role | Runs as | Answers | Root helper |
+| --- | --- | --- | --- |
+| `host` (`--role host`) | the system service (`rechner-agent`, sandboxed unit) | `/v1/host/*` | only this account reaches its socket |
+| `desktop` (`--desktop --role desktop`) | the person's user, in the session | everything else (windows, programs, clipboard, photo, file) | never; `/v1/host/*` answers `403 {"error":"not_permitted","role":"desktop"}` |
+
+Without `--role` the agent behaves as before (one agent for both), so a self-updated old installation keeps working. The server routes by path and tells the two apart by the `role` in the `hello` and by enrolment.
+The installer: a machine with a graphical session and the desktop stack gets both (system service first), others only the service. `--desktop` / `--host` install only one. Two codes, `--code-host` and `--code-desktop` (`--code` for a run with one agent); each goes to the agent through stdin (`--code-stdin`). An existing single desktop agent is switched to the role `desktop` and keeps its token; the service is added. The permission words belong to the service; `--user` names the person of the session agent (with `--host` the service account). Without root only the session agent is set up, and it then has no host functions until a run with sudo adds the service.
 
 The link protocol is unchanged from JulOS (hello, welcome, req/res, put/pull, update; enrolment `POST /api/agent-link/enroll`), so a JulOS server accepts this agent as before. Two names stay on the wire on purpose:
 the self-update accepts the path `/agent-files/rechner-agent.py` and, because a JulOS server still names it, `/agent-files/julos-agent.py` (the URL is always built from the agent's own server address; version and SHA-256 are checked; never a downgrade);
@@ -38,7 +47,11 @@ The agent itself no longer has the options `--allow-updates` and `--allow-reboot
 A request body on the local socket over 8192 bytes is answered with 413, an unreadable or negative length with 400.
 
 ## Migration from julos-agent
-Run `install-agent.sh` on a machine that has the JulOS agent; no new code is needed.
+Run `install-agent.sh` on a machine that has the JulOS agent (one agent or two); no new code is needed for an agent that is there.
+- Roles: an old system service becomes the system service, an old session agent the session agent; both tokens move. A JulOS machine with a single desktop agent gets the service added (it needs a code of its own).
+- Wake targets: well-formed `wol NAME MAC [BROADCAST]` lines of the old permissions file move to the new one; `wol-targets.json` (targets an app set) moves to the service's state folder, mode 0600, written as its user.
+- A second run moves nothing: words are read from the old file only while there is no new permissions file (so a word the owner removed stays removed), and an existing token or target file is kept.
+- The old root helper goes with the run that sets up the service, also when the old agent was a single desktop one.
 - Token: copied from the old config (`/var/lib/julos-agent/.config/julos/agent.json`, or `~/.config/julos/agent.json` of the desktop user) to the new place, mode 0600. Only a regular file (no link, no link in its path) that the old account owns is taken; it is written as the agent's user, so root never creates or follows anything in the new place. If a new token exists already it is kept. The server sees the same agent.
 - Words: read from `/etc/julos-agent/permissions` and added to the new file. Only if root owns the file and its folder and nobody else can write them; otherwise nothing is carried over (a refusal, never a widening). Unknown words are dropped. `--allow` words are added on top.
 - Docker access: an old unit with `SupplementaryGroups=docker` makes the new one get it too (the same state as before).
@@ -77,9 +90,9 @@ Guards (the agent checks the form and itself, the root helper checks everything 
 - `denied`: the kernel said no.
 
 ## Wake-on-LAN (0.16.0, words `wol` and `wol-any`)
-`POST /v1/host/wol` sends one Wake-on-LAN packet (magic packet: 6 times `0xFF`, then the hardware address 16 times, UDP port 9) into the network of this machine, so the Rechner app can wake a sleeping PC through another machine that is on. The shape equals JulOS 0.14.1 (`wol_send`), plus the form with `mac`. It needs no root helper and is no job (no `job` id, no entry in `GET /v1/host/jobs`). Never on by default; the installer only adds the words with `--allow wol` / `--allow wol-any`. A machine with the word reports the capability `wol` in the hello.
+`POST /v1/host/wol` sends one Wake-on-LAN packet (magic packet: 6 times `0xFF`, then the hardware address 16 times, UDP port 9) into the network of this machine, so the Rechner app can wake a sleeping PC through another machine that is on. The shape equals JulOS 0.14.1 (`wol_send`), plus the form with `mac`. It needs no root helper and is no job (no `job` id, no entry in `GET /v1/host/jobs`). Never on by default; the installer only adds the words with `--allow wol` / `--allow wol-any`. A machine with the word, or with a target an app set, reports the capability `wol` in the hello.
 The word `wol` is granted only by the bare line `wol` or by a line `wol NAME MAC [BROADCAST]` that is well formed; a broken line grants nothing.
-Targets live only in the root-owned permissions file, as lines `wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]` (NAME lower case, at most 32 characters; at most 4 targets; BROADCAST an IPv4 address, default `255.255.255.255`; a bad line is ignored with a warning; the first of a name counts). The caller chooses, it never gives an address:
+The owner's targets live in the root-owned permissions file, as lines `wol NAME aa:bb:cc:dd:ee:ff [BROADCAST]` (NAME lower case, at most 32 characters; at most 4 targets; BROADCAST an IPv4 address, default `255.255.255.255`; a bad line is ignored with a warning; the first of a name counts). The caller chooses, it never gives an address:
 | Body | What happens |
 | --- | --- |
 | `{}` | the first target of the file |
@@ -89,4 +102,14 @@ Targets live only in the root-owned permissions file, as lines `wol NAME aa:bb:c
 
 Answers: `200 {sent:true, target, mac}` (the form for an unknown address adds `to:[{iface, to}]`); `400 invalid_request` (not an object, a key other than `target` or `mac`, both together, a wrong type; a `broadcast` field is refused on purpose); `400 bad_mac` (not six hex pairs with colons, all zero, or a group or broadcast address such as `ff:ff:..`); `403 not_permitted` with `need:"wol"` (word missing) or `need:"wol-any"` (an unknown address without that word); `403 unknown_target`; `429 rate_limited` (5 s per target, or per address); `500 failed` (nothing could be sent).
 A target line without its own `BROADCAST` (or with `255.255.255.255`) is sent through each own network (the broadcast address of every network that is up, with that card's address as sender), like `wol-any`. On a machine whose network card is a bridge member (Proxmox: `vmbr0` holds the address), the addresses of the bridge count as the network of that card. The form with `mac` for a hardware address that is not a target in the permissions file (needs `wol-any`) is limited to one packet burst every 5 seconds for all such addresses together (not per address); targets named in the file keep their own 5-second wait.
+### Targets an app sets (0.18.0, JulOS decision 137)
+An app with the hub right `agent` can set targets through the agent door, so nobody edits the permissions file after the installation. Role `host` only; no word is needed, and none is given. They live in `wol-targets.json` in the agent's state folder (mode 0600, read at every request; a broken file counts as empty).
+| Request | Answer |
+| --- | --- |
+| `PUT /v1/host/wol/targets/<name>` `{"mac":..,"broadcast":..}` (`broadcast` optional, `255.255.255.255`) | `200 {saved, target, mac}`; `400 invalid_request` (name, MAC, a broadcast that is neither private nor `255.255.255.255`, another field); `409 fixed_target`; `409 too_many_targets` |
+| `DELETE /v1/host/wol/targets/<name>` | `200 {removed: true or false}`; `409 fixed_target` |
+| `GET /v1/host/wol/targets` | `200 {targets:[{name, mac, broadcast, source: "file" or "app"}]}` |
+
+A name in the root-owned file always wins; file and app targets are at most 4 together. An app target only ever lets the agent send a wake packet to it: it never unlocks `wol-any`. App targets share a limit of 4 sends in 5 s whatever their names (deleting and setting again does not get around it). The link takes `PUT` and `DELETE` only for these paths. A private address that is not a broadcast address is accepted (the contract says private).
+
 Why this way: the permission file is the owner's list of what may be woken, so a stolen link or a bad app cannot make the machine send packets for anyone. `wol-any` is a separate word because it widens the list to every address; even then the destination is only ever a broadcast address of this machine's own networks (never a unicast address, never the internet), and the caller can name no address at all. Tests send no real packet (socket and `/sys` are replaced).
