@@ -494,6 +494,7 @@ sys.removals_one = Apt would remove 1 package, so nothing is installed. Which on
 err.sys.space = Too little space is free on /: at least 1 GB is needed. Free some and try again.
 err.sys.space_boot = Too little space is free on /boot for the new kernel: at least 150 MB are needed. Free some and try again.
 err.sys.wait = A package program may still run on the machine. A new try is possible 10 minutes after the last sign of life of the update.
+sys.old_libs = Services that were already running may use old libraries until the machine is restarted.
 err.sys.refused = The order was not accepted.
 upd.apps_place = Apps
 updres.back = the old version stays as the way back

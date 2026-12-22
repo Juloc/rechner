@@ -514,6 +514,19 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         Assert.DoesNotContain("href=\"" + Page_, await Page(Detail));
     }
 
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    public async Task After_a_finished_run_old_libraries_are_named_only_when_a_restart_is_needed(string reboot, bool said)
+    {
+        await Confirm();
+        var job = Assert.Single(await JobIds());
+        _julos.SetAgent(FakeJulos.Heim, Jobs, 200, FakeJulos.JobsJson(job, "done", 3, 3, "{\"ok\":true,\"rebootRequired\":" + reboot + "}"));
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":0,"packages":[]}""");
+        await Follower().TickAsync(default);
+        Assert.Equal(said, (await Page(Detail)).Contains("may use old libraries"));
+    }
+
     [Fact]
     public async Task Another_persons_machine_or_a_made_up_id_can_neither_be_refreshed_nor_installed()
     {
