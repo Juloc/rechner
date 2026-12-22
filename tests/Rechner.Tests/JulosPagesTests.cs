@@ -62,7 +62,7 @@ public sealed class JulosPagesTests : IAsyncLifetime
         Assert.Contains("backup-job", processes);
         Assert.Contains("dotnet", processes);
         Assert.Contains("rsyslog", await Page("/dienste?host=" + FakeJulos.Heim));
-        var updates = await Page("/updates");
+        var updates = await Page("/updates/system:" + FakeJulos.Heim);
         Assert.Contains("openssl", updates);
         Assert.Contains("linux-image-amd64", updates);
         var perf = await Page("/leistung?host=" + FakeJulos.Heim);

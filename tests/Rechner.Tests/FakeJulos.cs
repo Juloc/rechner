@@ -40,6 +40,69 @@ internal sealed class FakeJulos : IAsyncDisposable
 
     private bool Owns(string? sub, string host) => ListFor(sub) is { } json && json.Contains("\"" + host + "\"");
 
+    // ---- the updates door (docs/UPDATES-DOOR.md) -------------------------------------------------------------------------------------------
+
+    public const string JobId = "00000000-0000-7000-8000-0000000000c1";
+
+    /// <summary>What the updates door lists; null is an older JulOS (no door: 404 without a code).</summary>
+    public string? UpdatesList { get; set; } = DefaultUpdates;
+
+    /// <summary>The job the door answers for <see cref="JobId"/>.</summary>
+    public string Job { get; set; } = JobJson("running", "running");
+
+    /// <summary>When set, the start door answers this status and code.</summary>
+    public Dictionary<string, (int Status, string Code)> StartFails { get; } = [];
+
+    /// <summary>The ids of the orders that reached the start door, in order.</summary>
+    public List<string> Started { get; } = [];
+
+    public const string DefaultUpdates = """
+        {"items":[
+          {"id":"julos","kind":"julos","machine":"JulOS","app":"julos","name":"JulOS","from":"1.0.1","to":"1.0.2","security":false,"restart":true,"state":"ready","startable":false},
+          {"id":"app:todo","kind":"app","machine":"JulOS","app":"todo","name":"Todo","from":"1.3.0","to":"1.3.1","security":false,"restart":true,"state":"ready","startable":true},
+          {"id":"app:notes","kind":"app","machine":"JulOS","app":"notes","name":"Notes","from":"2.0.0","to":"2.1.0","security":false,"restart":true,"state":"ready"},
+          {"id":"agent:00000000-0000-7000-8000-0000000000b1","kind":"agent","machineId":"00000000-0000-7000-8000-0000000000b1","machine":"Server","name":"JulOS agent","from":"0.14.0","to":"0.15.0","security":false,"restart":true,"size":48210,"state":"ready","startable":true}
+        ],"checkedAt":"2026-12-22T10:00:00.0000000+00:00"}
+        """;
+
+    /// <summary>A job of the five steps: the third step in <paramref name="third"/> state, the outcome (running is null).</summary>
+    public static string JobJson(string third, string outcome, string code = "ok")
+    {
+        static string Step(string key, string state, params string[] lines) =>
+            "{\"key\":\"" + key + "\",\"state\":\"" + state + "\",\"lines\":[" + string.Join(",", lines.Select((l, i) => "{\"key\":\"" + l + "\",\"text\":\"door " + l + "\",\"state\":\"" + (state == "running" && i > 0 ? "wait" : state) + "\"}")) + "]"
+            + (state == "wait" ? "" : ",\"startedAt\":\"2026-12-22T10:00:01.0000000+00:00\"") + "}";
+        return "{\"id\":\"" + JobId + "\",\"item\":\"app:todo\",\"steps\":[" + string.Join(",",
+                Step("backup", "done", "keep", "data"), Step("download", "done", "catalog", "image"), Step("install", third, "save", "check"), Step("restart", "wait", "start", "healthy"), Step("check", "wait", "address", "mystery"))
+            + "],\"outcome\":" + (outcome == "running" ? "null" : "\"" + outcome + "\",\"code\":\"" + code + "\"") + ",\"fraction\":0.5}";
+    }
+
+    private IResult UpdatesDoor(HttpRequest r)
+    {
+        lock (_seen) _seen.Add(new("GET", r.Path, null, r.Headers[PersonHeader], Authorised(r)));
+        if (UpdatesList is null) return Results.StatusCode(404);
+        if (!Authorised(r)) return Results.StatusCode(401);
+        if (ListFor(r.Headers[PersonHeader]) is null) return Error(404, "unknown_person");
+        return Results.Content(r.Headers[PersonHeader] == Sub ? UpdatesList : "{\"items\":[],\"checkedAt\":null}", "application/json");
+    }
+
+    private async Task<IResult> StartDoor(HttpRequest r)
+    {
+        using var doc = await JsonDocument.ParseAsync(r.Body);
+        var id = doc.RootElement.GetProperty("id").GetString()!;
+        lock (_seen) _seen.Add(new("POST", r.Path, id, r.Headers[PersonHeader], Authorised(r)));
+        if (!Authorised(r)) return Results.StatusCode(401);
+        if (StartFails.TryGetValue(id, out var f)) return Error(f.Status, f.Code);
+        lock (_seen) Started.Add(id);
+        return Results.Content("{\"jobId\":\"" + JobId + "\"}", "application/json");
+    }
+
+    private IResult JobDoor(HttpRequest r, string id)
+    {
+        lock (_seen) _seen.Add(new("GET", r.Path, null, r.Headers[PersonHeader], Authorised(r)));
+        if (!Authorised(r)) return Results.StatusCode(401);
+        return r.Headers[PersonHeader] == Sub && id == JobId ? Results.Content(Job, "application/json") : Error(404, "not_found");
+    }
+
     public IReadOnlyList<Seen> Requests { get { lock (_seen) return [.. _seen]; } }
 
     public const string DefaultHosts = """
@@ -106,6 +169,9 @@ internal sealed class FakeJulos : IAsyncDisposable
         fake._app = builder.Build();
         fake._app.MapGet("/api/hosts/v1", fake.HostsDoor);
         fake._app.MapPost("/api/agent/v1/hosts/{id}/request", fake.AgentDoor);
+        fake._app.MapGet("/api/updates/v1", fake.UpdatesDoor);
+        fake._app.MapPost("/api/updates/v1/start", fake.StartDoor);
+        fake._app.MapGet("/api/updates/v1/jobs/{id}", fake.JobDoor);
         await fake._app.StartAsync();
         fake.Url = fake._app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First().TrimEnd('/');
         return fake;
@@ -170,6 +236,7 @@ internal sealed class FakePerson(string? sub = FakeJulos.Sub) : IHubPerson
     public string? Value { get; set; } = sub;
     public Dictionary<Guid, string?> ByUser { get; } = [];
     public ValueTask<string?> Sub(Guid userId, Base.Data.SqlScope sql, CancellationToken ct = default) => new(Known(userId));
+    public ValueTask<string?> SubOwn(Guid userId, CancellationToken ct = default) => new(Known(userId));
     public string? Known(Guid userId) => ByUser.TryGetValue(userId, out var s) ? s : Value;
     public ValueTask<IReadOnlyList<string>> All(CancellationToken ct = default) => new([.. ByUser.Values.Append(Value).Where(v => v is not null).Select(v => v!).Distinct()]);
 }
