@@ -51,8 +51,8 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
 
     public override void Define(PageBody page)
     {
-        // no page head: the head card says it all (the title stays for a screen reader)
-        page.Title("upd.title").HeadUnseen();
+        // no page head on a wide screen: the head card says it all; the phone's bar says the title
+        page.Title("upd.title").HeadInBar();
         if (Form.Problem is { } problem) page.Add(Notice.Danger(new ProblemText(problem)));
         if (_board.Machines.Failed) { page.Add(ProblemView.For(_board.Machines.Problem, false)); return; }
         var running = _board.Rows.Any(r => r.State == UpdateStates.Running);
