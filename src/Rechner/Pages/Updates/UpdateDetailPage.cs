@@ -53,11 +53,11 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
             page.Add(_detail.Problem != HostProblem.None ? ProblemView.For(_detail.Problem, false) : BoardView.SourceNotice(_detail.Source));
             return;
         }
-        // no page head: the head card says it; the way back stands above it
-        page.Add(new BackLink("/updates", "upd.back"));
+        // no page head on a wide screen: the head card says it, the way back stands above it; on a phone the bar has both
+        page.Add(new BackLink("/updates", "upd.back") { WideOnly = true });
         if (Form.Problem is { } problem) page.Add(Notice.Danger(new ProblemText(problem)));
         if (row.Kind == BoardRow.System) { SystemPackages(page, row); return; }
-        page.TitleOf(row.Kind == UpdateStates.Agent ? _words["upd.agent"] : row.Name).HeadUnseen();
+        page.TitleOf(row.Kind == UpdateStates.Agent ? _words["upd.agent"] : row.Name).HeadInBar();
         var head = new HeadCard(row);
         var running = row.State == UpdateStates.Running;
         page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);
@@ -122,17 +122,10 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
         }
     }
 
-    // the timeline with the words of this person; an install of system packages measures no time per step (app.css: untimed)
+    // the timeline with the words of this person
     private sealed class Timeline(BoardRow row, string poll, DateTimeOffset now) : IComponent
     {
-        public void Write(ref Html h)
-        {
-            var timeline = new StepTimeline(BoardRules.Timeline(row, row.Job, new Words(h.Texts), now), poll);
-            if (row.Kind != BoardRow.System) { timeline.Write(ref h); return; }
-            h.Open(Tag.Div); h.Class("untimed"u8);
-            timeline.Write(ref h);
-            h.Close(Tag.Div);
-        }
+        public void Write(ref Html h) => new StepTimeline(BoardRules.Timeline(row, row.Job, new Words(h.Texts), now), poll).Write(ref h);
     }
 
     // when the package lists were last read: a warning when that is long ago; beside it that the machine does not let Rechner refresh them
@@ -174,7 +167,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
     private void SystemPackages(PageBody page, BoardRow row)
     {
         var host = _detail.Host!;
-        page.TitleOf(BoardView.DisplayName(_words, row.Kind, row.Name)).HeadUnseen();
+        page.TitleOf(BoardView.DisplayName(_words, row.Kind, row.Name)).HeadInBar();
         var running = row.State == UpdateStates.Running;
         var head = new HeadCard(row);
         page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);

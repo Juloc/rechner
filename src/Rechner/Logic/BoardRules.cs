@@ -279,7 +279,8 @@ public static class BoardRules
             TimelineMeter? meter = s is { Done: { } done, Total: > 0 } ? new TimelineMeter(done, s.Total.Value, Unit(w, s.Unit))
                 : job is null && i == 1 && row.SizeBytes is > 0 and var bytes ? Waiting(w, bytes)
                 : s is null && row.Kind == BoardRow.System && i == 2 && row.Packages > 0 ? new TimelineMeter(0, row.Packages, Unit(w, "packages")) : null;
-            steps.Add(new TimelineStep(key, s?.State ?? UpdateStates.Wait, what, lines, seconds, meter));
+            // an install of system packages measures no time per step: only the running one has one, how long the install has run
+            steps.Add(new TimelineStep(key, s?.State ?? UpdateStates.Wait, what, lines, seconds, meter) { Untimed = row.Kind == BoardRow.System && s?.State is UpdateStates.Done or UpdateStates.Failed });
         }
         var state = job is null ? row.State == UpdateStates.Running ? "running" : "ready" : job.Outcome == RunStates.Unknown ? "ready" : job.Outcome is null ? "running" : job.Outcome == UpdateStates.Done ? "done" : "failed";
         return new StepTimelineView(state, steps, job?.Outcome == RunStates.Unknown ? w.With("upd.unknown", ("reason", Code(w, job.Code))) : Result(w, row, job, state));

@@ -48,8 +48,7 @@ class	src/Rechner/Pages/Hosts/ServicesPage.cs	rm
 class	src/Rechner/Pages/Hosts/ServicesPage.cs	rm
 class	src/Rechner/Pages/Hosts/ServicesPage.cs	table-bar-head
 class	src/Rechner/Pages/Hosts/SoonPage.cs	muted
-class	src/Rechner/Pages/Hosts/UpdatesPage.cs	rm
-class	src/Rechner/Pages/Hosts/UpdatesPage.cs	table-bar-head
+class	src/Rechner/Pages/Updates/UpdateDetailPage.cs	table-bar-head
 css	src/Rechner/Assets/app.css	.cut
 css	src/Rechner/Assets/app.css	.mbar
 css	src/Rechner/Assets/app.css	.mbar .chips

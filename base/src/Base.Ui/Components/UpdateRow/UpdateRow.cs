@@ -96,6 +96,7 @@ public sealed class UpdateRow(string name, string detailHref) : IComponent
 
     public void Write(ref Html h)
     {
+        h.Use("c/UpdateRow.css");
         h.Use("c/Menu.js");
         var running = State == UpdateRowState.Running;
         var live = running || State == UpdateRowState.Failed;
@@ -212,6 +213,7 @@ public sealed class UpdateList(IReadOnlyList<UpdateRow> rows) : IComponent
 
     public void Write(ref Html h)
     {
+        h.Use("c/UpdateRow.css");
         h.Open(Tag.Section); h.Class("card"u8); h.Class("pad"u8); h.Class("stack"u8); h.Class("ur-group"u8); if (Current) h.Class("ur-current"u8);
         if (Title is not null)
         {

@@ -16,7 +16,11 @@ public readonly record struct TimelineMeter(long Done, long Total, string Unit);
 /// <paramref name="What"/> is the one sentence under the title; <paramref name="Lines"/> are ALL the lines the step will have, written from the start; <paramref name="Seconds"/> is the time the step has taken
 /// (shown from the moment it runs); <paramref name="Meter"/> is the optional bar of a step that moves a size.
 /// </summary>
-public sealed record TimelineStep(string Key, string State, string What, IReadOnlyList<TimelineLine>? Lines = null, int Seconds = 0, TimelineMeter? Meter = null);
+public sealed record TimelineStep(string Key, string State, string What, IReadOnlyList<TimelineLine>? Lines = null, int Seconds = 0, TimelineMeter? Meter = null)
+{
+    /// <summary>No time was measured for this step: a dash stands where the time would, also when the step is done (never "0:00"). Default false.</summary>
+    public bool Untimed { get; init; }
+}
 
 /// <summary>
 /// What the step timeline shows, and the one thing the poll answers (<see cref="ToJson"/>, <see cref="FromJson"/>): the state of the whole update (<c>ready</c>, <c>running</c>, <c>done</c>, <c>failed</c>), exactly the five steps in their fixed order
@@ -50,7 +54,7 @@ public sealed class StepTimelineView
     public IReadOnlyList<TimelineStep> Steps { get; }
     public string Result { get; }
 
-    /// <summary>The view as the page's poll answers it: <c>{"v":1,"state":..,"result":..,"steps":[{"key","state","what","seconds","meter":{"done","total","unit"}|null,"lines":[{"text","state"}]}]}</c>.</summary>
+    /// <summary>A step with <see cref="TimelineStep.Untimed"/> also has <c>"untimed":true</c>. The view as the page's poll answers it: <c>{"v":1,"state":..,"result":..,"steps":[{"key","state","what","seconds","meter":{"done","total","unit"}|null,"lines":[{"text","state"}]}]}</c>.</summary>
     public string ToJson()
     {
         var buffer = new ArrayBufferWriter<byte>();
@@ -63,6 +67,7 @@ public sealed class StepTimelineView
             {
                 w.WriteStartObject();
                 w.WriteString("key", s.Key); w.WriteString("state", s.State); w.WriteString("what", s.What); w.WriteNumber("seconds", Math.Max(0, s.Seconds));
+                if (s.Untimed) w.WriteBoolean("untimed", true);
                 if (s.Meter is { } m) { w.WriteStartObject("meter"); w.WriteNumber("done", m.Done); w.WriteNumber("total", m.Total); w.WriteString("unit", m.Unit); w.WriteEndObject(); } else w.WriteNull("meter");
                 w.WriteStartArray("lines");
                 foreach (var l in s.Lines ?? []) { w.WriteStartObject(); w.WriteString("text", l.Text); w.WriteString("state", l.State); w.WriteEndObject(); }
@@ -85,13 +90,13 @@ public sealed class StepTimelineView
         {
             TimelineMeter? meter = s.TryGetProperty("meter", out var m) && m.ValueKind == JsonValueKind.Object ? new(m.GetProperty("done").GetInt64(), m.GetProperty("total").GetInt64(), m.GetProperty("unit").GetString() ?? "") : null;
             var lines = s.GetProperty("lines").EnumerateArray().Select(l => new TimelineLine(l.GetProperty("text").GetString() ?? "", l.GetProperty("state").GetString() ?? "wait")).ToArray();
-            steps.Add(new TimelineStep(s.GetProperty("key").GetString() ?? "", s.GetProperty("state").GetString() ?? "", s.GetProperty("what").GetString() ?? "", lines, s.GetProperty("seconds").GetInt32(), meter));
+            steps.Add(new TimelineStep(s.GetProperty("key").GetString() ?? "", s.GetProperty("state").GetString() ?? "", s.GetProperty("what").GetString() ?? "", lines, s.GetProperty("seconds").GetInt32(), meter) { Untimed = s.TryGetProperty("untimed", out var u) && u.ValueKind == JsonValueKind.True });
         }
         return new StepTimelineView(root.GetProperty("state").GetString() ?? "", steps, root.GetProperty("result").GetString() ?? "");
     }
 
-    /// <summary>The time of a step as the page and the poll script write it: <c>m:ss</c>, or a dash for a step that has not started.</summary>
-    public static string Time(string stepState, int seconds) => stepState == "wait" ? "\u2013" : $"{Math.Max(0, seconds) / 60}:{Math.Max(0, seconds) % 60:00}";
+    /// <summary>The time of a step as the page and the poll script write it: <c>m:ss</c>, or a dash for a step that has not started or has no measured time.</summary>
+    public static string Time(string stepState, int seconds, bool untimed = false) => untimed || stepState == "wait" ? "\u2013" : $"{Math.Max(0, seconds) / 60}:{Math.Max(0, seconds) % 60:00}";
 }
 
 /// <summary>
@@ -112,6 +117,7 @@ public sealed class StepTimeline(StepTimelineView view, string pollAddress) : IC
 
     public void Write(ref Html h)
     {
+        h.Use("c/StepTimeline.css");
         h.Use("c/StepTimeline.js");
         var running = view.State == "running";
         h.Open(Tag.BStepTimeline); h.Set(DataState, view.State);
@@ -129,7 +135,7 @@ public sealed class StepTimeline(StepTimelineView view, string pollAddress) : IC
             h.Open(Tag.Div); h.Class("ud-body"u8);
             h.Open(Tag.Div); h.Class("ud-top"u8);
             h.Open(Tag.Span); h.Class("ud-title"u8); h.T("steptimeline.step." + s.Key); h.Close(Tag.Span);
-            h.Open(Tag.Span); h.Class("ud-time"u8); h.Class("muted"u8); h.Text(StepTimelineView.Time(s.State, s.Seconds)); h.Close(Tag.Span);
+            h.Open(Tag.Span); h.Class("ud-time"u8); h.Class("muted"u8); h.Text(StepTimelineView.Time(s.State, s.Seconds, s.Untimed)); h.Close(Tag.Span);
             h.Close(Tag.Div);
             h.Open(Tag.P); h.Class("ud-what"u8); h.Text(s.What); h.Close(Tag.P);
             if (s.Meter is { } m)

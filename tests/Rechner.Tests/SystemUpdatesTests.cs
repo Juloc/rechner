@@ -234,9 +234,10 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         Assert.Equal(["done ok"], await States());
         var page = await Page(Detail);
         Assert.Contains("3 packages were held back", page);
-        Assert.Contains("class=\"untimed\"", page);
         var view = StepTimelineView.FromJson((await Get(Detail + "/steps")).Body);
-        Assert.All(view.Steps, s => Assert.Equal(0, s.Seconds));
+        // no step's time was measured: each says so, and the page writes a dash, never 0:00
+        Assert.All(view.Steps, s => Assert.True(s is { Untimed: true, Seconds: 0 }));
+        Assert.DoesNotContain("0:00", page);
     }
 
     [Fact]
