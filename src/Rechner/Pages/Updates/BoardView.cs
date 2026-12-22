@@ -102,13 +102,16 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
             UpdateStates.PutBack or UpdateStates.Failed => UpdateRowState.Failed,
             _ => UpdateRowState.Ready,
         };
-        var to = r.Kind == BoardRow.System ? w.With(r.Packages == 1 ? "upd.n_packages_one" : "upd.n_packages", ("n", N(r.Packages))) : r.To;
-        if (r.State == UpdateStates.Running && r.Job is null) to += " \u00b7 " + w["upd.running"];
+        var packages = r.Kind == BoardRow.System ? w.With(r.Packages == 1 ? "upd.n_packages_one" : "upd.n_packages", ("n", N(r.Packages))) : null;
+        var from = packages ?? r.From;
+        var to = packages is null ? r.To : null;
+        if (r.State == UpdateStates.Running && r.Job is null) from = (to is null ? from : from + " " + to) + " \u00b7 " + w["upd.running"];
+        if (r.State == UpdateStates.Running && r.Job is null) to = null;
         var progress = r.Job is { } job ? BoardRules.ProgressOf(job) : default;
         var button = canUpdate && BoardRules.CanStart(r);
         return new UpdateRow(Name(w, r), DetailHref(r.Id))
         {
-            Id = r.Id, State = state, From = r.From, To = to, SizeBytes = r.SizeBytes, Symbol = Symbol(r.Kind), ImageHref = Picture(r.Id), Security = r.Security && state != UpdateRowState.Done, Restart = r.Restart,
+            Id = r.Id, State = state, From = from, To = to, SizeBytes = r.SizeBytes, Symbol = Symbol(r.Kind), ImageHref = Picture(r.Id), Security = r.Security && state != UpdateRowState.Done, Restart = r.Restart,
             Step = progress.Step, StepPercent = progress.StepPercent, Percent = progress.Percent,
             Now = state is UpdateRowState.Running or UpdateRowState.Failed ? BoardRules.Now(w, r) : null,
             Note = state == UpdateRowState.Done ? w.With("upd.runs", ("to", r.To ?? "")) : null,
@@ -125,13 +128,11 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         foreach (var q in board.Quiet.Where(q => q.ListsOld && !q.Off))
         {
             Notice.Warn(new Text(q.Name + " \u00b7 " + OldLists(ref h, w, q.ListsCheckedAt))).Write(ref h);
-            if (q.RefreshDenied) { h.Open(Tag.P); h.Class("muted"u8); h.Text(q.Name + " \u00b7 " + w["upd.refresh_denied"]); h.Close(Tag.P); }
+            if (q.RefreshDenied) new Muted(new Text(q.Name + " \u00b7 " + w["upd.refresh_denied"])).Write(ref h);
         }
         foreach (var q in board.Quiet.Where(q => q.Problem != HostProblem.None || q.Off))
         {
-            h.Open(Tag.P); h.Class("muted"u8);
-            h.Text(q.Name + " \u00b7 " + w[q.Problem != HostProblem.None ? "upd.m_" + ProblemView.Word(q.Problem) : "upd.m_off"]);
-            h.Close(Tag.P);
+            new Muted(new Text(q.Name + " \u00b7 " + w[q.Problem != HostProblem.None ? "upd.m_" + ProblemView.Word(q.Problem) : "upd.m_off"])).Write(ref h);
         }
     }
 
