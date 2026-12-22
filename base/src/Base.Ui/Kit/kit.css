@@ -5970,6 +5970,12 @@ b-steptimeline { display: block; }
 .ud-pct { font: 700 var(--text-l)/1 var(--font-head, var(--font)); font-variant-numeric: tabular-nums; }
 .ud-eta { max-width: 100%; min-height: 1.2em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); line-height: 1.2; }
 @media (max-width: 640px) { .ud-head { gap: var(--s3); padding: var(--s4); } .ud-img, .ud-sym { width: 56px; height: 56px; } .ud-name { font-size: var(--text-l); } .ud-ring { width: 76px; height: 76px; } .ud-ring-in { width: 62px; height: 62px; padding: 0 4px; } }
+/* ---- part: Components/UpdateHistory/UpdateHistory.css ---- */
+/* ---------- Update history (UpdateHistory.cs): the card of the last updates; its rows are rows of the kit, the picture is that of the update rows (UpdateRow.css) ---------- */
+.ur-past .row { min-width: 0; gap: var(--s3); }
+.ur-past .row > .g { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ur-past .row-end { margin-left: auto; flex: none; }
+.ur-v { color: var(--text-2); font-weight: 400; }
 /* ---- part: Components/UpdateHero/UpdateHero.css ---- */
 /* ---------- Update hero (UpdateHero.cs): one 3D picture with the count, the state in words, the whole run's meter while something runs ---------- */
 .ur-hero { display: flex; align-items: center; gap: var(--s4); padding: var(--s4) var(--s5); }
@@ -5989,6 +5995,10 @@ b-steptimeline { display: block; }
 .ur-hero-pct { font: 650 var(--text-l)/1 var(--font-head, var(--font)); font-variant-numeric: tabular-nums; }
 .ur-hero-now { font-size: var(--text-xs); }
 @media (max-width: 640px) { .ur-hero { flex-wrap: wrap; padding: var(--s4); } .ur-hero-state { font-size: var(--text-l); } .ur-hero-meter { flex-basis: 100%; } .ur-hero-ico, .ur-hero-img, .ur-hero-sym { width: 52px; height: 52px; } }
+/* ---- part: Components/UpdateNote/UpdateNote.css ---- */
+/* ---------- Update note (UpdateNote.cs): the quiet shield line under the lists of an updates page ---------- */
+.ur-foot { display: flex; align-items: flex-start; gap: var(--s2); font-size: var(--text-s); margin: 0 var(--s2); }
+.ur-foot .icon { flex: none; color: var(--ok); margin-top: 0; }
 /* ---- part: Components/UpdateRow/UpdateRow.css ---- */
 /* ---------- Update list and row (UpdateRow.cs): picture, name and version, tags, live area, state, the button, the menu; a fixed height of 64 px, nothing moves when it runs ---------- */
 .ur-arrow { color: var(--text-3); padding: 0 4px; }
@@ -6001,6 +6011,9 @@ b-steptimeline { display: block; }
 .ur-gt .muted { font-size: var(--text-s); }
 .ur-gn { font-size: var(--text-s); color: var(--text-2); white-space: nowrap; }
 .ur-group > .ur-gh { padding-bottom: var(--s2); border-bottom: 1px solid color-mix(in oklab, var(--text) 8%, transparent); }
+/* a place with nothing to do: its head alone, no line under it */
+.card.ur-group.ur-current { padding-block: var(--s3); }
+.ur-group.ur-current > .ur-gh { padding-bottom: 0; border-bottom: 0; }
 /* one update */
 .ur-list { gap: 8px; }
 .ur-list > li > .row { flex: 1; min-width: 0; height: 64px; gap: var(--s3); align-items: center; padding: 8px 8px 8px 12px; overflow: hidden; }

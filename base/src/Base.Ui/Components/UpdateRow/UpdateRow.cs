@@ -6,9 +6,37 @@ namespace Base.Ui;
 /// <summary>Where one update is: <c>Ready</c> (the button is there), <c>Running</c> (the live area), <c>Done</c> (current, with a badge) or <c>Failed</c> (put back, with the step that failed).</summary>
 public enum UpdateRowState { Ready, Running, Done, Failed }
 
+/// <summary>The picture of an update in a row: the family picture, or the symbol in a tile.</summary>
+internal static class UpdatePicture
+{
+    public static void Write(ref Html h, string? image, string symbol)
+    {
+        h.Open(Tag.Span); h.Class("ur-pic"u8);
+        if (image is not null)
+        {
+            h.Open(Tag.Img); h.Class("ur-img"u8); h.Set(Attr.Src, image); h.Set(Attr.Alt, ""); h.Set(Attr.Width, "128"); h.Set(Attr.Height, "128"); h.Close(Tag.Img);
+        }
+        else
+        {
+            h.Class("sym"u8); h.Set(Attr.AriaHidden, "true"); Icon.Write(ref h, IconSprite.Has(symbol) ? symbol : "upload");
+        }
+        h.Close(Tag.Span);
+    }
+}
+
+/// <summary>The two tags of an update, in <see cref="UpdateRow"/> and <see cref="UpdateHead"/>: security (warn tone, shield), restart (info tone, power).</summary>
+internal static class UpdateTags
+{
+    public static void Write(ref Html h, bool security, bool restart)
+    {
+        if (security) Badge.WarnTone(ref h, "updaterow.tag_security", Ic.Shield);
+        if (restart) new Badge("updaterow.tag_restart", BadgeKind.Info) { IconName = "power" }.Write(ref h);
+    }
+}
+
 /// <summary>
 /// One update in the list of an updates page (the owner's design of 22 December): the family picture (or a symbol tile), the name as a link to the detail page, "from to" and the size, small tags (security, restart), a live area
-/// (five step marks and the words of the step now, written hidden until it runs), the percent, a state badge, on a wide screen the primary button "Update" (the owner's one exception to "no action buttons in list rows": this list only) and,
+/// (five step marks and the words of the step now, written hidden until it runs), the percent, a state badge, on a wide screen the white raised key "Update" (the owner's one exception to "no action buttons in list rows": this list only) and,
 /// on every screen, a menu whose first line is the same action on a phone. The row is 64 px high in every state: it only changes what is shown inside, never its size. Texts: <c>updaterow.*</c>; names, versions and the
 /// live words are the app's data (encoded). The whole row opens the detail page; the button and the menu sit above that link. Put the rows in an <see cref="UpdateList"/>.
 /// </summary>
@@ -76,14 +104,7 @@ public sealed class UpdateRow(string name, string detailHref) : IComponent
         h.Set(DataState, State.ToString().ToLowerInvariant());
         h.Open(Tag.Div); h.Class("row"u8);
         // the picture
-        if (_image is not null)
-        {
-            h.Open(Tag.Span); h.Class("ur-pic"u8); h.Open(Tag.Img); h.Class("ur-img"u8); h.Set(Attr.Src, _image); h.Set(Attr.Alt, ""); h.Set(Attr.Width, "128"); h.Set(Attr.Height, "128"); h.Close(Tag.Img); h.Close(Tag.Span);
-        }
-        else
-        {
-            h.Open(Tag.Span); h.Class("ur-pic"u8); h.Class("sym"u8); h.Set(Attr.AriaHidden, "true"); Icon.Write(ref h, IconSprite.Has(Symbol) ? Symbol : "upload"); h.Close(Tag.Span);
-        }
+        UpdatePicture.Write(ref h, _image, Symbol);
         // name, version line, live area
         h.Open(Tag.Div); h.Class("g"u8);
         h.Open(Tag.A); h.Class("rn"u8); h.Class("ur-name"u8); h.Set(Attr.Href, _detail); h.Text(name); h.Close(Tag.A);
@@ -109,8 +130,7 @@ public sealed class UpdateRow(string name, string detailHref) : IComponent
         h.Close(Tag.Div);
         // tags: written for wide screens only (the stylesheet hides them on a phone)
         h.Open(Tag.Span); h.Class("ur-tags"u8);
-        if (Security) { Badge.Gone("updaterow.tag_security").Write(ref h); }
-        if (Restart) { Badge.Neutral("updaterow.tag_restart").Write(ref h); }
+        UpdateTags.Write(ref h, Security, Restart);
         h.Close(Tag.Span);
         // the end: percent, state, button, menu
         h.Open(Tag.Span); h.Class("row-end"u8);
@@ -122,7 +142,7 @@ public sealed class UpdateRow(string name, string detailHref) : IComponent
         if (State == UpdateRowState.Ready && _action is not null)
         {
             h.Open(Tag.Span); h.Class("ur-one"u8);
-            PostButton.Write(ref h, _action, "updaterow.go", ButtonKind.Primary, "upload", false, ActionFields);
+            PostButton.Write(ref h, _action, "updaterow.go", ButtonKind.Outline, "upload", false, ActionFields);
             h.Close(Tag.Span);
         }
         WriteMenu(ref h);
@@ -187,9 +207,12 @@ public sealed class UpdateList(IReadOnlyList<UpdateRow> rows) : IComponent
     public string? Subtitle { get; init; }
     public string Symbol { get; init; } = "monitor";
 
+    /// <summary>Nothing waits here: only the head, with the tag "up to date" in place of the count; rows are not written. Needs a <see cref="Title"/>.</summary>
+    public bool Current { get; init; }
+
     public void Write(ref Html h)
     {
-        h.Open(Tag.Section); h.Class("card"u8); h.Class("pad"u8); h.Class("stack"u8); h.Class("ur-group"u8);
+        h.Open(Tag.Section); h.Class("card"u8); h.Class("pad"u8); h.Class("stack"u8); h.Class("ur-group"u8); if (Current) h.Class("ur-current"u8);
         if (Title is not null)
         {
             h.Open(Tag.Div); h.Class("ur-gh"u8);
@@ -198,12 +221,17 @@ public sealed class UpdateList(IReadOnlyList<UpdateRow> rows) : IComponent
             h.Open(Tag.H2); h.Class("ct"u8); h.Text(Title); h.Close(Tag.H2);
             if (Subtitle is not null) { h.Open(Tag.Span); h.Class("muted"u8); h.Text(Subtitle); h.Close(Tag.Span); }
             h.Close(Tag.Div);
-            h.Open(Tag.Span); h.Class("ur-gn"u8);
-            var waiting = rows.Count(r => r.State != UpdateRowState.Done);     // a row that is up to date is no update any more
-            if (waiting == 0) h.T("updaterow.state_done"); else if (waiting == 1) h.T("updatelist.count_one"); else h.T("updatelist.count", ("n", waiting));
-            h.Close(Tag.Span);
+            if (Current) Badge.Ok("updaterow.state_done").Write(ref h);
+            else
+            {
+                h.Open(Tag.Span); h.Class("ur-gn"u8);
+                var waiting = rows.Count(r => r.State != UpdateRowState.Done);     // a row that is up to date is no update any more
+                if (waiting == 0) h.T("updaterow.state_done"); else if (waiting == 1) h.T("updatelist.count_one"); else h.T("updatelist.count", ("n", waiting));
+                h.Close(Tag.Span);
+            }
             h.Close(Tag.Div);
         }
+        if (Current) { h.Close(Tag.Section); return; }
         h.Open(Tag.Ul); h.Class("list"u8); h.Class("ur-list"u8);
         foreach (var row in rows) row.Write(ref h);
         h.Close(Tag.Ul);

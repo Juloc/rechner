@@ -32,7 +32,7 @@ internal static partial class CatalogueExamples
         // end
     }
 
-    [Example("Updates", "Update list", "The updates of one place (a machine or the apps) as rows (UpdateList with UpdateRow): picture, name as a link to the detail page, \"from to\" and size, tags (security, restart), and at the end the state, the primary button \"Update\" (the owner's exception for this list only; on a phone the same action is the first line of the ⋮ menu) and the menu. A row that runs shows five step marks (set in, raised when done) with the words of the step now and its percent instead of the version line; every row is 64 px high in every state, so nothing moves when one starts. Done shows a green badge, Failed the step that failed and a badge that says it was put back.", typeof(UpdateList), typeof(UpdateRow), typeof(UpdateRowState))]
+    [Example("Updates", "Update list", "The updates of one place (a machine or the apps) as rows (UpdateList with UpdateRow): picture, name as a link to the detail page, \"from to\" and size, tags (security, restart), and at the end the state, the white raised key \"Update\" (the owner's exception for this list only; on a phone the same action is the first line of the ⋮ menu) and the menu. A row that runs shows five step marks (set in, raised when done) with the words of the step now and its percent instead of the version line; every row is 64 px high in every state, so nothing moves when one starts. Done shows a green badge, Failed the step that failed and a badge that says it was put back. A place with nothing to do is the head alone with the tag \"up to date\" (Current).", typeof(UpdateList), typeof(UpdateRow), typeof(UpdateRowState))]
     private static IComponent UpdateLists()
     {
         // show
@@ -44,8 +44,30 @@ internal static partial class CatalogueExamples
                 new UpdateRow("Docker app", "/base/catalog") { Id = "docker", From = "1.6.0", To = "1.6.1", SizeBytes = 61_000_000, Restart = true, State = UpdateRowState.Running, Step = 1, StepPercent = 40, Percent = 28, Now = "Download · 24 of 61 MB" },
                 new UpdateRow("Notes", "/base/catalog") { Id = "notes", From = "3.0.1", To = "3.0.2", SizeBytes = 12_000_000, State = UpdateRowState.Failed, Step = 4, Now = "Check not green · the old version runs again" },
                 new UpdateRow("Calendar", "/base/catalog") { Id = "calendar", From = "1.4.0", To = "1.5.0", State = UpdateRowState.Done },
-            ]) { Title = "Home server", Subtitle = "Debian 13 · Docker" }).Class("stack");
+            ]) { Title = "Home server", Subtitle = "Debian 13 · Docker" },
+            new UpdateList([]) { Title = "Laptop", Subtitle = "Windows 11", Current = true }).Class("stack");
         // an app: new UpdateList(rows) { Title = machine.Name, Subtitle = ... }; a row is made from what the Rechner server knows (its agents and the Docker app): ActionAddress is its own post address with the id in ActionFields
+        // end
+    }
+
+    [Example("Updates", "Update history", "The card \"Recently\" under the lists of an updates page (UpdateHistory with UpdatePast rows): picture or symbol tile, name and version, when, and a tag \"updated\" (green) or \"put back\" (amber). Without rows nothing is written.", typeof(UpdateHistory), typeof(UpdatePast))]
+    private static IComponent UpdateHistories()
+    {
+        // show
+        return new UpdateHistory([
+            new UpdatePast("Calendar", "1.4.0", "yesterday · 03:12", false),
+            new UpdatePast("Mail", "1.2.1", "20 Dec · 03:05", true),
+            new UpdatePast("Home server", null, "19 Dec · 03:00", false) { Symbol = "monitor" },
+        ]);
+        // an app: new UpdatePast(name, version, when, putBack) { ImageHref = AppPictures.Href("calendar") }, with BaseAppOptions.AppPictures and the sets named in <BaseAppIcon>
+        // end
+    }
+
+    [Example("Updates", "Update note", "The quiet line under the lists of an updates page (UpdateNote): a shield and one sentence of the app about what happens before and after an update.", typeof(UpdateNote))]
+    private static IComponent UpdateNotes()
+    {
+        // show
+        return new UpdateNote("Before every update what is needed is saved. If something goes wrong, the old version runs again.");
         // end
     }
 

@@ -9,6 +9,9 @@
 .ur-gt .muted { font-size: var(--text-s); }
 .ur-gn { font-size: var(--text-s); color: var(--text-2); white-space: nowrap; }
 .ur-group > .ur-gh { padding-bottom: var(--s2); border-bottom: 1px solid color-mix(in oklab, var(--text) 8%, transparent); }
+/* a place with nothing to do: its head alone, no line under it */
+.card.ur-group.ur-current { padding-block: var(--s3); }
+.ur-group.ur-current > .ur-gh { padding-bottom: 0; border-bottom: 0; }
 /* one update */
 .ur-list { gap: 8px; }
 .ur-list > li > .row { flex: 1; min-width: 0; height: 64px; gap: var(--s3); align-items: center; padding: 8px 8px 8px 12px; overflow: hidden; }

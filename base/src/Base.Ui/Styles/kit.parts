@@ -51,7 +51,9 @@ Components/ItemBar/ItemBar.css
 Components/JobPanel/JobPanel.css
 Components/StepTimeline/StepTimeline.css
 Components/UpdateHead/UpdateHead.css
+Components/UpdateHistory/UpdateHistory.css
 Components/UpdateHero/UpdateHero.css
+Components/UpdateNote/UpdateNote.css
 Components/UpdateRow/UpdateRow.css
 Components/Chips/Chips.css
 Components/Badge/Badge.css

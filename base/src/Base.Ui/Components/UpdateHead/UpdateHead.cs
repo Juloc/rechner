@@ -59,8 +59,7 @@ public sealed class UpdateHead(string name, string to) : IComponent
         if (Where is not null) { h.Text(" \u00b7 "); h.Text(Where); }
         h.Close(Tag.Div);
         h.Open(Tag.Div); h.Class("ud-tags"u8);
-        if (Security) { Badge.Gone("updaterow.tag_security").Write(ref h); }
-        if (Restart) { Badge.Neutral("updaterow.tag_restart").Write(ref h); }
+        UpdateTags.Write(ref h, Security, Restart);
         h.Close(Tag.Div);
         h.Close(Tag.Div);
         var pct = Math.Clamp(Percent ?? 0, 0, 100);

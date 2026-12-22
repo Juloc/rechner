@@ -224,7 +224,9 @@ two-fields--password-eye-and-a-wide-button
 two-forms-on-a-page
 update-head
 update-hero
+update-history
 update-list
+update-note
 values-box-and-number-trio
 values-box-and-quiet-line
 video
