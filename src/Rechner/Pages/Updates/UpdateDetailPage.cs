@@ -7,7 +7,7 @@ namespace Rechner.Updates;
 
 /// <summary>
 /// One update: its head with the ring, its five steps live (all lines from the start; the timeline asks this app's own server) and what keeps it safe; the button in the pill. The system packages of a machine show their table instead
-/// (search, kind, selection; installing them comes with the next version).
+/// (search, kind), the steps while and after an install, and the button that leads to the question (<see cref="SystemInstallPage"/>).
 /// </summary>
 [Page("/updates/{id}", RechnerPermissions.Read)]
 public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, TimeProvider time) : Page
@@ -31,6 +31,8 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, TimePro
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var id = c.Route("id") ?? "";
+        if (id.StartsWith("system:", StringComparison.Ordinal))
+            return c.Allows(RechnerPermissions.Update) ? PageResult.Redirect(SystemInstallPage.Address(id)) : PageResult.Fail(Error.Forbidden());
         var one = await c.Run(start, id);
         return one.Ok ? PageResult.Redirect("/updates/" + id) : UpdatesPage.Answer(one.Error!);
     }
@@ -51,12 +53,26 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, TimePro
         var running = row.State == UpdateStates.Running;
         page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);
         page.Add(new Card("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow())));
-        var safety = row.Kind switch { UpdateStates.Agent => new[] { "upd.safe_agent_check", "upd.safe_agent_back" }, UpdateStates.App => ["upd.safe_app_keep", "upd.safe_app_data", "upd.safe_app_back"], _ => [] };
-        if (safety.Length > 0)
-            page.Add(new Card("upd.safety", new RowList(safety.Select(key => (IComponent)ListRow.Of("shield", "", new Say(key), null, null, false))) { Variant = ListVariant.Dense }));
+        if (row.Kind is UpdateStates.Agent or UpdateStates.App) page.Add(new Card("upd.safety", new SafetyNet(row)));
         if (!_canUpdate || !BoardRules.CanTry(row)) return;
         page.Add(new Form("/updates/" + row.Id) { Id = "upd-go", Layout = "" });
         page.Add(new ActionBar(null, null, new Button(row.State == UpdateStates.Ready ? "updaterow.go" : "upd.again", ButtonKind.Primary) { FormId = "upd-go", IconName = "upload" }) { Pill = true });
+    }
+
+    // what is kept before the update and what happens when it goes wrong; only what is true of each kind
+    private sealed class SafetyNet(BoardRow row) : IComponent
+    {
+        public void Write(ref Html h)
+        {
+            var from = ("from", row.From ?? "");
+            var (before, wrong) = row.Kind switch
+            {
+                UpdateStates.App => (new Say("upd.safe_app_before", from), new Say("upd.safe_app_wrong", from)),
+                UpdateStates.Agent => (new Say("upd.safe_agent_before"), new Say("upd.safe_agent_wrong")),
+                _ => (new Say("upd.safe_sys_before"), new Say("upd.safe_sys_wrong")),
+            };
+            new Facts(("upd.safe_before", before), ("upd.safe_wrong", wrong)).Write(ref h);
+        }
     }
 
     // the timeline with the words of this person
@@ -65,14 +81,15 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, TimePro
         public void Write(ref Html h) => new StepTimeline(BoardRules.Timeline(row, row.Job, new Words(h.Texts), now), poll).Write(ref h);
     }
 
-    // when the package lists were last read: a warning when that is long ago
-    private sealed class Lists(HostUpdates host) : IComponent
+    // when the package lists were last read: a warning when that is long ago; beside it that the machine does not let Rechner refresh them
+    private sealed class Lists(HostUpdates host, bool denied) : IComponent
     {
         public void Write(ref Html h)
         {
             var w = new Words(h.Texts);
-            if (host.ListsOld) { Notice.Warn(new Text(BoardView.OldLists(ref h, w, host.ListsCheckedAt))).Write(ref h); return; }
-            h.Open(Tag.P); h.Class("muted"u8); h.Text(w.With("upd.lists_checked", ("time", h.StampText(host.ListsCheckedAt!.Value)))); h.Close(Tag.P);
+            if (host.ListsOld) Notice.Warn(new Text(BoardView.OldLists(ref h, w, host.ListsCheckedAt))).Write(ref h);
+            else if (host.ListsCheckedAt is { } at) { h.Open(Tag.P); h.Class("muted"u8); h.Text(w.With("upd.lists_checked", ("time", h.StampText(at)))); h.Close(Tag.P); }
+            if (denied) { h.Open(Tag.P); h.Class("muted"u8); h.Text(w["upd.refresh_denied"]); h.Close(Tag.P); }
         }
     }
 
@@ -104,19 +121,20 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, TimePro
     {
         var host = _detail.Host!;
         page.Title("upd.system");
-        page.Add(new HeadCard(row, ring: false));
+        var running = row.State == UpdateStates.Running;
+        var head = new HeadCard(row, ring: row.Job is not null);
+        page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);
+        if (row.Job is not null) page.Add(new Card("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow())));
         if (_detail.Problem != HostProblem.None) { page.Add(ProblemView.For(_detail.Problem, true)); return; }
-        if (host.ListsOld || host.ListsCheckedAt is not null) page.Add(new Lists(host));
-        page.Add(new Card("upd.safety", new RowList([ListRow.Of("shield", "", new Say("upd.copy_line", ("name", host.Name)), new Say("copy." + host.Copy.ToString().ToLowerInvariant()), null, false)]) { Variant = ListVariant.Dense }));
-        var selection = new TableSelection<PackageUpdate>("/soon/install", "pkg", (ref Html h, PackageUpdate p) => h.Set(Attr.Value, host.HostId + ":" + p.Name),
-            new BulkAction("act.install_copy", "install", "download", ButtonKind.Primary));
+        page.Add(new Lists(host, _detail.RefreshDenied));
+        page.Add(new Card("upd.safety", new SafetyNet(row)));
         page.Add(new Table<PackageUpdate>(host.Packages, Columns, host.ListsOld ? "upd.none_old" : "upd.none")
         {
-            LabelKey = "upd.system", Explorer = true, Head = Bar(), Selection = _detail.Counts!.All > 0 ? selection : null,
-            Actions = static (ref Html h, PackageUpdate p) => RowAction.Link(ref h, "/soon/", "install-one", "", "act.install_one", "download"),
-            Foot = new Say("upd.shown", ("n", host.Packages.Count.ToString(CultureInfo.InvariantCulture)), ("all", _detail.Counts.All.ToString(CultureInfo.InvariantCulture))),
+            LabelKey = "upd.system", Explorer = true, Head = Bar(),
+            Foot = new Say("upd.shown", ("n", host.Packages.Count.ToString(CultureInfo.InvariantCulture)), ("all", _detail.Counts!.All.ToString(CultureInfo.InvariantCulture))),
         });
-        if (_detail.Counts.All > 0) page.Add(new ActionBar(null, null) { Pill = true, SelectionForm = selection.FormId, SelectionActions = selection.PillActions() });
+        if (_canUpdate && BoardRules.CanTry(row))
+            page.Add(new ActionBar(null, null, new LinkButton(SystemInstallPage.Address(row.Id), row.State == UpdateStates.Failed ? "upd.again" : "upd.sys_go", ButtonKind.Primary) { IconName = "upload" }) { Pill = true });
     }
 }
 
@@ -130,7 +148,7 @@ public sealed class UpdateHeadPart(ReadUpdate read) : Base.Ui.Part
     {
         var result = await c.Run(read, new UpdateDetailQuery(c.Query("id") ?? ""));
         if (!result.Ok) { c.Fail(result.Error!); return; }
-        if (result.Value.Row is not { Kind: not BoardRow.System } row) { c.Fail(Error.NotFound()); return; }
+        if (result.Value.Row is not { } row) { c.Fail(Error.NotFound()); return; }
         _row = row;
     }
 

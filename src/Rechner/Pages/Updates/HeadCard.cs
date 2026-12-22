@@ -16,7 +16,7 @@ public sealed class HeadCard(BoardRow row, bool ring = true) : IComponent
         if (row.Security) tags.Add(Badge.Gone("updaterow.tag_security"));
         if (row.Restart) tags.Add(Badge.Neutral("updaterow.tag_restart"));
         if (ring) tags.Add(Ring(w));
-        new Card(null, new RowList([ListRow.Of(BoardView.Symbol(row.Kind), "", new Text(versions), new Text(row.Machine), null, false, null, tags)])).Write(ref h);
+        new Card(null, new RowList([ListRow.Of(BoardView.Symbol(row.Kind), "", new Text(versions), new Text(row.Kind == UpdateStates.App ? w["upd.apps_place"] : row.Machine), null, false, null, tags)])).Write(ref h);
     }
 
     private Ring Ring(Words w)

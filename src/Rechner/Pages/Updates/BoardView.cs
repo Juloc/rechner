@@ -26,12 +26,19 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
             foreach (var r in group.Rows) rows.Add(Row(w, r));
             new UpdateList(rows)
             {
-                Title = group.Machine ?? w["upd.apps"], Subtitle = group.Machine is null ? w["upd.apps_sub"] : group.ListsCheckedAt is { } read ? group.Os + " \u00b7 " + w.With("upd.lists_checked", ("time", h.StampText(read))) : group.Os, Symbol = group.Machine is null ? "grid" : "monitor",
+                Title = group.Machine ?? w["upd.apps"], Subtitle = group.Machine is null ? w["upd.apps_sub"] : Subtitle(ref h, w, group), Symbol = group.Machine is null ? "grid" : "monitor",
             }.Write(ref h);
         }
         WriteQuiet(ref h, w);
         if (board.Rows.Any(r => r.State == UpdateStates.Running)) new NoScriptRefresh(5).Write(ref h);
         h.Close(Tag.Div);
+    }
+
+    // the system of a machine, the age of its package lists and, beside it, that it does not let Rechner refresh them
+    private static string? Subtitle(ref Html h, Words w, BoardGroup group)
+    {
+        var text = group.ListsCheckedAt is { } read ? group.Os + " \u00b7 " + w.With("upd.lists_checked", ("time", h.StampText(read))) : group.Os;
+        return group.RefreshDenied ? text + " \u00b7 " + w["upd.refresh_denied"] : text;
     }
 
     public static Notice SourceNotice(UpdateProblem problem) => problem == UpdateProblem.NoRight
@@ -85,6 +92,10 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
 
     private void WriteQuiet(ref Html h, Words w)
     {
+        foreach (var q in board.Quiet.Where(q => q.RefreshDenied))
+        {
+            h.Open(Tag.P); h.Class("muted"u8); h.Text(q.Name + " \u00b7 " + w["upd.refresh_denied"]); h.Close(Tag.P);
+        }
         // a machine with old package lists is never called up to date
         var fine = new List<string>();
         foreach (var q in board.Quiet.Where(q => q.Problem == HostProblem.None && !q.Off && !q.ListsOld))

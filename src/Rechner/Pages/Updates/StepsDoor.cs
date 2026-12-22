@@ -19,7 +19,9 @@ public static class StepsDoor
         var read = ctx.RequestServices.GetRequiredService<ReadUpdate>();
         var result = await scope.Run(read, new UpdateDetailQuery(id), ctx.RequestAborted);
         if (!result.Ok) return result.Error!;
-        if (result.Value.Row is not { Kind: not BoardRow.System } row) return result.Value.Source == UpdateProblem.None ? Error.NotFound() : Error.Conflict("upd.away", "The update cannot be read now.");
+        if (result.Value.Row is not { } row) return result.Value is { Source: UpdateProblem.None, Problem: HostProblem.None } ? Error.NotFound() : Error.Conflict("upd.away", "The update cannot be read now.");
+        // the system packages have steps only while and after an install
+        if (row.Kind == BoardRow.System && row.Job is null) return Error.NotFound();
         if (row.State != UpdateStates.Ready && row.Job is null) return Error.Conflict("upd.away", "The update cannot be read now.");
         var texts = ctx.RequestServices.GetRequiredService<TextCatalog>().For(caller.Language, ctx.Request.Headers.AcceptLanguage.ToString());
         var view = BoardRules.Timeline(row, row.Job, new Words(texts), ctx.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow());
