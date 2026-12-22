@@ -1,0 +1,169 @@
+using System.Net;
+using System.Text;
+using Base.Ui;
+using Rechner.Hosts;
+using Rechner.Updates;
+
+namespace Rechner;
+
+/// <summary>Words of the person's language for the rules that make text (the page's writer and the poll door both have a <see cref="TextSet"/>).</summary>
+public readonly struct Words(TextSet texts)
+{
+    public string this[string key] => WebUtility.HtmlDecode(Encoding.UTF8.GetString(texts.Get(key)));
+    public string Or(string key, string fallback) => texts.Has(key) ? this[key] : fallback;
+
+    public string With(string key, params (string Name, string Value)[] values)
+    {
+        var s = this[key];
+        foreach (var (name, value) in values) s = s.Replace("{" + name + "}", value, StringComparison.Ordinal);
+        return s;
+    }
+}
+
+/// <summary>Where a running or failed update stands: the step (0 to 4), how far that step is (0 without a count), the whole (0 to 100) and the counts of the step when the door gives them.</summary>
+public readonly record struct Progress(int Step, int StepPercent, int Percent, long? Done, long? Total, string? Unit);
+
+public readonly record struct Hero(UpdateHeroState State, int Count, int Percent, int Security, int Restart, BoardRow? Running);
+
+/// <summary>The rules of the updates page: what groups where, what may be started, what the head says and what a job of the door looks like as steps. Pure, so a test asks them without a server.</summary>
+public static class BoardRules
+{
+    public static readonly string[] StepKeys = ["backup", "download", "install", "restart", "check"];
+
+    public static string SystemId(string hostId) => "system:" + hostId;
+
+    /// <summary>Whether the button is there now: the door has one and the update waits.</summary>
+    public static bool CanStart(BoardRow r) => r.Startable && r.State == UpdateStates.Ready;
+
+    /// <summary>The same on the detail page, where a put back or failed update can be tried again.</summary>
+    public static bool CanTry(BoardRow r) => r.Startable && r.State is UpdateStates.Ready or UpdateStates.PutBack or UpdateStates.Failed;
+
+    /// <summary>The order of "Update all": every one that may start now, JulOS itself last (it restarts the centre the others go through).</summary>
+    public static IReadOnlyList<UpdateItem> StartOrder(IReadOnlyList<UpdateItem> items) =>
+        [.. items.Where(i => i.Startable && i.State == UpdateStates.Ready).OrderBy(i => i.Kind == UpdateStates.Julos ? 1 : 0)];
+
+    public static BoardRow Row(UpdateItem i, UpdateJob? job = null) =>
+        new(i.Id, i.Kind, i.Name, i.Machine, i.From, i.To, i.SizeBytes, i.Security, i.Restart, i.State, i.Startable, 0, job);
+
+    public static BoardRow SystemRow(HostUpdates h) =>
+        new(SystemId(h.HostId), BoardRow.System, "", h.Name, null, null, h.Packages.Sum(p => (long)p.SizeKb) is var kb and > 0 ? kb * 1024 : null, h.Security > 0, h.Kernel, UpdateStates.Ready, false, h.Packages.Count);
+
+    /// <summary>
+    /// The apps and JulOS (which the door names with the machine "JulOS" and no machine id) as one group, then one group per machine with its agents and its system packages; a machine with nothing is quiet. An agent of a machine that is not in the
+    /// list of machines (another person's, which the owner of the centre sees) has a group under the name the door gives.
+    /// </summary>
+    public static (IReadOnlyList<BoardGroup> Groups, IReadOnlyList<QuietMachine> Quiet) Group(
+        IReadOnlyList<HostSummary> hosts, IReadOnlyList<HostUpdates> packages, IReadOnlyList<UpdateItem> items, IReadOnlyDictionary<string, UpdateJob>? jobs = null)
+    {
+        BoardRow Of(UpdateItem i) => Row(i, jobs is not null && jobs.TryGetValue(i.Id, out var j) ? j : null);
+        var groups = new List<BoardGroup>();
+        var quiet = new List<QuietMachine>();
+        var apps = items.Where(i => i.Kind != UpdateStates.Agent).Select(Of).ToList();
+        if (apps.Count > 0) groups.Add(new BoardGroup(null, null, apps));
+        var placed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var h in hosts)
+        {
+            var rows = items.Where(i => i.Kind == UpdateStates.Agent && i.MachineId == h.Id).Select(Of).ToList();
+            foreach (var r in rows) placed.Add(r.Id);
+            var p = packages.FirstOrDefault(x => x.HostId == h.Id);
+            if (p is { Problem: HostProblem.None, Packages.Count: > 0 }) rows.Add(SystemRow(p));
+            var problem = p?.Problem ?? HostProblem.None;
+            var old = p is { ListsOld: true, Problem: HostProblem.None };
+            if (rows.Count > 0) groups.Add(new BoardGroup(h.Name, h.Os, rows, p?.ListsCheckedAt));
+            // a machine that could not be asked says so, also when its agents have a row
+            if (rows.Count == 0 || problem != HostProblem.None || old) quiet.Add(new QuietMachine(h.Name, problem, h.State == HostState.Down, p?.ListsCheckedAt, old));
+        }
+        foreach (var other in items.Where(i => i.Kind == UpdateStates.Agent && !placed.Contains(i.Id)).GroupBy(i => i.Machine))
+            groups.Add(new BoardGroup(other.Key, null, [.. other.Select(Of)]));
+        return (groups, quiet);
+    }
+
+    public static Progress ProgressOf(UpdateJob job)
+    {
+        var at = -1;
+        for (var i = 0; i < job.Steps.Count; i++) if (job.Steps[i].State is UpdateStates.Failed or UpdateStates.Running) { at = i; break; }
+        if (at < 0) for (var i = 0; i < job.Steps.Count; i++) if (job.Steps[i].State != UpdateStates.Done) { at = i; break; }
+        if (at < 0) at = job.Steps.Count - 1;
+        var s = job.Steps[at];
+        var counted = s is { Done: not null, Total: > 0 };
+        return new Progress(at, counted ? (int)Math.Clamp(100 * s.Done!.Value / s.Total!.Value, 0, 100) : 0, (int)Math.Round(job.Fraction * 100, MidpointRounding.AwayFromZero),
+            counted ? s.Done : null, counted ? s.Total : null, counted ? s.Unit : null);
+    }
+
+    /// <summary>
+    /// The head of the list. Running while an update runs (the count is what is left, the meter the share of the run: ended ones count whole, running ones their fraction); else Ready while something waits; else Failed when some were not updated;
+    /// else Done. Null when nothing is known to wait and the apps and agents cannot be read, or a machine's package lists are old (the head must not claim that all is up to date).
+    /// </summary>
+    public static Hero? HeroOf(UpdateBoard board)
+    {
+        var rows = board.Rows.ToList();
+        var running = rows.Where(r => r.State == UpdateStates.Running).ToList();
+        var ready = rows.Where(r => r.State == UpdateStates.Ready).ToList();
+        var failed = rows.Where(r => r.State is UpdateStates.PutBack or UpdateStates.Failed).ToList();
+        var waiting = ready.Concat(running).ToList();
+        var security = waiting.Count(r => r.Security);
+        var restart = waiting.Count(r => r.Restart);
+        if (running.Count > 0)
+        {
+            var run = rows.Count(r => r.State != UpdateStates.Ready);
+            var share = rows.Count(r => r.State is UpdateStates.Done or UpdateStates.PutBack or UpdateStates.Failed) + running.Sum(r => r.Job?.Fraction ?? 0);
+            return new Hero(UpdateHeroState.Running, waiting.Count, (int)Math.Round(100 * share / run, MidpointRounding.AwayFromZero), security, restart, running[0]);
+        }
+        if (ready.Count > 0) return new Hero(UpdateHeroState.Ready, ready.Count, 0, security, restart, null);
+        if (failed.Count > 0) return new Hero(UpdateHeroState.Failed, failed.Count, 0, 0, 0, null);
+        return board.Source == UpdateProblem.None && !board.Quiet.Any(q => q.ListsOld) ? new Hero(UpdateHeroState.Done, 0, 0, 0, 0, null) : null;
+    }
+
+    /// <summary>The words of the outcome code; an unknown one is the general word.</summary>
+    public static string Code(Words w, string? code) => w.Or("updcode." + code, w["updcode.failed"]);
+
+    public static string StepTitle(Words w, int step) => w["steptimeline.step." + StepKeys[step]];
+
+    /// <summary>"Download · 40 of 72 MB" while running, the reason while failed.</summary>
+    public static string Now(Words w, BoardRow row)
+    {
+        if (row.State is UpdateStates.PutBack or UpdateStates.Failed)
+            return w.With(row.State == UpdateStates.PutBack ? "upd.put_back" : "upd.failed", ("reason", Code(w, row.Job?.Code)));
+        if (row.Job is not { } job) return w["upd.running"];
+        var p = ProgressOf(job);
+        var title = StepTitle(w, p.Step);
+        return p.Total is { } total ? title + " \u00b7 " + w.With("steptimeline.part", ("done", p.Done!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("total", total.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("unit", p.Unit ?? "")).TrimEnd() : title;
+    }
+
+    /// <summary>
+    /// The five steps of one update for the timeline, with every line from the start. Without a job (not started, or a job that cannot be read) every step and line waits. Words come from the stable keys of the door, the door's text for a key the app does not know.
+    /// </summary>
+    public static StepTimelineView Timeline(BoardRow row, UpdateJob? job, Words w, DateTimeOffset now)
+    {
+        var agent = row.Kind == UpdateStates.Agent;
+        var kind = agent ? "agent" : "app";
+        var steps = new List<TimelineStep>();
+        for (var i = 0; i < StepKeys.Length; i++)
+        {
+            var key = StepKeys[i];
+            var s = job?.Steps[i];
+            var what = w.With($"updwhat.{kind}.{key}", ("from", row.From ?? ""), ("to", row.To ?? ""));
+            var lines = s is null
+                ? [.. DefaultLines(agent)[i].Select(l => new TimelineLine(w["updline." + l]))]
+                : s.Lines.Select(l => new TimelineLine(w.Or("updline." + l.Key, l.Text), l.State is UpdateStates.Done or UpdateStates.Failed ? l.State : UpdateStates.Wait)).ToArray();
+            var seconds = s?.StartedAt is { } from ? (int)Math.Clamp(((s.EndedAt ?? now) - from).TotalSeconds, 0, 86_400) : 0;
+            TimelineMeter? meter = s is { Done: { } done, Total: > 0 } ? new TimelineMeter(done, s.Total.Value, s.Unit ?? "") : null;
+            steps.Add(new TimelineStep(key, s?.State ?? UpdateStates.Wait, what, lines, seconds, meter));
+        }
+        var state = job is null ? row.State == UpdateStates.Running ? "running" : "ready" : job.Outcome is null ? "running" : job.Outcome == UpdateStates.Done ? "done" : "failed";
+        return new StepTimelineView(state, steps, Result(w, row, job, state));
+    }
+
+    private static string Result(Words w, BoardRow row, UpdateJob? job, string state) => state switch
+    {
+        "ready" => w[row.Startable ? "updres.ready" : "upd.no_button"],
+        "done" => w.With("updres.done", ("to", row.To ?? "")),
+        "failed" => job!.Outcome == UpdateStates.PutBack ? w.With("upd.put_back", ("reason", Code(w, job.Code))) : w.With("upd.failed", ("reason", Code(w, job.Code))),
+        _ => job is null ? w["updres.unseen"] : w.With("updres.running", ("n", (ProgressOf(job).Step + 1).ToString(System.Globalization.CultureInfo.InvariantCulture))),
+    };
+
+    // the keys of the lines every job of a kind has, so a page shows them before a start (docs/UPDATES-DOOR.md)
+    private static string[][] DefaultLines(bool agent) => agent
+        ? [["none"], ["fetch"], ["verify", "replace"], ["restart", "reconnect"], ["version"]]
+        : [["keep", "data"], ["catalog", "image"], ["save", "check"], ["start", "healthy"], ["address", "version"]];
+}

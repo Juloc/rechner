@@ -29,12 +29,7 @@ public sealed record ServiceCounts(int All, int Running, int Failed, int Off);
 
 public sealed record ServiceList(Machines Machines, IReadOnlyList<MachineService> Rows, ServiceCounts Counts);
 
-public sealed record UpdateQuery(string? Filter, string? Search);
-
 public sealed record UpdateCounts(int All, int Security, int Kernel, int Normal);
-
-/// <summary>Every machine with the packages that match the filter and the search; the counts are of all packages.</summary>
-public sealed record UpdateList(Machines Machines, IReadOnlyList<HostUpdates> Hosts, UpdateCounts Counts);
 
 /// <summary>A process of a machine in an address: the position of the machine in the list and the pid, packed in one GUID because the table's side panel names its rows by GUID.</summary>
 public static class ProcessRef
