@@ -9,7 +9,7 @@ namespace Rechner;
 /// </summary>
 public interface IHostSource
 {
-    /// <summary>How many updates are open on all machines, from memory with no wait: the badge of the menu asks it on every page (<see cref="IMenuBadges"/> must not await).</summary>
+    /// <summary>How many machines have system packages waiting, from memory with no wait: the badge of the menu asks it on every page (<see cref="IMenuBadges"/> must not await).</summary>
     int UpdatesOpen(string? person);
 
     /// <summary>The machines in the order the person sees them. When the source cannot tell (no JulOS, JulOS away, not permitted) the rows are empty and the problem says why; a machine without an agent or that is off is a row with its own <see cref="HostSummary.Problem"/>.</summary>
@@ -29,12 +29,31 @@ public interface IHostSource
     /// <summary>The open updates of every machine, with the machines that have none or are off.</summary>
     ValueTask<IReadOnlyList<HostUpdates>> Updates(string? person);
 
+    /// <summary>Reads the packages of one of the person's machines anew (the kept reading is dropped first); null for a machine that is not in their list.</summary>
+    ValueTask<HostUpdates?> ReadPackages(string? person, string hostId);
+
+    /// <summary>Asks the agent of one machine to refresh its package lists. Only a machine of the person's own list; the kept packages of it are dropped.</summary>
+    ValueTask<OrderResult> RefreshLists(string? person, string hostId, CancellationToken ct);
+
+    /// <summary>Orders "install all system updates" as job <paramref name="jobId"/> (32 lower hex; the agent runs a job once). Only a machine of the person's own list; the kept packages of it are dropped.</summary>
+    ValueTask<OrderResult> InstallAll(string? person, string hostId, string jobId, CancellationToken ct);
+
+    /// <summary>The agent's last jobs of one machine; a problem when they cannot be read.</summary>
+    ValueTask<HostReading<AgentJob>> Jobs(string? person, string hostId, CancellationToken ct);
+
     /// <summary>What needs a look across the machines: must be done, and risky.</summary>
     ValueTask<OverviewData> Overview(string? person);
 }
 
-/// <summary>The badge of the menu: the number of open updates on the Updates place (the owner missed it on the tab, 10 December). From the source's memory, never a wait.</summary>
-public sealed class RechnerBadges(IHostSource source, IHubPerson people) : IMenuBadges
+/// <summary>
+/// The badge of the menu on the Updates place (the owner missed it on the tab, 10 December): the rows that wait, the number the head of the page says (one per app or agent update and one per machine with system packages), from memory, never a wait.
+/// </summary>
+public sealed class RechnerBadges(IHostSource source, IUpdateSource updates, IHubPerson people, Updates.WaitingCounts counts) : IMenuBadges
 {
-    public MenuBadge For(Place place, Base.Service.Caller caller) => place.Path == "/updates" ? MenuBadge.Of(source.UpdatesOpen(people.Known(caller.UserId))) : MenuBadge.None;
+    public MenuBadge For(Place place, Base.Service.Caller caller)
+    {
+        if (place.Path != "/updates") return MenuBadge.None;
+        var person = people.Known(caller.UserId);
+        return MenuBadge.Of(counts.Get(person) ?? source.UpdatesOpen(person) + updates.Waiting(person));
+    }
 }

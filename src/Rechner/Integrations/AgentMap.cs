@@ -93,6 +93,23 @@ public static class AgentMap
             Prop(b, "newKernel", out var nk) && nk.ValueKind == JsonValueKind.String ? nk.GetString() : null);
     }
 
+    /// <summary><c>GET /v1/host/jobs</c>: the agent's last jobs; an entry without a job number is left out.</summary>
+    public static IReadOnlyList<AgentJob> Jobs(JsonElement body)
+    {
+        var list = new List<AgentJob>();
+        foreach (var j in Items(body, "jobs"))
+        {
+            var job = Str(j, "job");
+            if (job.Length == 0) continue;
+            var result = Prop(j, "result", out var r) ? r : default;
+            list.Add(new(job, Str(j, "action"), Str(j, "state"), Count(j, "done"), Count(j, "total"), Str(result, "error") is { Length: > 0 } error ? error : null,
+                Prop(result, "rebootRequired", out var reboot) && reboot.ValueKind is JsonValueKind.True or JsonValueKind.False ? reboot.GetBoolean() : null, Bool(result, "needsRepair")));
+        }
+        return list;
+    }
+
+    private static int? Count(JsonElement e, string name) => Prop(e, name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) && n >= 0 ? n : null;
+
     // ---- processes -------------------------------------------------------------------------------------------------------------------------------
 
     private const double MiB = 1024.0 * 1024.0;
@@ -195,8 +212,9 @@ public static class AgentMap
         var sec = packages.Count(p => p.Kind == PackageKind.Security);
         // an agent that says nothing about its lists tells no age (older agents); one that says null cannot tell when they were read
         var told = Prop(body, "listsAgeSeconds", out var age);
-        var old = told && (age.ValueKind != JsonValueKind.Number || !age.TryGetInt64(out var seconds) || seconds > HostUpdates.OldAfter.TotalSeconds);
+        TimeSpan? listsAge = told && age.ValueKind == JsonValueKind.Number && age.TryGetInt64(out var seconds) ? TimeSpan.FromSeconds(Math.Clamp(seconds, 0, 3_000_000_000)) : null;
+        var old = told && (listsAge is null || listsAge > HostUpdates.OldAfter);
         DateTimeOffset? checkedAt = Prop(body, "listsCheckedAt", out var at) && at.ValueKind == JsonValueKind.Number && at.TryGetInt64(out var unix) && unix is > 0 and < 253_402_000_000 ? DateTimeOffset.FromUnixTimeSeconds(unix) : null;
-        return new(host.Id, host.Name, state, CopyOf(sys), packages.Count, sec, packages.Any(p => p.Kind == PackageKind.Kernel) || sys?.NewKernel is { Length: > 0 }, packages, ListsCheckedAt: checkedAt, ListsOld: old);
+        return new(host.Id, host.Name, state, CopyOf(sys), packages.Count, sec, packages.Any(p => p.Kind == PackageKind.Kernel) || sys?.NewKernel is { Length: > 0 }, packages, ListsCheckedAt: checkedAt, ListsOld: old, ListsTold: told, ListsAge: listsAge, Broken: Items(body, "broken").Any());
     }
 }

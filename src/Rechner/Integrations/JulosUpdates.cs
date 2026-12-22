@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Rechner.Updates;
@@ -5,7 +6,7 @@ using Rechner.Updates;
 namespace Rechner;
 
 /// <summary>
-/// The updates door of JulOS (<c>/api/updates/v1</c>, right <c>updates</c>; docs/UPDATES-DOOR.md of JulOS): the list, the start and the job. Nothing is kept: the door only reads what JulOS has stored. Everything of an answer is checked and bounded;
+/// The updates door of JulOS (<c>/api/updates/v1</c>, right <c>updates</c>; docs/UPDATES-DOOR.md of JulOS): the list, the start and the job. Only the count of what waits is kept (for the badge): the door only reads what JulOS has stored. Everything of an answer is checked and bounded;
 /// an entry that is no entry is left out, an answer that is no answer is <see cref="UpdateProblem.Away"/>. A door that does not exist (404 without a code, an older JulOS) reads like the missing right.
 /// </summary>
 public sealed partial class JulosUpdates : IUpdateSource, IDisposable
@@ -18,6 +19,7 @@ public sealed partial class JulosUpdates : IUpdateSource, IDisposable
     public static readonly string[] Refusals =
         ["not_found", "unknown_person", "bad_request", "not_yet", "running", "current", "too_old", "install_busy", "not_installed", "exists", "unreachable", "docker_unreachable", "docker_not_connected", "no_file", "not_permitted", "away", "failed"];
 
+    private readonly ConcurrentDictionary<string, int> _waiting = new();
     private readonly IHubLink _link;
     private readonly HttpClient _http;
 
@@ -60,6 +62,7 @@ public sealed partial class JulosUpdates : IUpdateSource, IDisposable
             if (items.Count >= MaxItems) break;
             if (Item(e) is { } item && seen.Add(item.Id)) items.Add(item);
         }
+        _waiting[person] = items.Count(i => i.State is UpdateStates.Ready or UpdateStates.Running);
         return new UpdateListing(items, Time(reply.Body, "checkedAt"));
     }
 
@@ -78,6 +81,8 @@ public sealed partial class JulosUpdates : IUpdateSource, IDisposable
             !e.TryGetProperty("startable", out var st) || st.ValueKind != JsonValueKind.False,      // absent means true
             Guid.TryParse(Text(e, "jobId", 40), out var job) ? job : null);
     }
+
+    public int Waiting(string? person) => person is not null && _waiting.TryGetValue(person, out var n) ? n : 0;
 
     public async ValueTask<UpdateStart> Start(string? person, string id, CancellationToken ct = default)
     {

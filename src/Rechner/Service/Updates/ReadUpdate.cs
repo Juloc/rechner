@@ -9,7 +9,7 @@ namespace Rechner.Updates;
 /// An id that is not in the list is not found, the same as one that does not exist.
 /// </summary>
 [NoTool("the updates page's detail; no tool in V1")]
-public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPerson people, UpdatesTicker ticker) : Service<UpdateDetailQuery, UpdateDetail>
+public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPerson people, UpdatesTicker ticker, ListRefresher refresher, TimeProvider time) : Service<UpdateDetailQuery, UpdateDetail>
 {
     public override ServiceInfo Info => new(Op.Read, RechnerPermissions.Read);
 
@@ -24,7 +24,7 @@ public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPer
     protected override async ValueTask<Result<UpdateDetail>> Run(Call<UpdateDetailQuery> c)
     {
         var person = await people.Sub(c.Caller.UserId, c.Sql, c.Ct);
-        if (c.In.Id.StartsWith("system:", StringComparison.Ordinal)) return await SystemPackages(person, c.In);
+        if (c.In.Id.StartsWith("system:", StringComparison.Ordinal)) return await SystemPackages(person, c);
         var list = await updates.List(person, c.Ct);
         if (list.Problem != UpdateProblem.None) return new UpdateDetail(null, list.Problem);
         if (list.Items.FirstOrDefault(i => i.Id == c.In.Id) is not { } item) return Error.NotFound();
@@ -34,13 +34,17 @@ public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPer
         return new UpdateDetail(BoardRules.Row(item, job), UpdateProblem.None);
     }
 
-    private async ValueTask<Result<UpdateDetail>> SystemPackages(string? person, UpdateDetailQuery q)
+    private async ValueTask<Result<UpdateDetail>> SystemPackages(string? person, Call<UpdateDetailQuery> c)
     {
+        var q = c.In;
         var read = await hosts.Hosts(person);
         if (read.Problem != HostProblem.None) return new UpdateDetail(null, UpdateProblem.None, read.Problem);
         var id = q.Id["system:".Length..];
-        if ((await hosts.Updates(person)).FirstOrDefault(h => h.HostId == id) is not { } host) return Error.NotFound();
+        // only a machine of the person's own list has a page, and only then is its install read
+        if (read.Rows.FirstOrDefault(h => h.Id == id) is not { } machine || (await hosts.Updates(person)).FirstOrDefault(h => h.HostId == id) is not { } host) return Error.NotFound();
+        var run = (await SystemUpdates.Latest(c.Sql, [id], c.Ct)).GetValueOrDefault(id);
+        if (run is { State: RunStates.Running }) ticker.Watch(c.Caller.UserId);
         var filtered = UpdateRules.Filtered([host], UpdateRules.FilterKey(q.Filter), (q.Search ?? "").Trim())[0];
-        return new UpdateDetail(BoardRules.SystemRow(host), UpdateProblem.None, host.Problem, filtered, UpdateRules.Count([host]));
+        return new UpdateDetail(BoardRules.SystemRow(host, run, time.GetUtcNow()), UpdateProblem.None, host.Problem, filtered, UpdateRules.Count([host]), refresher.Denied(id), host.Kernel || machine.NeedsReboot);
     }
 }

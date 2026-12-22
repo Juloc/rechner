@@ -43,17 +43,62 @@ public static class BoardRules
         [.. items.Where(i => i.Startable && i.State == UpdateStates.Ready).OrderBy(i => i.Kind == UpdateStates.Julos ? 1 : 0)];
 
     public static BoardRow Row(UpdateItem i, UpdateJob? job = null) =>
-        new(i.Id, i.Kind, i.Name, i.Machine, i.From, i.To, i.SizeBytes, i.Security, i.Restart, i.State, i.Startable, 0, job);
+        // the door's restart is the thing updated restarting; the tag stands only where the machine or JulOS itself restarts
+        new(i.Id, i.Kind, i.Name, i.Machine, i.From, i.To, i.SizeBytes, i.Security, i.Restart && i.Kind == UpdateStates.Julos, i.State, i.Startable, 0, job);
 
-    public static BoardRow SystemRow(HostUpdates h) =>
-        new(SystemId(h.HostId), BoardRow.System, "", h.Name, null, null, h.Packages.Sum(p => (long)p.SizeKb) is var kb and > 0 ? kb * 1024 : null, h.Security > 0, h.Kernel, UpdateStates.Ready, false, h.Packages.Count);
+    /// <summary>How long after its end an install is still shown with its steps.</summary>
+    public static readonly TimeSpan ShowRunFor = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// The system packages of a machine, with its newest install when that runs or ended within a day. Running while it runs; failed while it did not work and packages still wait; done when it worked and nothing waits; else ready
+    /// (with a button when <see cref="SystemRunRules.Why"/> allows it).
+    /// </summary>
+    public static BoardRow SystemRow(HostUpdates h, SystemRun? run = null, DateTimeOffset now = default)
+    {
+        if (run is { EndedAt: { } ended } && now - ended > ShowRunFor) run = null;
+        var state = run?.State switch
+        {
+            RunStates.Running => UpdateStates.Running,
+            RunStates.Failed or RunStates.Unknown when h.Packages.Count > 0 => UpdateStates.Failed,
+            RunStates.Done when h.Packages.Count == 0 && h.Problem == HostProblem.None => UpdateStates.Done,
+            _ => UpdateStates.Ready,
+        };
+        var running = state == UpdateStates.Running;
+        return new(SystemId(h.HostId), BoardRow.System, "", h.Name, null, null, h.Packages.Sum(p => (long)p.SizeKb) is var kb and > 0 ? kb * 1024 : null, h.Security > 0, run is null ? h.Kernel : run.Restart, state,
+            !running && SystemRunRules.Why(h) is null, running ? run!.Total : h.Packages.Count, run is null ? null : JobOf(run, now));
+    }
+
+    /// <summary>An install as the five steps of a job, so the timeline and the list show it like every other update.</summary>
+    public static UpdateJob JobOf(SystemRun run, DateTimeOffset now)
+    {
+        var done = run.State == RunStates.Done;
+        // the agent counts the packages it sets up: none yet is the download, all of them is the services after it
+        var at = done ? 5 : run.Done <= 0 ? 1 : run.Done < run.Total ? 2 : run.State == RunStates.Running ? 3 : 4;
+        var here = run.State == RunStates.Running ? UpdateStates.Running : UpdateStates.Failed;
+        string[][] lines = [["sys_versions"], ["sys_fetch"], ["sys_setup"], ["sys_services", run.Restart ? "sys_reboot" : "sys_noreboot"], ["sys_end", "sys_read"]];
+        var steps = new List<JobStep>(5);
+        for (var i = 0; i < 5; i++)
+        {
+            var state = i < at ? UpdateStates.Done : i == at ? here : UpdateStates.Wait;
+            var half = state is UpdateStates.Running or UpdateStates.Failed;
+            var read = lines[i].Select((key, n) => new JobLine(key, key, half ? n == 0 ? state : UpdateStates.Wait : state)).ToList();
+            var counted = i == 2 && state != UpdateStates.Wait && run.Total > 0;
+            // only the step where it stands has a time: how long since the start
+            DateTimeOffset? from = i == Math.Min(at, 4) ? run.StartedAt : null;
+            steps.Add(new JobStep(StepKeys[i], state, read, counted ? Math.Min(run.Done, run.Total) : null, counted ? run.Total : null, counted ? "packages" : null, from, from is null ? null : run.EndedAt ?? now));
+        }
+        var fraction = done ? 1 : run.Total > 0 ? Math.Round(0.1 + 0.7 * Math.Min(run.Done, run.Total) / run.Total, 2) : 0.1;
+        var outcome = run.State == RunStates.Running ? null : run.State;
+        return new UpdateJob(run.Id, SystemId(run.HostId), steps, outcome, run.Code, fraction);
+    }
 
     /// <summary>
     /// The apps and JulOS (which the door names with the machine "JulOS" and no machine id) as one group, then one group per machine with its agents and its system packages; a machine with nothing is quiet. An agent of a machine that is not in the
     /// list of machines (another person's, which the owner of the centre sees) has a group under the name the door gives.
     /// </summary>
     public static (IReadOnlyList<BoardGroup> Groups, IReadOnlyList<QuietMachine> Quiet) Group(
-        IReadOnlyList<HostSummary> hosts, IReadOnlyList<HostUpdates> packages, IReadOnlyList<UpdateItem> items, IReadOnlyDictionary<string, UpdateJob>? jobs = null)
+        IReadOnlyList<HostSummary> hosts, IReadOnlyList<HostUpdates> packages, IReadOnlyList<UpdateItem> items, IReadOnlyDictionary<string, UpdateJob>? jobs = null,
+        IReadOnlyDictionary<string, SystemRun>? runs = null, IReadOnlySet<string>? denied = null, DateTimeOffset now = default)
     {
         BoardRow Of(UpdateItem i) => Row(i, jobs is not null && jobs.TryGetValue(i.Id, out var j) ? j : null);
         var groups = new List<BoardGroup>();
@@ -66,12 +111,16 @@ public static class BoardRules
             var rows = items.Where(i => i.Kind == UpdateStates.Agent && i.MachineId == h.Id).Select(Of).ToList();
             foreach (var r in rows) placed.Add(r.Id);
             var p = packages.FirstOrDefault(x => x.HostId == h.Id);
-            if (p is { Problem: HostProblem.None, Packages.Count: > 0 }) rows.Add(SystemRow(p));
+            var run = runs?.GetValueOrDefault(h.Id);
+            // a running install keeps its row whatever the machine answers meanwhile
+            if (p is { Problem: HostProblem.None, Packages.Count: > 0 } || run is { State: RunStates.Running })
+                rows.Add(SystemRow(p ?? new HostUpdates(h.Id, h.Name, h.State, CopyKind.Unknown, 0, 0, false, []), run, now));
+            var refused = denied?.Contains(h.Id) == true;
             var problem = p?.Problem ?? HostProblem.None;
             var old = p is { ListsOld: true, Problem: HostProblem.None };
-            if (rows.Count > 0) groups.Add(new BoardGroup(h.Name, h.Os, rows, p?.ListsCheckedAt));
+            if (rows.Count > 0) groups.Add(new BoardGroup(h.Name, h.Os, rows, p?.ListsCheckedAt, refused));
             // a machine that could not be asked says so, also when its agents have a row
-            if (rows.Count == 0 || problem != HostProblem.None || old) quiet.Add(new QuietMachine(h.Name, problem, h.State == HostState.Down, p?.ListsCheckedAt, old));
+            if (rows.Count == 0 || problem != HostProblem.None || old) quiet.Add(new QuietMachine(h.Name, problem, h.State == HostState.Down, p?.ListsCheckedAt, old, refused && rows.Count == 0));
         }
         foreach (var other in items.Where(i => i.Kind == UpdateStates.Agent && !placed.Contains(i.Id)).GroupBy(i => i.Machine))
             groups.Add(new BoardGroup(other.Key, null, [.. other.Select(Of)]));
@@ -123,12 +172,15 @@ public static class BoardRules
     public static string Now(Words w, BoardRow row)
     {
         if (row.State is UpdateStates.PutBack or UpdateStates.Failed)
-            return w.With(row.State == UpdateStates.PutBack ? "upd.put_back" : "upd.failed", ("reason", Code(w, row.Job?.Code)));
+            return w.With(row.State == UpdateStates.PutBack ? "upd.put_back" : row.Job?.Outcome == RunStates.Unknown ? "upd.unknown" : "upd.failed", ("reason", Code(w, row.Job?.Code)));
         if (row.Job is not { } job) return w["upd.running"];
         var p = ProgressOf(job);
         var title = StepTitle(w, p.Step);
-        return p.Total is { } total ? title + " \u00b7 " + w.With("steptimeline.part", ("done", p.Done!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("total", total.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("unit", p.Unit ?? "")).TrimEnd() : title;
+        return p.Total is { } total ? title + " \u00b7 " + w.With("steptimeline.part", ("done", p.Done!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("total", total.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("unit", Unit(w, p.Unit))).TrimEnd() : title;
     }
+
+    // the unit of a step's count: the door's own word, or one of the app's
+    private static string Unit(Words w, string? unit) => unit is null ? "" : w.Or("updunit." + unit, unit);
 
     /// <summary>
     /// The five steps of one update for the timeline, with every line from the start. Without a job (not started, or a job that cannot be read) every step and line waits. Words come from the stable keys of the door, the door's text for a key the app does not know.
@@ -136,7 +188,7 @@ public static class BoardRules
     public static StepTimelineView Timeline(BoardRow row, UpdateJob? job, Words w, DateTimeOffset now)
     {
         var agent = row.Kind == UpdateStates.Agent;
-        var kind = agent ? "agent" : "app";
+        var kind = agent ? "agent" : row.Kind == BoardRow.System ? "system" : "app";
         var steps = new List<TimelineStep>();
         for (var i = 0; i < StepKeys.Length; i++)
         {
@@ -147,7 +199,7 @@ public static class BoardRules
                 ? [.. DefaultLines(agent)[i].Select(l => new TimelineLine(w["updline." + l]))]
                 : s.Lines.Select(l => new TimelineLine(w.Or("updline." + l.Key, l.Text), l.State is UpdateStates.Done or UpdateStates.Failed ? l.State : UpdateStates.Wait)).ToArray();
             var seconds = s?.StartedAt is { } from ? (int)Math.Clamp(((s.EndedAt ?? now) - from).TotalSeconds, 0, 86_400) : 0;
-            TimelineMeter? meter = s is { Done: { } done, Total: > 0 } ? new TimelineMeter(done, s.Total.Value, s.Unit ?? "") : null;
+            TimelineMeter? meter = s is { Done: { } done, Total: > 0 } ? new TimelineMeter(done, s.Total.Value, Unit(w, s.Unit)) : null;
             steps.Add(new TimelineStep(key, s?.State ?? UpdateStates.Wait, what, lines, seconds, meter));
         }
         var state = job is null ? row.State == UpdateStates.Running ? "running" : "ready" : job.Outcome is null ? "running" : job.Outcome == UpdateStates.Done ? "done" : "failed";
@@ -156,9 +208,9 @@ public static class BoardRules
 
     private static string Result(Words w, BoardRow row, UpdateJob? job, string state) => state switch
     {
-        "ready" => w[row.Startable ? "updres.ready" : "upd.no_button"],
-        "done" => w.With("updres.done", ("to", row.To ?? "")),
-        "failed" => job!.Outcome == UpdateStates.PutBack ? w.With("upd.put_back", ("reason", Code(w, job.Code))) : w.With("upd.failed", ("reason", Code(w, job.Code))),
+        "ready" => w[!row.Startable ? "upd.no_button" : row.Kind == UpdateStates.App ? "updres.ready_back" : "updres.ready"],
+        "done" => row.Kind == BoardRow.System ? w[row.Restart ? "updres.sys_done_restart" : "updres.sys_done"] : w.With("updres.done", ("to", row.To ?? "")),
+        "failed" => w.With(job!.Outcome == UpdateStates.PutBack ? "upd.put_back" : job.Outcome == RunStates.Unknown ? "upd.unknown" : "upd.failed", ("reason", Code(w, job.Code))),
         _ => job is null ? w["updres.unseen"] : w.With("updres.running", ("n", (ProgressOf(job).Step + 1).ToString(System.Globalization.CultureInfo.InvariantCulture))),
     };
 

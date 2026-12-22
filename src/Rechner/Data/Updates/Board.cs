@@ -3,7 +3,7 @@ using Rechner.Hosts;
 
 namespace Rechner.Updates;
 
-/// <summary>One row of the updates page: an app, the agents of a machine, JulOS, or (kind <c>system</c>) the system packages of a machine, which have no button yet.</summary>
+/// <summary>One row of the updates page: an app, the agents of a machine, JulOS, or (kind <c>system</c>) the system packages of a machine.</summary>
 public sealed record BoardRow(
     string Id, string Kind, string Name, string Machine, string? From, string? To, long? SizeBytes, bool Security, bool Restart, string State, bool Startable, int Packages = 0, UpdateJob? Job = null)
 {
@@ -11,10 +11,10 @@ public sealed record BoardRow(
 }
 
 /// <summary>The rows of one machine, or (<paramref name="Machine"/> null) the apps and JulOS. <paramref name="Os"/> is the machine's system.</summary>
-public sealed record BoardGroup(string? Machine, string? Os, IReadOnlyList<BoardRow> Rows, DateTimeOffset? ListsCheckedAt = null);
+public sealed record BoardGroup(string? Machine, string? Os, IReadOnlyList<BoardRow> Rows, DateTimeOffset? ListsCheckedAt = null, bool RefreshDenied = false);
 
 /// <summary>A machine with nothing to update, one that could not be asked (a problem, or it is off), or one whose package lists are old.</summary>
-public sealed record QuietMachine(string Name, HostProblem Problem, bool Off = false, DateTimeOffset? ListsCheckedAt = null, bool ListsOld = false);
+public sealed record QuietMachine(string Name, HostProblem Problem, bool Off = false, DateTimeOffset? ListsCheckedAt = null, bool ListsOld = false, bool RefreshDenied = false);
 
 public sealed record UpdateBoard(Machines Machines, UpdateProblem Source, DateTimeOffset? CheckedAt, IReadOnlyList<BoardGroup> Groups, IReadOnlyList<QuietMachine> Quiet)
 {
@@ -26,6 +26,6 @@ public sealed record UpdateDetailQuery(string Id, string? Filter = null, string?
 /// <summary>
 /// What the page of one update shows. <paramref name="Row"/> is null when it cannot be read (<paramref name="Source"/> or <paramref name="Problem"/> says why); <paramref name="Host"/> and <paramref name="Counts"/> are for the system packages of a machine.
 /// </summary>
-public sealed record UpdateDetail(BoardRow? Row, UpdateProblem Source, HostProblem Problem = HostProblem.None, HostUpdates? Host = null, UpdateCounts? Counts = null);
+public sealed record UpdateDetail(BoardRow? Row, UpdateProblem Source, HostProblem Problem = HostProblem.None, HostUpdates? Host = null, UpdateCounts? Counts = null, bool RefreshDenied = false, bool RebootExpected = false);
 
 public sealed record StartAllResult(int Started, int Refused);

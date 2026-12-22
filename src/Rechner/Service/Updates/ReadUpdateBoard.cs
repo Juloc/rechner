@@ -6,7 +6,7 @@ namespace Rechner.Updates;
 
 /// <summary>Everything the updates page shows: every waiting update grouped by machine, and the machines with none. The machines and their packages from the host source, apps, agents and JulOS from the update source; the running ones with their job.</summary>
 [NoTool("the updates page's list; no tool in V1")]
-public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IHubPerson people, UpdatesTicker ticker) : Service<None, UpdateBoard>
+public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IHubPerson people, UpdatesTicker ticker, ListRefresher refresher, WaitingCounts counts, TimeProvider time) : Service<None, UpdateBoard>
 {
     private const int MaxJobs = 20;
 
@@ -20,9 +20,14 @@ public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IH
         var packages = await hosts.Updates(person);
         var list = await updates.List(person, c.Ct);
         var jobs = await Jobs(person, list.Items, c.Ct);
-        var (groups, quiet) = BoardRules.Group(read.Rows, packages, list.Items, jobs);
-        if (list.Items.Any(i => i.State == UpdateStates.Running)) ticker.Watch(c.Caller.UserId);
-        return new UpdateBoard(new(read.Rows, null), list.Problem, list.CheckedAt, groups, quiet);
+        string[] ids = [.. read.Rows.Select(h => h.Id)];
+        var runs = await SystemUpdates.Latest(c.Sql, ids, c.Ct);
+        var denied = ids.Where(refresher.Denied).ToHashSet(StringComparer.Ordinal);
+        var (groups, quiet) = BoardRules.Group(read.Rows, packages, list.Items, jobs, runs, denied, time.GetUtcNow());
+        if (list.Items.Any(i => i.State == UpdateStates.Running) || runs.Values.Any(r => r.State == RunStates.Running)) ticker.Watch(c.Caller.UserId);
+        var board = new UpdateBoard(new(read.Rows, null), list.Problem, list.CheckedAt, groups, quiet);
+        counts.Set(person, board.Rows.Count(r => r.State is UpdateStates.Ready or UpdateStates.Running));
+        return board;
     }
 
     // only what runs or did not work needs its job (the step, the reason)

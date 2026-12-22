@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Rechner.Hosts;
 
 namespace Rechner;
@@ -8,7 +9,7 @@ namespace Rechner;
 /// </summary>
 public sealed class FakeHosts(TimeProvider time) : IHostSource
 {
-    public const string Heim = "heim", Cubi = "cubi", Pve = "pve", Win = "win";
+    public const string Heim = "heim", Werk = "werk", Pve = "pve", Win = "win";
     private const int Points = 60;
 
     private long Minute => time.GetUtcNow().ToUnixTimeSeconds() / 60;
@@ -37,7 +38,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
     private static Profile? ProfileOf(string id) => id switch
     {
         Heim => new(100, 23, 14, 28.4, 3, 16, 2.1, 54),
-        Cubi => new(200, 6, 5, 85, 3, 3, 0.4, 47),
+        Werk => new(200, 6, 5, 85, 3, 3, 0.4, 47),
         Pve => new(300, 90, 7, 79.7, 4, 33, 6.3, 78),
         _ => null,
     };
@@ -68,7 +69,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
 
     private double[] Last(string hostId, Func<Sample, double> pick) => Enumerable.Range(0, Points).Select(i => pick(SampleAt(hostId, Minute - Points + 1 + i)!)).ToArray();
 
-    public int UpdatesOpen(string? person) => Summaries().Sum(h => h.UpdatesOpen);
+    public int UpdatesOpen(string? person) => Packages().Count(h => h.Packages.Count > 0);
 
     // ---- the machines ---------------------------------------------------------------------------------------------------------------------------
 
@@ -81,7 +82,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
         return
         [
             new(Heim, "Heimserver", HostState.On, "Debian 13", "6.12.5", 8, 32, Used(Heim, 32), 480, 268, 41, Cpu(Heim), 14, 2, true, Last(Heim, s => s.Cpu), Last(Heim, s => s.Mem)),
-            new(Cubi, "Cubi", HostState.On, "Debian 12", "6.1.115", 4, 4, Used(Cubi, 4), 240, 94, 12, Cpu(Cubi), 5, 2, false, Last(Cubi, s => s.Cpu), Last(Cubi, s => s.Mem)),
+            new(Werk, "Werkstatt", HostState.On, "Debian 12", "6.1.115", 4, 4, Used(Werk, 4), 240, 94, 12, Cpu(Werk), 5, 2, false, Last(Werk, s => s.Cpu), Last(Werk, s => s.Mem)),
             new(Pve, "Proxmox", HostState.Warn, "Proxmox VE", "6.8.12", 16, 64, Used(Pve, 64), 2000, 1260, 88, Cpu(Pve), 0, 0, false, Last(Pve, s => s.Cpu), Last(Pve, s => s.Mem)),
             new(Win, "Windows-PC", HostState.Down, "Windows 11", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, false, [], []),
         ];
@@ -98,7 +99,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
         var (diskDev, diskLoad, diskPct, bakDev, bakPct, net, temp) = hostId switch
         {
             Heim => ("nvme0 (/)", 14.0, 44.0, "sdb (/backup)", 93.0, 2.1, 54.0),
-            Cubi => ("sda (/)", 3.0, 61.0, "", 0.0, 0.4, 47.0),
+            Werk => ("sda (/)", 3.0, 61.0, "", 0.0, 0.4, 47.0),
             _ => ("nvme0 (/)", 31.0, 37.0, "sdb (/tank)", 64.0, 6.3, 78.0),
         };
         // disk, network and temperature are what the history holds for this minute, so the tile and its curve agree
@@ -137,7 +138,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
         return new(host, tiles, cores, top, facts);
     }
 
-    private static int HostSeed(string id) => id switch { Heim => 100, Cubi => 200, Pve => 300, _ => 400 };
+    private static int HostSeed(string id) => id switch { Heim => 100, Werk => 200, Pve => 300, _ => 400 };
 
     // ---- processes ------------------------------------------------------------------------------------------------------------------------------
 
@@ -177,7 +178,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
                 P(1, "systemd-journald", 410, "root", ProcState.Sleep, OriginKind.Service, "systemd-journald", 0.0, 46, 0, 120, 1, 41 * Day);
                 P(1, "Xorg", 1204, "root", ProcState.Sleep, OriginKind.Service, "gdm.service", 0.7, 142, 0, 0, 6, 41 * Day);
                 break;
-            case Cubi:
+            case Werk:
                 P(0, "systemd", 1, "root", ProcState.Run, OriginKind.System, "", 0.0, 9, 0, 0, 1, 12 * Day, "/sbin/init");
                 P(1, "sshd", 640, "root", ProcState.Sleep, OriginKind.Service, "ssh.service", 0.1, 7, 0, 0, 1, 12 * Day);
                 P(1, "nginx", 702, "www-data", ProcState.Run, OriginKind.Service, "nginx.service", 1.2, 64, 1, 4, 5, 12 * Day, "nginx: master process /usr/sbin/nginx");
@@ -215,7 +216,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
                 S("unattended-upgrades", ServiceState.Off, false, null, null), S("nfs-server", ServiceState.Off, false, null, null), S("systemd-timesyncd", ServiceState.Run, true, 41 * Day, 2),
                 S("bluetooth", ServiceState.Off, false, null, null), S("wpa_supplicant", ServiceState.Start, true, 0, 5),
             ],
-            Cubi =>
+            Werk =>
             [
                 S("ssh", ServiceState.Run, true, 12 * Day, 7), S("nginx", ServiceState.Run, true, 12 * Day, 64), S("php8.2-fpm", ServiceState.Run, true, 12 * Day, 312), S("mariadb", ServiceState.Run, true, 12 * Day, 540),
                 S("cron", ServiceState.Run, true, 12 * Day, 3), S("systemd-timesyncd", ServiceState.Run, true, 12 * Day, 2), S("bluetooth", ServiceState.Off, false, null, null),
@@ -232,7 +233,42 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
 
     // ---- updates --------------------------------------------------------------------------------------------------------------------------------
 
-    public ValueTask<IReadOnlyList<HostUpdates>> Updates(string? person)
+    /// <summary>How long a made-up install takes.</summary>
+    public const int InstallSeconds = 25;
+
+    // made-up installs: what was ordered per machine; nothing is installed anywhere
+    private readonly ConcurrentDictionary<string, (string Job, DateTimeOffset At, int Total, bool Restart)> _installs = new();
+
+    public async ValueTask<HostUpdates?> ReadPackages(string? person, string hostId) => (await Updates(person)).FirstOrDefault(h => h.HostId == hostId);
+
+    public ValueTask<OrderResult> RefreshLists(string? person, string hostId, CancellationToken ct) => new(Summaries().Any(h => h.Id == hostId && h.Online) ? OrderResult.Taken : OrderResult.Offline);
+
+    public async ValueTask<OrderResult> InstallAll(string? person, string hostId, string jobId, CancellationToken ct)
+    {
+        if (await ReadPackages(person, hostId) is not { } host) return OrderResult.Refused;
+        if (host.State == HostState.Down) return OrderResult.Offline;
+        if (_installs.TryGetValue(hostId, out var last) && Elapsed(last.At) < InstallSeconds) return OrderResult.Busy;
+        _installs[hostId] = (jobId, time.GetUtcNow(), host.Packages.Count, host.Kernel);
+        return OrderResult.Taken;
+    }
+
+    private int Elapsed(DateTimeOffset at) => (int)Math.Max(0, (time.GetUtcNow() - at).TotalSeconds);
+
+    public ValueTask<HostReading<AgentJob>> Jobs(string? person, string hostId, CancellationToken ct)
+    {
+        if (!_installs.TryGetValue(hostId, out var i)) return new(HostReading<AgentJob>.Of([]));
+        var elapsed = Elapsed(i.At);
+        var over = elapsed >= InstallSeconds;
+        var done = over ? i.Total : i.Total * elapsed / InstallSeconds;
+        return new(HostReading<AgentJob>.Of([new(i.Job, "updates.install", over ? "done" : "running", done, i.Total, null, over ? i.Restart : null, false)]));
+    }
+
+    // a finished install: the machine has nothing to update for an hour, then the made-up packages wait again
+    private bool Installed(string hostId) => _installs.TryGetValue(hostId, out var i) && Elapsed(i.At) is >= InstallSeconds and < 3600;
+
+    public ValueTask<IReadOnlyList<HostUpdates>> Updates(string? person) => new(Packages());
+
+    private IReadOnlyList<HostUpdates> Packages()
     {
         const string Sec = "debian-security", Deb = "debian";
         PackageUpdate U(string n, string a, string b, PackageKind k, int kb, string src) => new(n, a, b, k, kb, src);
@@ -245,7 +281,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
             U("ca-certificates", "20241223", "20250419", PackageKind.Normal, 160, Deb), U("systemd", "257.5-2", "257.6-1", PackageKind.Normal, 4300, Deb), U("bash", "5.2.37-2", "5.2.37-2+b1", PackageKind.Normal, 1500, Deb),
             U("nano", "8.4-1", "8.4-2", PackageKind.Normal, 700, Deb), U("tar", "1.35+dfsg-3", "1.35+dfsg-3.1", PackageKind.Normal, 820, Deb),
         ];
-        List<PackageUpdate> cubi =
+        List<PackageUpdate> werk =
         [
             U("openssl", "3.0.15-1", "3.0.15-1~deb12u2", PackageKind.Security, 2000, Sec), U("libssl3", "3.0.15-1", "3.0.15-1~deb12u2", PackageKind.Security, 2000, Sec),
             U("tzdata", "2025a", "2025b", PackageKind.Normal, 260, Deb), U("ca-certificates", "20230311", "20240203~deb12u1", PackageKind.Normal, 160, Deb), U("nginx", "1.22.1-9", "1.22.1-9+deb12u2", PackageKind.Normal, 540, Deb),
@@ -253,11 +289,11 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
         IReadOnlyList<HostUpdates> list =
         [
             new(Heim, "Heimserver", HostState.On, CopyKind.Btrfs, heim.Count, 2, true, heim, ListsCheckedAt: time.GetUtcNow().AddHours(-3)),
-            new(Cubi, "Cubi", HostState.On, CopyKind.ListOnly, cubi.Count, 2, false, cubi),
+            new(Werk, "Werkstatt", HostState.On, CopyKind.ListOnly, werk.Count, 2, false, werk),
             new(Pve, "Proxmox", HostState.Warn, CopyKind.Zfs, 0, 0, false, [], ListsCheckedAt: time.GetUtcNow().AddDays(-4), ListsOld: true),
             new(Win, "Windows-PC", HostState.Down, CopyKind.Unknown, 0, 0, false, []),
         ];
-        return new(list);
+        return [.. list.Select(h => Installed(h.HostId) ? h with { Open = 0, Security = 0, Kernel = false, Packages = [], ListsCheckedAt = time.GetUtcNow(), ListsOld = false } : h)];
     }
 
     // ---- what needs a look ----------------------------------------------------------------------------------------------------------------------
@@ -277,7 +313,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
             new("hang", false, "clock", "Heimserver", "backup-job", 3, 0, "/prozesse?host=" + Heim, "attn.see"),
             new("failed", false, "x-circle", "Heimserver", "rsyslog", 0, 0, "/dienste?host=" + Heim, "attn.see_services"),
             new("off", false, "power", "Windows-PC", "", 2, 0, "/leistung?host=" + Win, "attn.see"),
-            new("memory", false, "memory", "Cubi", "", 6, 0, "/leistung?host=" + Cubi + "&tile=mem", "attn.see_performance"),
+            new("memory", false, "memory", "Werkstatt", "", 6, 0, "/leistung?host=" + Werk + "&tile=mem", "attn.see_performance"),
         ];
         return new(hosts, must, risky, 3);
     }

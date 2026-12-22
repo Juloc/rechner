@@ -8,6 +8,9 @@ namespace Rechner;
 public interface IUpdateSource
 {
     ValueTask<UpdateListing> List(string? person, CancellationToken ct = default);
+    /// <summary>How many updates of the last list read for this person wait or run; from memory, never a wait.</summary>
+    int Waiting(string? person);
+
     ValueTask<UpdateStart> Start(string? person, string id, CancellationToken ct = default);
 
     /// <summary>The job; null when it cannot be read or does not exist.</summary>
@@ -20,12 +23,16 @@ public interface IUpdateSource
 /// </summary>
 public sealed class ChosenUpdates(IHubLink link, JulosUpdates julos, FakeUpdates fake, FakeAllowed allowed) : IUpdateSource
 {
+    private volatile IUpdateSource? _last;
+
+    public int Waiting(string? person) => _last?.Waiting(person) ?? 0;
+
     private async ValueTask<(IUpdateSource? Source, UpdateProblem Problem)> Pick(CancellationToken ct)
     {
         var door = await link.Open(ct);
-        if (door is not null && door.Scopes.Contains(HubDoor.Updates)) return (julos, UpdateProblem.None);
+        if (door is not null && door.Scopes.Contains(HubDoor.Updates)) return (_last = julos, UpdateProblem.None);
         if (door is { Ready: true }) return (null, UpdateProblem.NoRight);
-        if (allowed.Value) return (fake, UpdateProblem.None);
+        if (allowed.Value) return (_last = fake, UpdateProblem.None);
         return (null, door is null ? UpdateProblem.NotConnected : UpdateProblem.NoRight);
     }
 

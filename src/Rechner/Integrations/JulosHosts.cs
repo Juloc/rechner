@@ -55,6 +55,37 @@ public sealed class JulosHosts : IHostSource, IDisposable
     public ValueTask<HostReading<MachineService>> Services(string? person, string hostId) => Reader(person).Services(hostId);
     public ValueTask<IReadOnlyList<HostUpdates>> Updates(string? person) => Reader(person).Updates();
     public ValueTask<OverviewData> Overview(string? person) => Reader(person).Overview();
+
+    public const int RefreshSeconds = 120, InstallSeconds = 10;
+
+    public async ValueTask<HostUpdates?> ReadPackages(string? person, string hostId)
+    {
+        Forget(hostId);
+        return await Reader(person).ReadPackages(hostId);
+    }
+
+    public async ValueTask<OrderResult> RefreshLists(string? person, string hostId, CancellationToken ct)
+    {
+        var result = await Reader(person).Order(hostId, "/v1/host/updates/refresh", new { job = Guid.CreateVersion7().ToString("N") }, RefreshSeconds, ct);
+        if (result is OrderResult.Taken or OrderResult.Pending) Forget(hostId);
+        return result;
+    }
+
+    public async ValueTask<OrderResult> InstallAll(string? person, string hostId, string jobId, CancellationToken ct)
+    {
+        // a short wait: the agent goes on by itself, and a quick refusal (not allowed, busy) still comes back
+        var result = await Reader(person).Order(hostId, "/v1/host/updates/install", new { job = jobId, all = true }, InstallSeconds, ct);
+        if (result is OrderResult.Taken or OrderResult.Pending) Forget(hostId);
+        return result;
+    }
+
+    public ValueTask<HostReading<AgentJob>> Jobs(string? person, string hostId, CancellationToken ct) => Reader(person).Jobs(hostId, ct);
+
+    // the kept packages of a machine are dropped for everybody who has it
+    private void Forget(string hostId)
+    {
+        foreach (var reader in _readers.Values) reader.Forget(hostId);
+    }
 }
 
 /// <summary>What one person reads: their machines, their readings kept in memory, their curves. One per JulOS person (<see cref="JulosHosts"/> makes them), so no cache is shared between two people.</summary>
@@ -81,6 +112,7 @@ internal sealed class JulosReader : IDisposable
     private readonly Dictionary<string, (DateTimeOffset At, HostReading<MachineService> Reading)> _services = [];
     private readonly Dictionary<string, (DateTimeOffset At, HostUpdates Updates)> _updates = [];
     private readonly HashSet<string> _updating = [];
+    private readonly Dictionary<string, int> _forgotten = [];      // a reading that was on its way when the packages were dropped is not kept
     private readonly Dictionary<(string Host, int Pid, long Start), List<double>> _pidSeries = [];
     private volatile int _updatesOpen;
 
@@ -200,7 +232,7 @@ internal sealed class JulosReader : IDisposable
         if (fetchUpdates.Count > 0) await Task.WhenAll(fetchUpdates);
         // the summaries carry the open updates: made again now that the readings are in
         var final = machines.Select(m => m with { Summary = WithUpdates(m.Summary, m.Door.Id) }).ToList();
-        _updatesOpen = final.Sum(m => m.Summary.UpdatesOpen);
+        _updatesOpen = final.Count(m => m.Summary.UpdatesOpen > 0);
         return new(now, HostProblem.None, final);
     }
 
@@ -301,13 +333,82 @@ internal sealed class JulosReader : IDisposable
         lock (_state) if (!_updating.Add(m.Door.Id)) return;
         try
         {
-            var (problem, body) = await Ask(door, sub, m.Door.Id, "/v1/host/updates", 60, ct);
-            lock (_state)
-                _updates[m.Door.Id] = (_time.GetUtcNow(), problem == HostProblem.None
-                    ? AgentMap.Updates(m.Door, m.Summary.State, m.Sys, body)
-                    : new HostUpdates(m.Door.Id, m.Door.Name, m.Summary.State, AgentMap.CopyOf(m.Sys), 0, 0, false, [], problem));
+            await FetchUpdates(door, sub, m, ct);
         }
         finally { lock (_state) _updating.Remove(m.Door.Id); }
+    }
+
+    private async Task<HostUpdates> FetchUpdates(HubDoor door, string sub, Machine m, CancellationToken ct)
+    {
+        int before;
+        lock (_state) before = _forgotten.GetValueOrDefault(m.Door.Id);
+        var (problem, body) = await Ask(door, sub, m.Door.Id, "/v1/host/updates", 60, ct);
+        var read = problem == HostProblem.None
+            ? AgentMap.Updates(m.Door, m.Summary.State, m.Sys, body)
+            : new HostUpdates(m.Door.Id, m.Door.Name, m.Summary.State, AgentMap.CopyOf(m.Sys), 0, 0, false, [], problem);
+        lock (_state)
+            if (_forgotten.GetValueOrDefault(m.Door.Id) == before) _updates[m.Door.Id] = (_time.GetUtcNow(), read);
+        return read;
+    }
+
+    public void Forget(string hostId)
+    {
+        lock (_state)
+        {
+            _updates.Remove(hostId);
+            _forgotten[hostId] = _forgotten.GetValueOrDefault(hostId) + 1;
+        }
+    }
+
+    public async ValueTask<HostUpdates?> ReadPackages(string hostId)
+    {
+        var snap = await Current();
+        if (Find(snap, hostId) is not { } m) return null;
+        var (door, sub, problem) = await Connection(default);
+        if (m.Problem != HostProblem.None || door is null || sub is null)
+            return new(m.Door.Id, m.Door.Name, HostState.Down, CopyKind.Unknown, 0, 0, false, [], m.Problem != HostProblem.None ? m.Problem : problem);
+        return await FetchUpdates(door, sub, m, default);
+    }
+
+    // ---- orders and jobs ----------------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>One writing order to the agent of one of the person's own machines.</summary>
+    public async ValueTask<OrderResult> Order(string hostId, string agentPath, object body, int seconds, CancellationToken ct)
+    {
+        var snap = await Current(ct);
+        if (Find(snap, hostId) is not { } m) return OrderResult.Refused;
+        if (m.Problem is HostProblem.Offline or HostProblem.NoAgent) return OrderResult.Offline;
+        var (door, sub, _) = await Connection(ct);
+        if (door is null || sub is null) return OrderResult.Refused;
+        var reply = await Send(door, sub, HttpMethod.Post, "/api/agent/v1/hosts/" + hostId + "/request", new { method = "POST", path = agentPath, body, timeout = seconds }, TimeSpan.FromSeconds(seconds + 5), ct);
+        if (!reply.Reached) return OrderResult.Pending;
+        switch (reply.Status)
+        {
+            case 200: break;
+            case 409: return OrderResult.Offline;          // no_agent, agent_offline
+            case 429: return OrderResult.Busy;
+            case >= 500: return OrderResult.Pending;       // agent_timeout, agent_bad_answer: the order may run
+            default: return OrderResult.Refused;           // 401, 403, 404 of JulOS itself
+        }
+        if (reply.Body.ValueKind != JsonValueKind.Object || !reply.Body.TryGetProperty("status", out var st) || st.ValueKind != JsonValueKind.Number || !st.TryGetInt32(out var inner)) return OrderResult.Pending;
+        return inner switch
+        {
+            403 => OrderResult.NotPermitted,
+            409 => OrderResult.Busy,
+            400 or 404 => OrderResult.Refused,
+            _ => OrderResult.Taken,                        // 200, or a failure of the job itself: it is in the job list
+        };
+    }
+
+    public async ValueTask<HostReading<AgentJob>> Jobs(string hostId, CancellationToken ct)
+    {
+        var snap = await Current(ct);
+        if (Find(snap, hostId) is not { } m) return HostReading<AgentJob>.Failed(snap.Problem != HostProblem.None ? snap.Problem : HostProblem.Unreadable);
+        if (m.Problem != HostProblem.None) return HostReading<AgentJob>.Failed(m.Problem);
+        var (door, sub, problem) = await Connection(ct);
+        if (door is null || sub is null) return HostReading<AgentJob>.Failed(problem);
+        var (p, body) = await Ask(door, sub, hostId, "/v1/host/jobs", 10, ct);
+        return p != HostProblem.None ? HostReading<AgentJob>.Failed(p) : HostReading<AgentJob>.Of(AgentMap.Jobs(body));
     }
 
     /// <summary>A stale check runs beside the page that found it: the page shows the last one, the next page the new one. A failure is the check's own (it keeps the last result's place with its problem), never the page's.</summary>
@@ -328,7 +429,7 @@ internal sealed class JulosReader : IDisposable
             if (Stale(m.Door.Id)) await RefreshUpdates(door, sub, m, default);
             lock (_state) result.Add(_updates.TryGetValue(m.Door.Id, out var u) ? u.Updates with { State = m.Summary.State, Name = m.Door.Name } : new(m.Door.Id, m.Door.Name, m.Summary.State, CopyKind.Unknown, 0, 0, false, [], HostProblem.Unreadable));
         }
-        _updatesOpen = result.Sum(u => u.Open);
+        _updatesOpen = result.Count(u => u.Open > 0);
         return result;
     }
 

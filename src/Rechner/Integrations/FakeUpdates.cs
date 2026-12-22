@@ -51,6 +51,8 @@ public sealed class FakeUpdates(TimeProvider time) : IUpdateSource
     public ValueTask<UpdateListing> List(string? person, CancellationToken ct = default) =>
         new(new UpdateListing(Items(person ?? ""), time.GetUtcNow()));
 
+    public int Waiting(string? person) => Items(person ?? "").Count(i => i.State is UpdateStates.Ready or UpdateStates.Running);
+
     public ValueTask<UpdateStart> Start(string? person, string id, CancellationToken ct = default)
     {
         lock (_gate)

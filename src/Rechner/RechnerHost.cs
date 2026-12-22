@@ -71,10 +71,16 @@ public static class RechnerHost
         builder.Services.AddSingleton<IUpdateSource, ChosenUpdates>();
         builder.Services.AddSingleton<Updates.UpdatesTicker>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Updates.UpdatesTicker>());
+        // system packages: the open installs are followed, and every machine's package lists are refreshed daily
+        builder.Services.AddSingleton<Updates.SystemUpdateFollower>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Updates.SystemUpdateFollower>());
+        builder.Services.AddSingleton<Updates.ListRefresher>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Updates.ListRefresher>());
         // the history of the curves: who looks (the page's service tells it) and the worker that reads the machines and keeps the table
         builder.Services.AddSingleton<ViewTracker>();
         builder.Services.AddSingleton<Sampler>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Sampler>());
+        builder.Services.AddSingleton<Updates.WaitingCounts>();
         builder.Services.AddSingleton<IMenuBadges, RechnerBadges>();
         builder.AddBase(options is null ? Options : options(Options));
         var app = builder.Build();
