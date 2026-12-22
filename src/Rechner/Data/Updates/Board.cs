@@ -29,6 +29,6 @@ public sealed record UpdateDetailQuery(string Id, string? Filter = null, string?
 /// <summary>
 /// What the page of one update shows. <paramref name="Row"/> is null when it cannot be read (<paramref name="Source"/> or <paramref name="Problem"/> says why); <paramref name="Host"/> and <paramref name="Counts"/> are for the system packages of a machine.
 /// </summary>
-public sealed record UpdateDetail(BoardRow? Row, UpdateProblem Source, HostProblem Problem = HostProblem.None, HostUpdates? Host = null, UpdateCounts? Counts = null, bool RefreshDenied = false, bool RebootExpected = false);
+public sealed record UpdateDetail(BoardRow? Row, UpdateProblem Source, HostProblem Problem = HostProblem.None, HostUpdates? Host = null, UpdateCounts? Counts = null, bool RefreshDenied = false, bool RebootExpected = false, bool Wait = false);
 
 public sealed record StartAllResult(int Started, int Refused);

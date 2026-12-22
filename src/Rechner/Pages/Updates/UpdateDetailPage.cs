@@ -181,7 +181,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
         if (row.Job is not null || row.Startable) page.Add(new Card("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow())));
         if (_detail.Problem != HostProblem.None) { page.Add(ProblemView.For(_detail.Problem, true)); return; }
         if (host.Broken && !running) page.Add(Notice.Warn("err.sys.broken"));
-        if (!running && SystemInstallPage.Blocked(host) is { } blocked) page.Add(blocked);
+        if (!running && SystemInstallPage.Blocked(_detail) is { } blocked) page.Add(blocked);
         page.Add(new Lists(host, _detail.RefreshDenied));
         About(page, row, Notes(_words, host, row));
         page.Add(new Table<PackageUpdate>(host.Packages, Columns, host.Broken ? "upd.sys_broken" : host.ListsOld ? "upd.none_old" : "upd.none")

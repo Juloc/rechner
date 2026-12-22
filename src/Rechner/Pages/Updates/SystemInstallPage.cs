@@ -19,7 +19,9 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) 
     public static string Address(string id) => "/updates/" + id + "/install";
 
     /// <summary>Why the button is missing on a machine that answered, as a warning; null when there is nothing to add.</summary>
-    public static IComponent? Blocked(HostUpdates host) =>
+    public static IComponent? Blocked(UpdateDetail detail) => detail.Wait ? Notice.Warn("err.sys.wait") : Blocked(detail.Host!);
+
+    private static IComponent? Blocked(HostUpdates host) =>
         SystemRunRules.Why(host) switch
         {
             "removals" => Notice.Warn(new Say(host.Removals == 1 ? "sys.removals_one" : "sys.removals", ("n", host.Removals.ToString(CultureInfo.InvariantCulture)))),
@@ -60,7 +62,7 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) 
             page.Title("upd.system");
             if (Form.Problem is { } problem) page.Add(Notice.Danger(new ProblemText(problem)));
             else if (row is null) page.Add(_detail.Problem != HostProblem.None ? ProblemView.For(_detail.Problem, false) : BoardView.SourceNotice(_detail.Source));
-            else if (row.State != UpdateStates.Running && host is not null && Blocked(host) is { } blocked) page.Add(blocked);
+            else if (row.State != UpdateStates.Running && host is not null && Blocked(_detail) is { } blocked) page.Add(blocked);
             else page.Add(Notice.Info(new Say("err.sys." + (row.State == UpdateStates.Running ? "running" : (host is null ? null : SystemRunRules.Why(host)) ?? "nothing"))));
             return;
         }

@@ -28,7 +28,11 @@ public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, Npgs
         using var mine = await locks.TryEnter(id, TimeSpan.FromSeconds(3), c.Ct);
         if (mine is null) return Refused("busy");
         await using (var look = await SqlTx.BeginAsync(db, c.Ct))
-            if ((await SystemUpdates.Latest(look, [id], c.Ct)).GetValueOrDefault(id) is { State: RunStates.Running }) return Refused("running");
+        {
+            var last = (await SystemUpdates.Latest(look, [id], c.Ct)).GetValueOrDefault(id);
+            if (last is { State: RunStates.Running }) return Refused("running");
+            if (SystemRunRules.MayStillRun(last, time.GetUtcNow())) return Refused("wait");
+        }
         if (await hosts.ReadPackages(person, id) is not { } host) return Error.NotFound();
         if (SystemRunRules.Why(host) is { } why) return Refused(why);
         var goes = SystemRunRules.Goes(host).ToList();

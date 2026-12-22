@@ -441,6 +441,36 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task While_the_outcome_is_unknown_there_is_no_second_press_until_ten_quiet_minutes()
+    {
+        var asked = await Asked();
+        await Send(asked);
+        var job = Assert.Single(await JobIds());
+        _julos.SetAgent(FakeJulos.Heim, Jobs, 200, FakeJulos.JobsJson(job, "interrupted", 1, 3, """{"error":"interrupted"}"""));
+        await Follower().TickAsync(default);
+        Assert.Equal(["unknown interrupted"], await States());
+        Assert.Contains("may still run", await Page(Detail));
+        Assert.DoesNotContain("href=\"" + Question, await Page(Detail));
+        Assert.DoesNotContain("name=\"shown\"", await Page(Question));
+        await Send(asked);
+        Assert.Equal(1, Ordered(Install));
+        await _kit.ColumnAsync("update system_updates set ended_at = ended_at - interval '11 minutes' returning id::text");
+        Assert.Contains("href=\"" + Question, await Page(Detail));
+        await Send(asked);
+        Assert.Equal(2, Ordered(Install));
+    }
+
+    [Theory]
+    [InlineData("timeout")]
+    [InlineData("helper_closed")]
+    public void An_agent_that_gave_up_waiting_does_not_know_the_outcome(string error)
+    {
+        var run = new SystemRun(Guid.CreateVersion7(), "a", "p", Guid.CreateVersion7(), DateTimeOffset.UtcNow, null, [], 0, 3, RunStates.Running, null, false);
+        var jobs = AgentMap.Jobs(System.Text.Json.JsonDocument.Parse(FakeJulos.JobsJson(run.Job, "failed", 1, 3, "{\"error\":\"" + error + "\"}")).RootElement);
+        Assert.Equal(RunStates.Unknown, SystemRunRules.Judge(run, HostReading<AgentJob>.Of(jobs), run.StartedAt.AddMinutes(1)).State);
+    }
+
+    [Fact]
     public async Task Another_persons_machine_or_a_made_up_id_can_neither_be_refreshed_nor_installed()
     {
         var second = await _kit.AddPersonAsync("Second Person", "admin");

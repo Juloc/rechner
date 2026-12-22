@@ -493,6 +493,7 @@ sys.removals = Apt würde {n} Pakete entfernen, deshalb wird nichts installiert.
 sys.removals_one = Apt würde 1 Paket entfernen, deshalb wird nichts installiert. Welches, zeigt auf dem Rechner: apt-get -s dist-upgrade
 err.sys.space = Auf / ist zu wenig Platz frei: nötig sind mindestens 1 GB. Mach Platz und versuch es noch einmal.
 err.sys.space_boot = Auf /boot ist zu wenig Platz für den neuen Kernel: nötig sind mindestens 150 MB. Mach Platz und versuch es noch einmal.
+err.sys.wait = Vielleicht läuft auf dem Rechner noch ein Paket-Programm. Ein neuer Versuch geht 10 Minuten nach dem letzten Lebenszeichen des Updates.
 err.sys.refused = Der Auftrag wurde nicht angenommen.
 upd.apps_place = Apps
 updres.back = die alte Version bleibt als Rückweg

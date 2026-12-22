@@ -21,6 +21,12 @@ public static class SystemRunRules
     /// <summary>The agent gives apt one hour: a row open this long will not be answered any more.</summary>
     public static readonly TimeSpan Longest = TimeSpan.FromHours(6);
 
+    /// <summary>The reading gives no word of a running apt or dpkg (no lock, and an interrupted job is listed as ended): after an outcome nobody knows this long is waited from the last word of the run.</summary>
+    public static readonly TimeSpan Wait = TimeSpan.FromMinutes(10);
+
+    /// <summary>A package program may still run on the machine, so nothing new is ordered.</summary>
+    public static bool MayStillRun(SystemRun? run, DateTimeOffset now) => run is { State: RunStates.Unknown, EndedAt: { } ended } && now - ended < Wait;
+
     /// <summary>Why nothing can be installed on this machine now (a code with a text <c>err.sys.*</c>), or null.</summary>
     public static string? Why(HostUpdates h) => h.Problem switch
     {
@@ -70,6 +76,8 @@ public static class SystemRunRules
         var done = Math.Clamp(job.Done ?? run.Done, 0, total);
         return job.State switch
         {
+            // the agent gave up waiting for its helper: apt may go on
+            "failed" when job.Error is "timeout" or "helper_closed" => new(RunStep.End, RunStates.Unknown, "interrupted", done, total),
             "running" => age > Longest ? tooLong : new(RunStep.Progress, Done: done, Total: total),
             "done" => new(RunStep.ReadAgain, Done: total, Total: total, Restart: job.RebootRequired),
             "failed" => new(RunStep.End, RunStates.Failed, job.NeedsRepair ? "repair" : job.Error == "not_permitted" ? "not_permitted" : "failed", done, total, job.RebootRequired),

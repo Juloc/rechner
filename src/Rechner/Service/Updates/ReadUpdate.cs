@@ -49,6 +49,7 @@ public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPer
         var run = (await SystemUpdates.Latest(c.Sql, [id], c.Ct)).GetValueOrDefault(id);
         if (run is { State: RunStates.Running }) ticker.Watch(c.Caller.UserId);
         var filtered = UpdateRules.Filtered([host], UpdateRules.FilterKey(q.Filter), (q.Search ?? "").Trim())[0];
-        return new UpdateDetail(BoardRules.SystemRow(host with { Name = machine.Name }, run, time.GetUtcNow(), machine.Os), UpdateProblem.None, host.Problem, filtered, UpdateRules.Count([host]), refresher.Denied(id), host.Kernel || machine.NeedsReboot);
+        return new UpdateDetail(BoardRules.SystemRow(host with { Name = machine.Name }, run, time.GetUtcNow(), machine.Os), UpdateProblem.None, host.Problem, filtered, UpdateRules.Count([host]), refresher.Denied(id), host.Kernel || machine.NeedsReboot,
+            SystemRunRules.MayStillRun(run, time.GetUtcNow()));
     }
 }
