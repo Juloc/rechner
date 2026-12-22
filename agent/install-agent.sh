@@ -1,23 +1,30 @@
 #!/bin/sh
-# install-agent.sh - install (or update, or remove) THE Rechner agent on a Linux machine. One agent per machine, one installer.
+# install-agent.sh - install (or update, or remove) the Rechner agent(s) on a Linux machine. One installer; up to TWO agents per machine (docs/AGENT.md, "Two agents on a desktop machine").
 #
-# The script decides by itself what this machine is (details: docs/AGENT.md, "One agent per machine"):
-#   desktop  a graphical session and the desktop stack (python3-gi, GTK 3, Wnck) are there: the agent runs as YOUR user in YOUR session (autostart entry or systemd user
-#            service), never as root and never with sudo. It does everything: window bar, program launcher, photo, file and clipboard AND the host functions (system values,
-#            updates, disks, services, Docker, confirmed actions). Files go to ~/.local/share/rechner (an existing installation is updated where it is).
-#   host     no desktop (Docker VM, Proxmox host, server): the agent runs as its own system user "rechner-agent" (no login shell) as a systemd service in /opt/rechner-agent.
-# In both cases the same rules apply (details in the documentation):
+# The script decides by itself what this machine is:
+#   desktop  a graphical session and the desktop stack (python3-gi, GTK 3, Wnck) are there: it installs BOTH agents.
+#              role host     the system service: its own system user "rechner-agent" (no login shell), a sandboxed systemd service in /opt/rechner-agent. Only it answers the host requests
+#                            (system values, updates, disks, services, Docker, confirmed actions) and only it can reach the root helper.
+#              role desktop  the agent of YOUR session (autostart entry or systemd user service, never root, never sudo): window bar, program launcher, photo, file and clipboard.
+#                            It never answers a host request and never reaches the root helper. Files go to ~/.local/share/rechner (an existing installation is updated where it is).
+#            An old single agent (0.7 to 0.13, one agent for both) is switched to the role desktop (its start line gets --role desktop) and the system service is added.
+#   host     no desktop (Docker VM, Proxmox host, server): only the system service (role host).
+# In every case the same rules apply (details in the documentation):
 #   - rechner-agent.py (and for a desktop rechner-clip.py) come from YOUR server only (/agent-files/, SHA-256 checked against /agent-files/SHA256SUMS, no redirects, size limit),
-#   - /etc/rechner-agent/permissions is owned by root (the agent cannot change what it may do) and EMPTY unless you name words with --allow,
+#   - /etc/rechner-agent/permissions is owned by root (the agent cannot change what it may do) and EMPTY unless you name words with --allow. The words belong to the system service only,
 #   - the small root helper (rechner-agent-helper.py, from your server, checksum checked) is installed ONLY when a word that needs root is allowed (updates, reboot, services, logs, disks, files-root, processes):
-#     a socket-activated systemd service, socket reachable only by the agent's user. The agent itself never gets sudo or root.
+#     a socket-activated systemd service, socket reachable only by the system service's user. The desktop agent never gets sudo or root and never reaches the helper.
 # The script talks to the server you name with --server and to nobody else. It never reads or asks for a password; sudo asks for its own.
 #
 # Usage (as root through sudo from your own account; a desktop needs sudo only for the permission file and the root helper):
-#   sh install-agent.sh --server https://os.example.org --code ABCDE-FGHIJ [options]
+#   sh install-agent.sh --server https://os.example.org --code-host ABCDE-FGHIJ --code-desktop KLMNO-PQRST [options]     (the app makes both codes; a machine without a desktop uses only the first)
+#   sh install-agent.sh --server https://os.example.org --code ABCDE-FGHIJ [options]                                      (one agent: with --host or --desktop, or on a machine that has only one kind)
+#   --code CODE        the one-time code of the single agent this run installs (with two agents in one run use --code-host and --code-desktop)
+#   --code-host CODE   the one-time code of the system service (role host)
+#   --code-desktop CODE  the one-time code of the session agent (role desktop)
 #   --dry-run          only show what would happen (needs no root, changes nothing, downloads nothing)
-#   --desktop | --host force the kind of installation (default: detect; an existing installation decides first)
-#   --user NAME        host: the service account (default rechner-agent, created when missing); desktop: the user whose session runs the agent (default: the user who called sudo)
+#   --desktop | --host install only that one agent (default: detect, a desktop machine gets both; an installation that exists already counts)
+#   --user NAME        the user whose session runs the desktop agent (default: the user who called sudo); with --host: the service account (default rechner-agent, created when missing)
 #   --allow WORDS      write these words to /etc/rechner-agent/permissions, comma separated, from: updates reboot services docker logs disks files-root processes wol wol-any. NEVER a default: without this option the agent can only read.
 #                      Every action also needs your confirmation in the app each time and the "Aktionen" level for this host there. updates: install updates, refresh package lists (apt only);
 #                      reboot: reboot and power off; services: list/start/stop/restart systemd services; docker: start/stop/restart containers, pull images (needs Docker socket access:
@@ -31,12 +38,11 @@
 #                      (at most 4; the caller only picks a name); wol-any: also for any hardware address the caller gives, but only into this machine's own networks.
 #                      The words only add; remove one by editing the file as root.
 #   --allow-updates    same as --allow updates
-#   --docker-group     host: let the service read the Docker socket (supplementary group "docker"; that group is root-equivalent, read the docs first).
-#                      desktop: only checks whether your user is in the group "docker" and tells you; the installer never changes your groups
-#   --systemd          desktop: run the agent as a systemd user service instead of an autostart entry (kept when it is already one)
+#   --docker-group     let the system service read the Docker socket (supplementary group "docker"; that group is root-equivalent, read the docs first). The desktop agent has no part in it
+#   --systemd          desktop agent: run it as a systemd user service instead of an autostart entry (kept when it is already one)
 #   --allow-http       test only: allow a server address without TLS
 #   --no-start         install, but do not start the agent
-#   --uninstall        stop and remove the agent, its files, configuration and token, the root helper and (host) the user if this script created it
+#   --uninstall        stop and remove the agent(s), their files, configuration and token, the root helper and (service) the user if this script created it. --desktop or --host removes only that one
 #   --help
 # Re-running is safe and updates an existing installation without a new code: present users, files and units are left alone unless they differ; a token stays. What an earlier
 # run set is read back and kept: the words of /etc/rechner-agent/permissions, the service account, the Docker group and --allow-http of the unit. A re-run only ever adds.
@@ -60,7 +66,7 @@ HELPER_SOCKET_FILE=/etc/systemd/system/$HELPER_SOCKET_UNIT
 HELPER_SERVICE_FILE=/etc/systemd/system/$HELPER_SERVICE_UNIT
 KNOWN_WORDS="updates reboot services docker logs disks files-root processes wol wol-any"
 
-SERVER="" CODE="" USER_OPT="" ALLOW_WORDS="" DOCKER_GROUP=0 ALLOW_HTTP=0 DRY=0 NO_START=0 UNINSTALL=0 FORCE_MODE="" WANT_SYSTEMD=0
+SERVER="" CODE="" CODE_HOST="" CODE_DESKTOP="" USER_OPT="" ALLOW_WORDS="" DOCKER_GROUP=0 ALLOW_HTTP=0 DRY=0 NO_START=0 UNINSTALL=0 FORCE_MODE="" WANT_SYSTEMD=0
 TMPDIRS=""
 
 # created_by_us NAME: this script created the account NAME (it is listed in $ETC_DIR/.created-user, one name per line). Only then it may take over or remove /var/lib/NAME.
@@ -93,6 +99,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --server) [ $# -ge 2 ] || die "--server needs a value"; SERVER=$2; shift 2 ;;
     --code) [ $# -ge 2 ] || die "--code needs a value"; CODE=$2; shift 2 ;;
+    --code-host) [ $# -ge 2 ] || die "--code-host needs a value"; CODE_HOST=$2; shift 2 ;;
+    --code-desktop) [ $# -ge 2 ] || die "--code-desktop needs a value"; CODE_DESKTOP=$2; shift 2 ;;
     --user) [ $# -ge 2 ] || die "--user needs a value"; USER_OPT=$2; shift 2 ;;
     --allow) [ $# -ge 2 ] || die "--allow needs a value (for example updates,logs)"; ALLOW_WORDS="$ALLOW_WORDS $(printf '%s' "$2" | tr ',' ' ')"; shift 2 ;;
     --allow-updates) ALLOW_WORDS="$ALLOW_WORDS updates"; shift ;;
@@ -135,7 +143,10 @@ LEGACY_UNIT_FILE=/etc/systemd/system/$LEGACY_UNIT
 # RECHNER_INSTALL_FAKE_LEGACY_UNIT_FILE: tests only, and only in a dry run: another file for the old unit
 if [ "$DRY" = 1 ] && [ -n "${RECHNER_INSTALL_FAKE_LEGACY_UNIT_FILE:-}" ]; then LEGACY_UNIT_FILE=$RECHNER_INSTALL_FAKE_LEGACY_UNIT_FILE; fi
 LEGACY_APP=/opt/julos-agent
-LEGACY_HOME=/var/lib/julos-agent
+# RECHNER_INSTALL_FAKE_VARLIB: tests only, and only in a dry run: another /var/lib (the homes of the service accounts)
+VARLIB=/var/lib
+if [ "$DRY" = 1 ] && [ -n "${RECHNER_INSTALL_FAKE_VARLIB:-}" ]; then VARLIB=$RECHNER_INSTALL_FAKE_VARLIB; fi
+LEGACY_HOME=$VARLIB/julos-agent
 # legacy_user: the account of the old service (User= of its unit, like host_user does for this one), else julos-agent. A name that is not plain, root, or an account with user id 0 does not count.
 legacy_user() {
   u=""
@@ -175,6 +186,11 @@ words_in_file() {
 LEGACY_WORDS=$(words_in_file "$LEGACY_ETC/permissions" "$LEGACY_ETC" "$LEGACY_TRUST" "set the words again with --allow")
 # The words an earlier run of this script left in the permission file: a re-run keeps them (it only ever adds; to take a word away edit the file as root)
 INSTALLED_WORDS=$(words_in_file "$ETC_DIR/permissions" "$ETC_DIR" "$ETC_TRUST" "set the words again with --allow")
+# The words move over once: when this agent has its own permission file already, the old file is not read again (a re-run would otherwise bring back a word the owner removed)
+if [ -f "$ETC_DIR/permissions" ]; then LEGACY_WORDS=""; fi
+# The lines "wol NAME MAC [BROADCAST]" of the old file are the targets root set: they move with the word wol (only well-formed ones; the same trust check as the words)
+LEGACY_WOL=""
+case " $LEGACY_WORDS " in *" wol "*) LEGACY_WOL=$(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$LEGACY_ETC/permissions" | tr 'A-Z' 'a-z' | grep -E '^wol[[:space:]]+[a-z0-9][a-z0-9_-]{0,31}[[:space:]]+([0-9a-f]{2}:){5}[0-9a-f]{2}([[:space:]]+[0-9]{1,3}(\.[0-9]{1,3}){3})?$' || true) ;; *) ;; esac
 # NAMED_WORDS: what this run asks for (--allow, and what is carried over from the old agent): only these need root in a desktop re-run. INSTALLED_WORDS only keeps what is there.
 NAMED_WORDS="$ALLOW_WORDS $LEGACY_WORDS"
 ALLOW_WORDS="$NAMED_WORDS $INSTALLED_WORDS"
@@ -284,51 +300,64 @@ if [ "$LEGACY_DESK" = 1 ]; then DESK_EXISTS=1; fi
 HOST_ANY=$HOST_EXISTS
 if [ "$LEGACY_HOST" = 1 ]; then HOST_ANY=1; fi
 
-MODE=$FORCE_MODE
+# Which agents this run works on: "host" (the system service), "desktop" (the session agent) or "host desktop". --host and --desktop name one; otherwise a desktop machine gets both.
+ROLES=$FORCE_MODE
 WHY=""
-if [ -z "$MODE" ] && [ "$UNINSTALL" = 0 ]; then
-  if [ "$HOST_ANY" = 1 ] && [ "$DESK_EXISTS" = 0 ]; then MODE=host; WHY="a host agent is installed here already (it is updated)"
-  elif [ "$DESK_EXISTS" = 1 ] && [ "$HOST_ANY" = 0 ]; then MODE=desktop; WHY="a desktop agent is installed for $DESK_USER already (it is updated)"
-  elif [ "$DESK_EXISTS" = 1 ] && [ "$HOST_ANY" = 1 ]; then die "a host agent AND a desktop agent are installed here: one machine, one agent. Remove one (sh install-agent.sh --host --uninstall, or --desktop --uninstall) or say which one to update with --host or --desktop"
-  elif [ -z "$DESK_USER" ]; then MODE=host; WHY="no user to run a desktop agent for (plain root without sudo)"
-  elif desktop_stack && graphical_session "$DESK_USER"; then MODE=desktop; WHY="a graphical session of $DESK_USER and the desktop stack (GTK, Wnck) are there"
+if [ -z "$ROLES" ] && [ "$UNINSTALL" = 0 ]; then
+  if [ -z "$DESK_USER" ]; then ROLES=host; WHY="no user to run a desktop agent for (plain root without sudo)"
+  elif [ "$DESK_EXISTS" = 1 ]; then ROLES="host desktop"; WHY="a desktop agent is installed for $DESK_USER already (it becomes role desktop and keeps its token; the system service is added or updated)"
+  elif desktop_stack && graphical_session "$DESK_USER"; then ROLES="host desktop"; WHY="a graphical session of $DESK_USER and the desktop stack (GTK, Wnck) are there"
   elif graphical_session "$DESK_USER"; then
-    die "a graphical session of $DESK_USER was found, but the desktop stack is missing (so this would become a host agent without window bar and clipboard). Install it and run again: sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-wnck-3.0   (or add --host to install the host agent anyway)"
-  else MODE=host; WHY="no graphical session of a user was found"
+    if [ "$HOST_ANY" = 1 ]; then ROLES=host; WHY="a host agent is installed here already; the desktop stack (GTK, Wnck) is missing, so there is no session agent (sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-wnck-3.0, then run again)"
+    else die "a graphical session of $DESK_USER was found, but the desktop stack is missing (so this would become a host agent without window bar and clipboard). Install it and run again: sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-wnck-3.0   (or add --host to install only the system service)"
+    fi
+  else ROLES=host; WHY="no graphical session of a user was found"
   fi
 fi
+has_role() { case " $ROLES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+one_role() { [ "$ROLES" = host ] || [ "$ROLES" = desktop ]; }
+# The service account: with --host the --user of this run, else the account of the installed unit, else rechner-agent (--user otherwise names the person of the session agent)
+service_user() { if [ "$FORCE_MODE" = host ]; then host_user; else (USER_OPT=""; host_user); fi; }
 
-if [ "$MODE" = desktop ]; then
-  [ -n "$DESK_USER" ] || die "--desktop: no user for the agent. Run it with sudo from your own account (the agent runs in your session), or name the user with --user"
-  user_exists "$DESK_USER" || die "--desktop: the user \"$DESK_USER\" does not exist"
-  if [ "$HOST_ANY" = 1 ] && [ "$UNINSTALL" = 0 ]; then
-    die "a host agent is installed here (service $UNIT_NAME). One machine, one agent: remove it first (sh install-agent.sh --host --uninstall; the old token dies in the app with \"Agent entfernen\", then enrol with a new code), or keep it and add --host"
-  fi
-  RUN_USER=$DESK_USER
-  RUN_HOME=$DESK_HOME
-  RUN_GROUP=$DESK_GROUP
-  APP_DIR=$(existing_desk_dir || true)
-  [ -n "$APP_DIR" ] || APP_DIR=$DESK_HOME/.local/share/rechner
-  CONFIG_FILE=$DESK_HOME/.config/rechner/agent.json
-else
-  RUN_USER=$(host_user)
-  RUN_HOME=/var/lib/$RUN_USER
-  RUN_GROUP=$RUN_USER
-  APP_DIR=$HOST_APP_DIR
-  CONFIG_FILE=$RUN_HOME/.config/rechner/agent.json
-  # an old service that could read the Docker socket keeps that (the same state as before, nothing more)
-  if [ "$UNINSTALL" = 0 ] && [ -f "$LEGACY_UNIT_FILE" ] && grep -Eq '^SupplementaryGroups=docker' "$LEGACY_UNIT_FILE"; then DOCKER_GROUP=1; fi
-  if [ "$UNINSTALL" = 0 ] && [ "$UNIT_DOCKER" = 1 ]; then DOCKER_GROUP=1; fi        # the installed unit had it: it stays
-  if [ "$UNINSTALL" = 0 ] && [ -n "$DESK_CONFIG_DIR" ] && [ "$DESK_EXISTS" = 1 ] && [ "$FORCE_MODE" = host ]; then
-    warn "a desktop agent is installed for $DESK_USER as well: one machine, one agent. Remove one of them (--desktop --uninstall)"
-  fi
-fi
 
-# check_root_needs: a real run without root. A host agent always needs root. A desktop agent needs it only for words this run names (--allow, or carried over from the
-# old agent); words that an earlier run left in the permission file are kept as they are: that file and the root helper are not touched (one note line).
+# an old service that could read the Docker socket keeps that, and so does the installed unit (the same state as before, nothing more)
+if [ "$UNINSTALL" = 0 ] && [ -f "$LEGACY_UNIT_FILE" ] && grep -Eq '^SupplementaryGroups=docker' "$LEGACY_UNIT_FILE"; then DOCKER_GROUP=1; fi
+if [ "$UNINSTALL" = 0 ] && [ "$UNIT_DOCKER" = 1 ]; then DOCKER_GROUP=1; fi
+
+# use_role ROLE: the settings of the agent that is worked on now (MODE is its role; the old name stays because every step below reads it)
+use_role() {
+  MODE=$1
+  if [ "$MODE" = desktop ]; then
+    [ -n "$DESK_USER" ] || die "--desktop: no user for the agent. Run it with sudo from your own account (the agent runs in your session), or name the user with --user"
+    user_exists "$DESK_USER" || die "--desktop: the user \"$DESK_USER\" does not exist"
+    RUN_USER=$DESK_USER
+    RUN_HOME=$DESK_HOME
+    RUN_GROUP=$DESK_GROUP
+    APP_DIR=$(existing_desk_dir || true)
+    [ -n "$APP_DIR" ] || APP_DIR=$DESK_HOME/.local/share/rechner
+    CONFIG_FILE=$DESK_HOME/.config/rechner/agent.json
+    ROLE_CODE=$CODE_DESKTOP
+  else
+    RUN_USER=$(service_user)
+    RUN_HOME=$VARLIB/$RUN_USER
+    RUN_GROUP=$RUN_USER
+    APP_DIR=$HOST_APP_DIR
+    CONFIG_FILE=$RUN_HOME/.config/rechner/agent.json
+    ROLE_CODE=$CODE_HOST
+  fi
+  if one_role && [ -z "$ROLE_CODE" ]; then ROLE_CODE=$CODE; fi
+}
+
+# check_root_needs: a real run without root. The system service always needs root; a run that would set up both then sets up only the session agent (and says so). The session
+# agent needs root only for words this run names (--allow, or carried over from the old agent); words that an earlier run left in the permission file are kept as they are:
+# that file and the root helper are not touched (one note line).
 check_root_needs() {
   [ "$DRY" = 0 ] && [ "$IS_ROOT" = 0 ] && [ "$UNINSTALL" = 0 ] || return 0
-  if [ "$MODE" = host ]; then die "needs root: run it with sudo (or add --dry-run to only look)"; fi
+  if [ "$ROLES" != desktop ]; then
+    if [ "$FORCE_MODE" = host ] || [ "$ROLES" = host ]; then die "needs root: run it with sudo (or add --dry-run to only look)"; fi
+    warn "not root: only the session agent is set up, without the host functions. Run it with sudo to add or update the system service as well."
+    ROLES=desktop
+  fi
   case "$NAMED_WORDS" in
     *[![:space:]]*) die "needs root for --allow (the permission file and the root helper belong to root): run it with sudo (or add --dry-run to only look)" ;;
     *) ;;
@@ -415,7 +444,9 @@ uninstall_desktop() {
     done
   fi
   say "The folder $DESK_HOME/julos-uploads (photos and files for the clipboard) stays."
-  if [ "$IS_ROOT" = 1 ]; then
+  if [ "$HOST_EXISTS" = 1 ]; then
+    say "The system service stays, with its root helper and $ETC_DIR (remove it with --host --uninstall)."
+  elif [ "$IS_ROOT" = 1 ]; then
     uninstall_root_parts
     [ ! -d "$ETC_DIR" ] || act "remove $ETC_DIR" rm -rf "$ETC_DIR"
   elif [ -e "$HELPER_SOCKET_FILE" ] || [ -d "$ETC_DIR" ]; then
@@ -438,15 +469,15 @@ if [ "$UNINSTALL" = 1 ]; then
   fi
   if [ "$FORCE_MODE" = host ] || { [ -z "$FORCE_MODE" ] && { [ "$HOST_EXISTS" = 1 ] || [ "$did" = 0 ]; }; }; then
     if [ "$DRY" = 0 ] && [ "$IS_ROOT" = 0 ]; then die "needs root: run it with sudo (or add --dry-run to only look)"; fi
-    RUN_USER=$(host_user)
-    RUN_GROUP=$RUN_USER RUN_HOME=/var/lib/$RUN_USER
+    RUN_USER=$(service_user)
+    RUN_GROUP=$RUN_USER RUN_HOME=$VARLIB/$RUN_USER
     uninstall_host
   fi
   exit 0
 fi
 
 # ----------------------------------------------------------------------------------------------- checks
-if [ -z "$SERVER" ] && [ "$MODE" = desktop ]; then
+if [ -z "$SERVER" ] && [ "$ROLES" = desktop ]; then
   here=$(cd "$(dirname "$0")" && pwd)
   [ -f "$here/rechner-agent.py" ] || die "--server is required (the address of your server, for example https://os.example.org)"
   LOCAL_SRC=$here          # no server: a desktop on the same machine as the server uses the files next to this script (the local socket way)
@@ -466,10 +497,14 @@ if [ -n "$SERVER" ]; then
     *[!A-Za-z0-9._:/-]*) die "--server contains characters that do not belong in a server address" ;;
   esac
 fi
-if [ -n "$CODE" ]; then
-  [ -n "$SERVER" ] || die "--code needs --server"
-  printf '%s' "$CODE" | grep -Eq '^[A-Za-z2-7]{5}-?[A-Za-z2-7]{5}$' || die "--code: expected the one-time code from the app, like ABCDE-FGHIJ"
-fi
+for c in "$CODE" "$CODE_HOST" "$CODE_DESKTOP"; do
+  [ -z "$c" ] || [ -n "$SERVER" ] || die "a code needs --server"
+  [ -z "$c" ] || printf '%s' "$c" | grep -Eq '^[A-Za-z2-7]{5}-?[A-Za-z2-7]{5}$' || die "--code, --code-host, --code-desktop: expected the one-time code from the app, like ABCDE-FGHIJ"
+done
+if [ -n "$CODE" ] && ! one_role; then die "this run installs two agents (system service and session agent): give --code-host and --code-desktop (the command of the app has both), or add --host or --desktop to install only one"; fi
+if [ -n "$CODE_HOST" ] && ! has_role host; then say "note: --code-host is not used (no system service in this run)"; fi
+if [ -n "$CODE_DESKTOP" ] && ! has_role desktop; then say "note: --code-desktop is not used (no session agent in this run)"; fi
+if [ -n "$WORDS" ] && ! has_role host; then warn "--allow is not used: the permission words belong to the system service only (run without --desktop, or with --host)"; fi
 
 if [ -z "$PYTHON" ]; then
   if [ "$DRY" = 1 ]; then warn "python3 is missing (install it first: apt install python3)"; else die "python3 is missing: apt install python3 (3.9 or newer)"; fi
@@ -482,20 +517,15 @@ if have curl; then FETCH=curl; elif have wget; then FETCH=wget; fi
 if [ -z "$FETCH" ] && [ -n "$SERVER" ]; then
   if [ "$DRY" = 1 ]; then warn "neither curl nor wget found"; else die "neither curl nor wget found (apt install curl)"; fi
 fi
-if [ "$MODE" = desktop ] && ! desktop_stack; then
+if has_role desktop && ! desktop_stack; then
   msg="the desktop stack is missing: sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-wnck-3.0"
   if [ "$DRY" = 1 ]; then warn "$msg"; else die "$msg"; fi
 fi
 
-if [ "$MODE" = desktop ]; then
-  say "Rechner desktop agent for $DESK_USER: server ${SERVER:-(none, local socket)}, files in $APP_DIR"
-  say "Desktop detected (${WHY:---desktop given}): the agent runs in the session of $DESK_USER, not as root, and also answers the host requests (system values, updates, actions)."
-else
-  say "Rechner host agent: server $SERVER, service account $RUN_USER, files in $APP_DIR"
-  say "No desktop installation (${WHY:---host given}): the host agent runs as the service account $RUN_USER."
-fi
-if [ -n "$WORDS" ]; then say "Actions you allow on this machine (each one still needs your confirmation in the app): $WORDS"; else say "No action words: the agent can only read (add --allow to change that, see --help)."; fi
-if has_word docker && [ "$DOCKER_GROUP" = 0 ] && [ "$MODE" = host ]; then warn "docker is allowed, but the agent has no access to the Docker socket yet (--docker-group, or give it a socket proxy that allows start/stop; see docs/AGENT.md)"; fi
+if [ "$ROLES" = host ] && [ -z "$FORCE_MODE" ] && [ -n "$USER_OPT" ]; then say "note: --user names the person of the session agent; to name the account of the system service add --host"; fi
+if has_role host && has_role desktop; then say "Two agents (${WHY:-both given}): the system service (role host) and the session agent of $DESK_USER (role desktop)."; fi
+if [ -n "$WORDS" ] && has_role host; then say "Actions you allow on this machine (each one still needs your confirmation in the app): $WORDS"; elif has_role host; then say "No action words: the agent can only read (add --allow to change that, see --help)."; fi
+if has_word docker && [ "$DOCKER_GROUP" = 0 ] && has_role host; then warn "docker is allowed, but the agent has no access to the Docker socket yet (--docker-group, or give it a socket proxy that allows start/stop; see docs/AGENT.md)"; fi
 [ "$DRY" = 0 ] || say "Dry run: nothing is changed."
 
 # ----------------------------------------------------------------------------------------------- helpers
@@ -624,6 +654,7 @@ install_permissions() {
     else
       plan "create $ETC_DIR/permissions (root-owned, 0644) with no word: the agent can only read"
     fi
+    [ -z "$LEGACY_WOL" ] || plan "add the wake targets of the old agent: $(printf '%s\n' "$LEGACY_WOL" | awk '{ printf "%s ", $2 }')"
     return 0
   fi
   doing "configure $ETC_DIR/permissions (owned by root: the agent cannot give itself rights)"
@@ -652,12 +683,21 @@ PERMS
   for w in $WORDS; do
     if ! grep -Eq "^[[:space:]]*${w}([[:space:]#].*)?\$" "$ETC_DIR/permissions"; then printf '%s\n' "$w" >> "$ETC_DIR/permissions"; fi
   done
+  add_wol_lines "$ETC_DIR/permissions"
 }
 
-# Who may talk to the root helper: the agent's user and nobody else. Host: the service account's own group, mode 0660. Desktop: the socket belongs to the
-# user, mode 0600 (a user's primary group may be shared with others, so the group is not what protects it).
+# add_wol_lines FILE: the target lines of the old agent that have no line of the same name yet
+add_wol_lines() {
+  [ -n "$LEGACY_WOL" ] || return 0
+  printf '%s\n' "$LEGACY_WOL" | while read -r w name rest; do
+    if ! grep -Eiq "^[[:space:]]*wol[[:space:]]+${name}[[:space:]]" "$1"; then printf '%s\n' "$w $name${rest:+ $rest}" >> "$1"; fi
+  done
+}
+
+# Who may talk to the root helper: the system service's account and nobody else (its own group, mode 0660). The session agent has no part in it; a socket that an older
+# installation made for the desktop user is made the service's again here.
 helper_socket_unit_text() {
-  if [ "$MODE" = desktop ]; then s_user=$RUN_USER s_mode=0600; else s_user=root s_mode=0660; fi
+  s_user=root s_mode=0660
   cat <<UNIT
 [Unit]
 Description=Rechner agent helper (root side of confirmed actions)
@@ -700,9 +740,10 @@ UNIT
   if ! has_word files-root; then printf 'ProtectHome=yes\nPrivateTmp=yes\n'; fi
 }
 
-# The root helper for actions that need root. Only installed when such a word was named with --allow; re-running this script updates it.
+# The root helper for actions that need root. Only installed when such a word was named with --allow, or when it is there already (re-running this script updates it and
+# gives its socket to the system service). Only the run of the host role does it.
 install_helper() {
-  [ "$NEED_HELPER" = 1 ] || return 0
+  [ "$NEED_HELPER" = 1 ] || [ -e "$HELPER_SOCKET_FILE" ] || return 0
   if [ "$SYSTEMD" = 0 ]; then
     warn "no systemd on this machine: the root helper is not installed, so actions that need root (updates, reboot, services, logs, disks, files-root, processes) will not work"
     return 0
@@ -744,17 +785,18 @@ enrol() {
   [ -n "$SERVER" ] || return 0
   have_config=0
   if [ -f "$CONFIG_FILE" ]; then have_config=1; fi
-  if [ -z "$CODE" ]; then
-    if [ "$have_config" = 1 ]; then say "  already enrolled (no --code given, token kept)"; else warn "no --code given and not enrolled yet: the agent will not connect until you enrol (see docs/AGENT.md)"; fi
+  if [ -z "$ROLE_CODE" ]; then
+    if [ "$have_config" = 1 ]; then say "  already enrolled (no code given, token kept)"; else warn "no code given for the $MODE agent and not enrolled yet: it will not connect until you enrol (see docs/AGENT.md)"; fi
     return 0
   fi
   if [ "$DRY" = 1 ]; then plan "enrol this machine with the one-time code (as $RUN_USER)"; return 0; fi
   doing "enrol with the one-time code"
-  if [ "$MODE" = desktop ]; then flag=--desktop; else flag=--host; fi
+  if [ "$MODE" = desktop ]; then flag="--desktop --role desktop"; else flag="--role host"; fi
   http=""
   if [ "$ALLOW_HTTP" = 1 ]; then http=--allow-http; fi
-  # shellcheck disable=SC2086  # $http is empty or one fixed word
-  as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$RUN_HOME" "$PYTHON" "$APP_DIR/rechner-agent.py" $flag $http --server "$SERVER" --code "$CODE" && return 0
+  # shellcheck disable=SC2086  # $flag and $http are fixed words
+  # the one-time code goes in through stdin, never as an argument: a command line is readable by every user (ps, /proc)
+  printf '%s\n' "$ROLE_CODE" | as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$RUN_HOME" "$PYTHON" "$APP_DIR/rechner-agent.py" $flag $http --server "$SERVER" --code-stdin && return 0
   if [ "$have_config" = 1 ]; then warn "enrolling failed (code used up or expired?); the earlier token is kept"; return 0; fi
   die "enrolling failed: the code is valid 10 minutes and works once; create a new one in the app"
 }
@@ -767,7 +809,7 @@ unit_text() {
   if [ "$ALLOW_HTTP" = 1 ] || [ "$UNIT_HTTP" = 1 ]; then flags=" --allow-http"; fi        # this run's flag, or the one the installed unit had (the server address check stays this run's)
   cat <<UNIT
 [Unit]
-Description=Rechner host agent (reports system values and updates to your server)
+Description=Rechner system service (role host: reports system values and updates to your server)
 After=network-online.target
 Wants=network-online.target
 
@@ -776,7 +818,7 @@ Type=simple
 User=$RUN_USER
 Group=$RUN_GROUP
 $groups
-ExecStart=$PYTHON $APP_DIR/rechner-agent.py --host$flags
+ExecStart=$PYTHON $APP_DIR/rechner-agent.py --role host$flags
 Restart=on-failure
 RestartSec=10
 # exit 2: not enrolled, exit 3: prerequisites missing; trying again would not help
@@ -803,7 +845,7 @@ UNIT
 install_service() {
   if [ "$SYSTEMD" = 0 ]; then
     warn "no systemd on this machine: the service is not installed. Start the agent by hand (or from your init system) as $RUN_USER:"
-    say "    su -s /bin/sh $RUN_USER -c 'HOME=$RUN_HOME $PYTHON $APP_DIR/rechner-agent.py --host'"
+    say "    su -s /bin/sh $RUN_USER -c 'HOME=$RUN_HOME $PYTHON $APP_DIR/rechner-agent.py --role host'"
     return 0
   fi
   if [ "$DOCKER_GROUP" = 1 ] && ! getent group docker >/dev/null 2>&1; then
@@ -840,7 +882,7 @@ install_service() {
 # ----------------------------------------------------------------------------------------------- desktop: autostart or user service, start in the session
 autostart_text() {   # name (rechner-agent or rechner-clip)
   extra=""
-  [ "$1" != rechner-agent ] || extra=" --desktop"
+  [ "$1" != rechner-agent ] || extra=" --desktop --role desktop"
   cat <<DESKTOP
 [Desktop Entry]
 Type=Application
@@ -860,7 +902,7 @@ After=graphical-session.target
 
 [Service]
 # Without a graphical session (DISPLAY missing) the agent ends with a clear message in the log and is tried again later
-ExecStart=$PYTHON "$escaped" --desktop
+ExecStart=$PYTHON "$escaped" --desktop --role desktop
 Restart=on-failure
 RestartSec=30
 
@@ -910,7 +952,7 @@ install_desktop_start() {
       plan "write $unit_path (systemd user service), remove the autostart entry of the agent; enable and start it:"
       user_unit_text | grep -v '^$' | sed 's/^/        | /'
     else
-      plan "write $auto_path/rechner-agent.desktop (starts the agent in the session at login: python3 $APP_DIR/rechner-agent.py --desktop)"
+      plan "write $auto_path/rechner-agent.desktop (starts the agent in the session at login: python3 $APP_DIR/rechner-agent.py --desktop --role desktop)"
     fi
     [ "$NO_START" = 1 ] || plan "stop an old agent of $RUN_USER, then start the new one in the current session (it also starts at the next login)"
     return 0
@@ -931,7 +973,7 @@ install_desktop_start() {
       user_systemctl disable --now rechner-agent.service 2>/dev/null || true; as_user rm -f "$unit_path"; user_systemctl daemon-reload 2>/dev/null || true
     fi
   fi
-  if [ "$NO_START" = 1 ]; then say "  set up, nothing started (--no-start). Start: python3 $APP_DIR/rechner-agent.py --desktop"; return 0; fi
+  if [ "$NO_START" = 1 ]; then say "  set up, nothing started (--no-start). Start: python3 $APP_DIR/rechner-agent.py --desktop --role desktop"; return 0; fi
   sleep 1
   [ "$use_unit" = 1 ] || start_in_session
   start_clip_helper
@@ -952,7 +994,7 @@ start_in_session() {
   doing "start the agent in the session $disp"
   xa=${XAUTHORITY:-$RUN_HOME/.Xauthority}
   # shellcheck disable=SC2016  # the single-quoted script is run by the user's own sh: $HOME and "$@" are meant to expand there
-  as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$RUN_HOME" DISPLAY="$disp" XAUTHORITY="$xa" sh -c 'cd "$HOME" && (setsid nohup "$@" >/dev/null 2>&1 </dev/null &)' sh "$PYTHON" "$APP_DIR/rechner-agent.py" --desktop
+  as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$RUN_HOME" DISPLAY="$disp" XAUTHORITY="$xa" sh -c 'cd "$HOME" && (setsid nohup "$@" >/dev/null 2>&1 </dev/null &)' sh "$PYTHON" "$APP_DIR/rechner-agent.py" --desktop --role desktop
 }
 start_clip_helper() {
   [ -f "$APP_DIR/rechner-clip.py" ] || return 0
@@ -961,19 +1003,12 @@ start_clip_helper() {
   as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$RUN_HOME" DISPLAY="$disp" XAUTHORITY="${XAUTHORITY:-$RUN_HOME/.Xauthority}" sh -c 'cd "$HOME" && (setsid nohup "$@" >"$HOME/.local/state/rechner/clip.log" 2>&1 </dev/null &)' sh "$PYTHON" "$APP_DIR/rechner-clip.py"
 }
 
-# Docker for a desktop: the agent is the user's own process, so it can use the Docker socket only when the user is in the group "docker". Group membership is the user's decision.
-desktop_docker_note() {
-  [ "$DOCKER_GROUP" = 1 ] || has_word docker || return 0
-  if id -nG "$RUN_USER" 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
-    say "  $RUN_USER is in the group docker: the agent can read the Docker socket (that group is root-equivalent)"
-  else
-    warn "$RUN_USER is not in the group docker, so the agent sees no containers. Adding the user makes the user root-equivalent on this machine; if you want that: sudo usermod -aG docker $RUN_USER, then log out and in. The installer does not change groups."
-  fi
-}
-
 # ----------------------------------------------------------------------------------------------- move over from julos-agent
 migrate_legacy_host() {
+  remove_legacy_helper
   [ "$LEGACY_HOST" = 1 ] || return 0
+  # moved over already (the old unit is gone, this agent has its token): nothing to do
+  if [ -f "$CONFIG_FILE" ] && [ ! -e "$LEGACY_UNIT_FILE" ]; then return 0; fi
   say "An earlier installation (julos-agent) was found: its token and words move to $RUN_USER, the old service is switched off."
   if [ -n "$LEGACY_WORDS" ]; then say "  words carried over from $LEGACY_ETC/permissions: $LEGACY_WORDS"; fi
   old_token=$LEGACY_HOME/.config/julos/agent.json
@@ -981,16 +1016,32 @@ migrate_legacy_host() {
   elif [ -f "$old_token" ]; then
     act "copy the token $old_token to $CONFIG_FILE (mode 0600, owner $RUN_USER)" migrate_token "$old_token" "$CONFIG_FILE"
   else say "  no token of the old agent found: enrol with a new code"; fi
-  if [ "$SYSTEMD" = 1 ]; then
-    act "stop and disable $LEGACY_UNIT" systemctl disable --now "$LEGACY_UNIT" || true
-    act "stop and disable julos-agent-helper.socket" systemctl disable --now julos-agent-helper.socket || true
-  fi
+  if [ "$SYSTEMD" = 1 ]; then act "stop and disable $LEGACY_UNIT" systemctl disable --now "$LEGACY_UNIT" || true; fi
   [ ! -e "$LEGACY_UNIT_FILE" ] || act "remove $LEGACY_UNIT_FILE" rm -f "$LEGACY_UNIT_FILE"
+  if [ "$SYSTEMD" = 1 ]; then act "systemctl daemon-reload" systemctl daemon-reload; fi
+  add_note "Left behind, delete when you are happy: $LEGACY_ETC $LEGACY_APP $LEGACY_HOME and the user $LEGACY_USER (userdel $LEGACY_USER)."
+}
+# The old root helper goes with the run that sets up the system service, also when the old agent was a desktop one (its socket belongs to that user)
+remove_legacy_helper() {
+  [ -e "$LEGACY_HELPER_SOCKET_FILE" ] || [ -e "$LEGACY_HELPER_SERVICE_FILE" ] || [ -d "$LEGACY_HELPER_DIR" ] || return 0
+  if [ "$SYSTEMD" = 1 ]; then act "stop and disable julos-agent-helper.socket" systemctl disable --now julos-agent-helper.socket || true; fi
   [ ! -e "$LEGACY_HELPER_SOCKET_FILE" ] || act "remove $LEGACY_HELPER_SOCKET_FILE" rm -f "$LEGACY_HELPER_SOCKET_FILE"
   [ ! -e "$LEGACY_HELPER_SERVICE_FILE" ] || act "remove $LEGACY_HELPER_SERVICE_FILE" rm -f "$LEGACY_HELPER_SERVICE_FILE"
   [ ! -d "$LEGACY_HELPER_DIR" ] || act "remove $LEGACY_HELPER_DIR (the old root helper; the new one is installed below when a word needs it)" rm -rf "$LEGACY_HELPER_DIR"
   if [ "$SYSTEMD" = 1 ]; then act "systemctl daemon-reload" systemctl daemon-reload; fi
-  MIGRATED_NOTE="Left behind, delete when you are happy: $LEGACY_ETC $LEGACY_APP $LEGACY_HOME and the user $LEGACY_USER (userdel $LEGACY_USER)."
+}
+# The wake targets an app set (wol-targets.json) belong to the system service: they move from the old service, or from a single desktop agent of the session user, once
+migrate_wol_targets() {
+  dest=$RUN_HOME/.local/state/rechner/wol-targets.json
+  [ ! -e "$dest" ] || return 0
+  src="$LEGACY_HOME/.local/state/julos/wol-targets.json"; owner=$LEGACY_USER
+  if [ ! -f "$src" ] && [ -n "$DESK_HOME" ]; then
+    owner=$DESK_USER
+    src=$DESK_HOME/.local/state/julos/wol-targets.json
+    [ -f "$src" ] || src=$DESK_HOME/.local/state/rechner/wol-targets.json
+  fi
+  [ -f "$src" ] || return 0
+  act "copy the wake targets $src to $dest (mode 0600, owner $RUN_USER)" migrate_token "$src" "$dest" "$owner"
 }
 # legacy_read FILE OWNER: the content of FILE on stdout, only when FILE is a regular file (no link, no link in its path) that the account OWNER owns. Root reads it (the old
 # token is private to the old account); nothing else of root's touches the new place. Exit 3: refused.
@@ -1011,15 +1062,15 @@ except (KeyError, OSError):
     sys.exit(3)
 ' "$1" "$2"
 }
-# migrate_token SOURCE DEST: the old token becomes a private file of the agent's user. It is written AS THAT USER (root never creates, chowns or follows anything in the new
-# place), from a source that is checked first (legacy_read).
+# migrate_token SOURCE DEST [OWNER, default the old account]: a private file of an old account becomes a private file of the agent's user. It is written AS THAT USER (root never creates, chowns or
+# follows anything in the new place), from a source that is checked first (legacy_read).
 migrate_token() {
   as_user mkdir -p "$(dirname "$2")"
   # a refused source gives an empty stream (a pipe has no exit status of its first part in POSIX sh), so an empty result is the refusal
   # shellcheck disable=SC2016  # the single-quoted script is run by the user's own sh
-  legacy_read "$1" "$LEGACY_USER" 2>/dev/null | as_user sh -c 'umask 077; cat > "$1"' sh "$2" || true
+  legacy_read "$1" "${3:-$LEGACY_USER}" 2>/dev/null | as_user sh -c 'umask 077; cat > "$1"' sh "$2" || true
   if ! as_user test -s "$2"; then
-    warn "the old token $1 is not a plain file of $LEGACY_USER: it is NOT copied (enrol with a new code)"
+    warn "$1 is not a plain file of ${3:-$LEGACY_USER}: it is NOT copied (a token: enrol with a new code)"
     as_user rm -f "$2"
     return 0
   fi
@@ -1044,7 +1095,7 @@ migrate_legacy_desktop() {
   for f in "$DESK_CONFIG_DIR/autostart/julos-agent.desktop" "$DESK_CONFIG_DIR/autostart/julos-clip.desktop"; do
     [ ! -e "$f" ] || act "remove $f" as_user rm -f "$f"
   done
-  MIGRATED_NOTE="Left behind, delete when you are happy: $DESK_HOME/.local/share/julos and $DESK_HOME/.config/julos. The folder $DESK_HOME/julos-uploads is still used."
+  add_note "Left behind, delete when you are happy: $DESK_HOME/.local/share/julos and $DESK_HOME/.config/julos. The folder $DESK_HOME/julos-uploads is still used."
 }
 desk_migrate_token() {   # all as the user; the old token must be a regular file (no link) of this user
   as_user test -f "$1" && as_user test ! -L "$1" && [ "$(as_user stat -c %U "$1")" = "$RUN_USER" ] || { warn "the old token $1 is not a plain file of $RUN_USER: it is NOT copied (enrol with a new code)"; return 0; }
@@ -1053,28 +1104,42 @@ desk_migrate_token() {   # all as the user; the old token must be a regular file
   as_user chmod 0600 "$2"
 }
 MIGRATED_NOTE=""
+add_note() { MIGRATED_NOTE="$MIGRATED_NOTE${MIGRATED_NOTE:+ }$1"; }
 
 # ----------------------------------------------------------------------------------------------- go
-install_user
-install_files
-if [ "$MODE" = desktop ]; then migrate_legacy_desktop; else migrate_legacy_host; fi
-install_permissions
-install_helper
-enrol
-if [ "$MODE" = desktop ]; then
-  desktop_docker_note
-  install_desktop_start
-else
-  install_service
-fi
+# The system service first (it owns the permission file and the root helper), then the session agent
+for role in host desktop; do
+  has_role "$role" || continue
+  use_role "$role"
+  if [ "$MODE" = desktop ]; then
+    say "Rechner session agent (role desktop) for $DESK_USER: server ${SERVER:-(none, local socket)}, files in $APP_DIR"
+    say "  it runs in the session of $DESK_USER, not as root; it never answers host requests and never reaches the root helper."
+  else
+    say "Rechner system service (role host): server $SERVER, service account $RUN_USER, files in $APP_DIR"
+    say "  it runs as the service account $RUN_USER, sandboxed."
+  fi
+  install_user
+  install_files
+  if [ "$MODE" = desktop ]; then migrate_legacy_desktop; else migrate_legacy_host; migrate_wol_targets; fi
+  if [ "$MODE" = host ]; then
+    install_permissions
+    install_helper
+  elif [ -e "$HELPER_SOCKET_FILE" ] && ! has_role host; then
+    warn "a root helper of an older installation is still here and its socket may belong to you. Run the installer without --desktop (with sudo) to give it to the system service."
+  fi
+  enrol
+  if [ "$MODE" = desktop ]; then install_desktop_start; else install_service; fi
+done
 
 if [ -n "$MIGRATED_NOTE" ]; then say "$MIGRATED_NOTE"; fi
 if [ "$DRY" = 1 ]; then
   say "Dry run finished. Run it again without --dry-run (with sudo) to install."
-elif [ "$MODE" = desktop ]; then
-  say "Done. The host should show up as connected in the app within a few seconds (window bar, clipboard, and the host values)."
-  say "Log: $RUN_HOME/.local/state/rechner/agent.log   State: python3 $APP_DIR/rechner-agent.py status   Remove: sudo sh install-agent.sh --uninstall"
 else
-  say "Done. The host should show up as connected in the app within a few seconds."
-  say "Log: journalctl -u $UNIT_NAME   Remove: sh install-agent.sh --uninstall"
+  if has_role desktop; then
+    say "Done. The session agent: log $DESK_HOME/.local/state/rechner/agent.log   state: python3 $APP_DIR/rechner-agent.py status"
+  fi
+  if has_role host; then
+    say "Done. The system service: log journalctl -u $UNIT_NAME"
+  fi
+  say "They should show up as connected in the app within a few seconds. Remove: sudo sh install-agent.sh --uninstall"
 fi

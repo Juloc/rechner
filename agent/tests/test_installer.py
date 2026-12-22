@@ -7,16 +7,21 @@ im Trockenlauf beachtet; so haengt kein Test davon ab, was auf dem Entwicklungsr
 import hashlib
 import http.server
 import os
+import pwd
 import shutil
 import subprocess
 import tempfile
 import threading
 import unittest
 
+from test_root_fixes import sh, shell_function
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 TOOLS = ROOT
 SCRIPT = os.path.join(TOOLS, "install-agent.sh")
 CODE = "ABCDE-FGHIJ"
+DESKTOP_CODE = "KLMNO-PQRST"
+BOTH = ("--code-host", CODE, "--code-desktop", DESKTOP_CODE)          # a desktop machine gets two agents, so one code each
 SERVER = "https://julos.example.org"
 
 
@@ -46,7 +51,7 @@ class DryRunTests(unittest.TestCase):          # der Host-Zweig (--host): unvera
         if "rechner-agent.service:" not in out:
             self.skipTest("no systemd on this machine: the unit is not shown")
         for line in ("User=rechner-agent", "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=read-only", "PrivateTmp=yes", "CapabilityBoundingSet=", "Restart=on-failure",
-                     "ReadWritePaths=/var/lib/rechner-agent /opt/rechner-agent", "--host"):
+                     "ReadWritePaths=/var/lib/rechner-agent /opt/rechner-agent", "--role host"):
             self.assertIn(line, out)
         self.assertNotIn("SupplementaryGroups", out)             # kein docker-Zugriff ohne ausdrueckliche Wahl
         self.assertNotIn("--allow-http", out)
@@ -119,7 +124,7 @@ class DryRunTests(unittest.TestCase):          # der Host-Zweig (--host): unvera
             (("--server", "https://user:pw@julos.example.org", "--code", CODE), "do not belong"),
             (("--server", "https://julos.example.org/?x=1", "--code", CODE), "do not belong"),
             (("--server", "https://julos.example.org;rm -rf /", "--code", CODE), "do not belong"),
-            (("--server", SERVER, "--code", "short"), "--code"),
+            (("--server", SERVER, "--code-host", "short"), "--code"),
             (("--server", SERVER, "--code", "ABCDE-FGH!J"), "--code"),
             (("--code", CODE), "--server is required"),
             (("--server", SERVER, "--user", "Bad User"), "--user"),
@@ -163,64 +168,75 @@ DESKTOP = {"RECHNER_INSTALL_FAKE_DESKTOP": "1"}
 class DesktopBranchTests(unittest.TestCase):
     """Der Desktop-Zweig: Agent als Benutzerprozess in der Sitzung, kein Root, kein sudo im Agenten."""
 
-    def test_the_decision_prefers_a_desktop_when_stack_and_session_are_there(self):
-        rc, out, err = run("--dry-run", "--server", SERVER, "--code", CODE, extra_env=DESKTOP)
+    def test_a_desktop_machine_gets_the_system_service_first_and_the_session_agent_with_its_role(self):
+        rc, out, err = run("--dry-run", "--server", SERVER, *BOTH, extra_env=DESKTOP)
         self.assertEqual(rc, 0, err)
-        self.assertIn("Desktop detected", out)
-        self.assertIn("not as root", out)
-        self.assertIn("rechner-agent.py --desktop", out)
-        self.assertNotIn("create the system user", out)
-        self.assertNotIn("rechner-agent.service:", out)                    # kein Systemdienst
-        self.assertIn("rechner-clip.py", out)                              # der Zwischenablage-Helfer gehoert zum Desktop
+        self.assertIn("the system service (role host) and the session agent", out)
+        self.assertLess(out.index("Rechner system service (role host)"), out.index("Rechner session agent (role desktop)"))
+        self.assertIn("rechner-agent.py --desktop --role desktop", out)
+        self.assertIn("--role host", out)
+        self.assertIn("rechner-clip.py", out)
         self.assertNotIn(CODE, out + err)
+        self.assertNotIn(DESKTOP_CODE, out + err)
 
-    def test_without_a_desktop_the_host_agent_is_chosen(self):
-        rc, out, err = run("--dry-run", "--server", SERVER, "--code", CODE, extra_env={"RECHNER_INSTALL_FAKE_DESKTOP": "0"})
+    def test_without_a_desktop_only_the_system_service_and_the_desktop_code_is_not_used(self):
+        rc, out, err = run("--dry-run", "--server", SERVER, *BOTH, extra_env={"RECHNER_INSTALL_FAKE_DESKTOP": "0"})
         self.assertEqual(rc, 0, err)
-        self.assertIn("host agent", out)
         self.assertIn("create the system user rechner-agent", out)
-        self.assertNotIn("Desktop detected", out)
+        self.assertNotIn("role desktop", out)
+        self.assertIn("--code-desktop is not used", out)
+
+    def test_one_plain_code_is_refused_for_two_agents(self):
+        rc, out, err = run("--dry-run", "--server", SERVER, "--code", CODE, extra_env=DESKTOP)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("give --code-host and --code-desktop", err)
+        self.assertNotIn("[would]", out)
+
+    def test_the_one_time_code_goes_to_the_enrol_child_through_stdin_never_on_its_command_line(self):
+        with open(SCRIPT) as f:
+            text = f.read()
+        self.assertIn("--code-stdin", text)
+        self.assertNotIn('--code "$ROLE_CODE"', text)
+        self.assertNotIn('--code "$CODE', text)
 
     def test_forcing_the_kind_beats_the_detection(self):
         rc, out, _ = run("--dry-run", "--host", "--server", SERVER, extra_env=DESKTOP)
         self.assertEqual(rc, 0)
         self.assertIn("create the system user rechner-agent", out)
+        self.assertNotIn("role desktop", out)
         rc, out, _ = run("--dry-run", "--desktop", "--server", SERVER, extra_env={"RECHNER_INSTALL_FAKE_DESKTOP": "0"})
         self.assertEqual(rc, 0)                                          # ohne Unterbau nur eine Warnung im Trockenlauf
-        self.assertIn("Desktop detected", out)
+        self.assertIn("role desktop", out)
+        self.assertNotIn("create the system user", out)
         rc, _, err = run("--dry-run", "--desktop", "--host", "--server", SERVER)
         self.assertNotEqual(rc, 0)
         self.assertIn("exclude each other", err)
 
-    def test_the_desktop_never_gets_a_service_account_a_system_unit_or_sudo(self):
-        rc, out, _ = run("--dry-run", "--server", SERVER, "--code", CODE, "--allow", "updates,logs", extra_env=DESKTOP)
-        self.assertEqual(rc, 0)
-        for text in ("create the system user", "ProtectSystem", "User=rechner-agent", "NoNewPrivileges", "SupplementaryGroups"):
+    def test_the_session_agent_alone_gets_no_account_unit_permissions_or_helper(self):
+        rc, out, err = run("--dry-run", "--desktop", "--server", SERVER, "--code", CODE, "--allow", "updates,logs", extra_env=DESKTOP)
+        self.assertEqual(rc, 0, err)
+        for text in ("create the system user", "ProtectSystem", "User=rechner-agent", "NoNewPrivileges", "SupplementaryGroups", "/opt/rechner-agent", "permissions", "rechner-agent-helper"):
             self.assertNotIn(text, out, text)
-        self.assertNotIn("sudo ", out.replace("run it again without --dry-run (with sudo)", ""))     # der Agent bekommt nie sudo-Regeln oder einen sudo-Aufruf
-        self.assertNotIn("/opt/rechner-agent", out)
-        self.assertIn("/.local/share/rechner", out)                        # Dateien im Home des Benutzers
+        self.assertIn("--allow is not used", err)
+        self.assertIn("/.local/share/rechner", out)
         self.assertIn("autostart", out)
 
-    def test_words_and_the_root_helper_work_like_the_host_branch_and_the_socket_belongs_to_the_user(self):
-        rc, out, err = run("--dry-run", "--server", SERVER, "--code", CODE, "--allow", "updates,logs", extra_env=DESKTOP)
+    def test_words_belong_to_the_system_service_and_only_it_can_reach_the_root_helper(self):
+        rc, out, err = run("--dry-run", "--server", SERVER, *BOTH, "--allow", "updates,logs", extra_env=DESKTOP)
         self.assertEqual(rc, 0, err)
         self.assertIn("add the words: updates logs", out)
+        self.assertEqual(out.count("add the words"), 1)
         if "systemctl daemon-reload" in out:
-            for line in ("ListenStream=/run/rechner-agent-helper.sock", "SocketMode=0600", "Accept=yes", "StandardInput=socket", "root-owned"):
+            for line in ("SocketUser=root", "SocketGroup=rechner-agent", "SocketMode=0660"):
                 self.assertIn(line, out)
-            user = out.split("Rechner desktop agent for ")[1].split(":")[0]
-            self.assertIn("SocketUser=" + user, out)
-            self.assertIn("SocketGroup=", out)
-            self.assertNotIn("SocketMode=0666", out)
-            self.assertNotIn("SocketUser=root", out)
-        rc, out, _ = run("--dry-run", "--server", SERVER, "--code", CODE, extra_env=DESKTOP)
+            self.assertNotIn("SocketMode=0600", out)
+        rc, out, _ = run("--dry-run", "--server", SERVER, *BOTH, extra_env=DESKTOP)
         self.assertIn("with no word: the agent can only read", out)
         self.assertNotIn("add the words", out)
-        self.assertNotIn("rechner-agent-helper", out)                      # ohne Wort kein root-Helfer
+        self.assertNotIn("rechner-agent-helper", out)
 
-    def test_docker_for_a_desktop_only_checks_the_group_and_never_changes_it(self):
-        rc, out, err = run("--dry-run", "--server", SERVER, "--docker-group", "--allow", "docker", extra_env=DESKTOP)
+    def test_the_session_agent_never_gets_the_docker_group(self):
+        rc, out, err = run("--dry-run", "--desktop", "--server", SERVER, "--docker-group", "--allow", "docker", extra_env=DESKTOP)
         self.assertEqual(rc, 0, err)
         self.assertNotIn("usermod -aG docker\n", out)
         self.assertNotIn("SupplementaryGroups", out)
@@ -228,12 +244,12 @@ class DesktopBranchTests(unittest.TestCase):
 
     @unittest.skipUnless(os.path.isdir("/run/systemd/system"), "no systemd here: the installer falls back to the autostart entry")
     def test_the_user_service_is_an_option_and_an_existing_one_stays(self):
-        rc, out, _ = run("--dry-run", "--server", SERVER, "--systemd", extra_env=DESKTOP)
+        rc, out, _ = run("--dry-run", "--desktop", "--server", SERVER, "--systemd", extra_env=DESKTOP)
         self.assertEqual(rc, 0)
         self.assertIn("systemd user service", out)
         self.assertIn("ExecStart=", out)
         self.assertIn("--desktop", out)
-        rc, out, _ = run("--dry-run", "--server", SERVER, extra_env=DESKTOP)
+        rc, out, _ = run("--dry-run", "--desktop", "--server", SERVER, extra_env=DESKTOP)
         self.assertIn("rechner-agent.desktop", out)
         self.assertNotIn("ExecStart=", out)
 
@@ -252,17 +268,15 @@ class DesktopBranchTests(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn("a desktop agent is installed for", p.stdout)
             self.assertIn("files in " + old, p.stdout)                   # dort, wo er schon liegt
-            self.assertIn("already enrolled" if os.path.exists(os.path.join(home, ".config", "rechner", "agent.json")) else "no --code given and not enrolled yet", p.stdout + p.stderr)
+            self.assertIn("no code given for the desktop agent and not enrolled yet", p.stdout + p.stderr)
 
-    def test_an_existing_host_agent_decides_for_host_and_blocks_a_forced_desktop(self):
+    def test_an_existing_host_agent_gets_the_session_agent_added_and_stays_alone_without_the_stack(self):
         rc, out, _ = run("--dry-run", "--server", SERVER, extra_env={**DESKTOP, "RECHNER_INSTALL_FAKE_HOST": "1"})
         self.assertEqual(rc, 0)
-        self.assertIn("a host agent is installed here already", out)
-        self.assertIn("create the system user rechner-agent", out)
-        rc, out, err = run("--dry-run", "--desktop", "--server", SERVER, extra_env={**DESKTOP, "RECHNER_INSTALL_FAKE_HOST": "1"})
-        self.assertNotEqual(rc, 0)
-        self.assertIn("One machine, one agent", err)
-        self.assertNotIn("[would]", out)
+        self.assertIn("the system service (role host) and the session agent", out)
+        rc, out, _ = run("--dry-run", "--server", SERVER, extra_env={"RECHNER_INSTALL_FAKE_HOST": "1"})
+        self.assertEqual(rc, 0)
+        self.assertNotIn("role desktop", out)
 
     def test_a_server_is_needed_unless_the_files_lie_next_to_the_script(self):
         rc, _, err = run("--dry-run", "--desktop", extra_env=DESKTOP)            # die Dateien liegen im Checkout neben dem Skript: Weg ueber den lokalen Socket
@@ -275,7 +289,7 @@ class DesktopBranchTests(unittest.TestCase):
             self.assertIn("--server is required", err)
 
     def test_the_same_checks_apply(self):
-        for args, text in [(("--server", "http://julos.example.org"), "without TLS"), (("--server", SERVER, "--code", "short"), "--code"), (("--server", SERVER, "--allow", "shell"), "unknown word")]:
+        for args, text in [(("--server", "http://julos.example.org"), "without TLS"), (("--server", SERVER, "--code-host", "short"), "--code"), (("--server", SERVER, "--allow", "shell"), "unknown word")]:
             rc, out, err = run("--dry-run", "--desktop", *args, extra_env=DESKTOP)
             self.assertNotEqual(rc, 0, args)
             self.assertIn(text, err)
@@ -329,10 +343,11 @@ class MigrationTests(unittest.TestCase):
 
     def test_an_old_host_agent_decides_for_host_without_a_flag(self):
         d = self.legacy("")
-        rc, out, _ = run("--dry-run", "--server", SERVER, "--code", CODE, extra_env={"RECHNER_INSTALL_FAKE_DESKTOP": "1", "RECHNER_INSTALL_FAKE_LEGACY_ETC": d,
+        rc, out, _ = run("--dry-run", "--server", SERVER, *BOTH, extra_env={"RECHNER_INSTALL_FAKE_DESKTOP": "0", "RECHNER_INSTALL_FAKE_LEGACY_ETC": d,
                                                                                       "RECHNER_INSTALL_FAKE_LEGACY_HOST": "1"})
         self.assertEqual(rc, 0)
-        self.assertIn("a host agent is installed here already", out)
+        self.assertIn("An earlier installation (julos-agent) was found", out)
+        self.assertNotIn("role desktop", out)
 
     def test_nothing_old_means_no_migration(self):
         rc, out, _ = run("--dry-run", "--host", "--server", SERVER, "--code", CODE, extra_env={"RECHNER_INSTALL_FAKE_LEGACY_ETC": "/nonexistent-legacy"})
@@ -346,6 +361,95 @@ class MigrationTests(unittest.TestCase):
             self.skipTest("no user for a desktop agent here")
         self.assertEqual(rc, 0, err)
         self.assertIn("An earlier desktop agent (julos-agent)", out)
+
+    def two_agent_machine(self, moved):
+        """A made-up JulOS machine with both agents, before (moved=False) or after (moved=True) the move; only folders, nothing is changed by a dry run."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+
+        def put(path, text="x\n"):
+            os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
+            with open(os.path.join(d, path), "w") as f:
+                f.write(text)
+            return os.path.join(d, path)
+
+        os.makedirs(os.path.join(d, "etc"))
+        os.makedirs(os.path.join(d, "home"))
+        put("legacy/permissions", "updates\nwol nas 00:00:5E:00:53:01 192.0.2.255 # the NAS\nwol broken xx\n")
+        put("var/julos-agent/.config/julos/agent.json", "{}\n")
+        put("var/julos-agent/.local/state/julos/wol-targets.json", "{}\n")
+        put("home/.config/julos/agent.json", "{}\n")
+        unit = os.path.join(d, "julos-agent.service")
+        if moved:
+            put("etc/permissions", "updates\n")
+            put("var/rechner-agent/.config/rechner/agent.json", "{}\n")
+            put("var/rechner-agent/.local/state/rechner/wol-targets.json", "{}\n")
+            put("home/.config/rechner/agent.json", "{}\n")
+            put("home/.config/autostart/rechner-agent.desktop", "Exec=/usr/bin/python3 rechner-agent.py --desktop --role desktop\n")
+        else:
+            put("julos-agent.service", "[Service]\nUser=julos-agent\n")
+            put("home/.config/autostart/julos-agent.desktop", "Exec=/usr/bin/python3 julos-agent.py --desktop --role desktop\n")
+        env = {"RECHNER_INSTALL_FAKE_DESKTOP": "1", "RECHNER_INSTALL_FAKE_VARLIB": os.path.join(d, "var"), "RECHNER_INSTALL_FAKE_ETC": os.path.join(d, "etc"),
+               "RECHNER_INSTALL_FAKE_LEGACY_ETC": os.path.join(d, "legacy"), "RECHNER_INSTALL_FAKE_LEGACY_UNIT_FILE": unit, "SUDO_USER": ""}
+        with tempfile.TemporaryDirectory() as cwd:
+            e = dict(os.environ, **env)
+            e["RECHNER_INSTALL_FAKE_HOME"] = os.path.join(d, "home")
+            p = subprocess.run(["sh", SCRIPT, "--dry-run", "--server", SERVER], capture_output=True, text=True, cwd=cwd, env=e, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def test_a_two_agent_machine_keeps_both_roles_the_words_the_targets_and_both_tokens(self):
+        out = self.two_agent_machine(moved=False)
+        self.assertIn("the system service (role host) and the session agent", out)
+        self.assertIn("--role host", out)
+        self.assertIn("--desktop --role desktop", out)
+        self.assertIn("add the words: updates wol", out)
+        self.assertIn("add the wake targets of the old agent: nas", out)
+        self.assertNotIn("broken", out)
+        self.assertEqual(out.count("copy the token"), 2)
+        self.assertIn("copy the wake targets", out)
+        self.assertIn("julos-agent.service", out)
+
+    def test_a_second_run_moves_nothing_and_does_not_bring_a_removed_word_back(self):
+        out = self.two_agent_machine(moved=True)
+        self.assertIn("the system service (role host) and the session agent", out)
+        for text in ("copy the token", "copy the wake targets", "An earlier", "carried over", "add the wake targets", "add the words: updates wol"):
+            self.assertNotIn(text, out, text)
+        self.assertIn("add the words: updates", out)                     # what the file here already holds stays, nothing more
+
+    def test_the_wake_target_lines_move_once_and_only_well_formed_ones(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        dest = os.path.join(d, "permissions")
+        with open(dest, "w") as f:
+            f.write("wol\n")
+        body = 'LEGACY_WOL="wol nas 00:00:5e:00:53:01 192.0.2.255\nwol pc 00:00:5e:00:53:02"\n' + shell_function("add_wol_lines") + '\nadd_wol_lines "%s"\nadd_wol_lines "%s"' % (dest, dest)
+        rc, out, err = sh(body)
+        self.assertEqual(rc, 0, err)
+        with open(dest) as f:
+            self.assertEqual(f.read(), "wol\nwol nas 00:00:5e:00:53:01 192.0.2.255\nwol pc 00:00:5e:00:53:02\n")
+
+    def test_the_old_token_and_wake_targets_move_for_real_once_and_stay(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        me = pwd.getpwuid(os.getuid()).pw_name
+        src = os.path.join(d, "julos-agent", ".local", "state", "julos")
+        os.makedirs(src)
+        with open(os.path.join(src, "wol-targets.json"), "w") as f:
+            f.write('{"nas":{}}')
+        dest = os.path.join(d, "rechner-agent", ".local", "state", "rechner", "wol-targets.json")
+        body = ('PYTHON=%s LEGACY_USER=%s LEGACY_HOME="%s" RUN_HOME="%s" RUN_USER=%s DESK_HOME="" DESK_USER=""\nwarn() { :; }\nact() { shift; "$@"; }\n'
+                % (shutil.which("python3"), me, os.path.join(d, "julos-agent"), os.path.join(d, "rechner-agent"), me))
+        body += "\n".join(shell_function(n) for n in ("legacy_read", "migrate_token", "migrate_wol_targets")) + "\nmigrate_wol_targets"
+        rc, out, err = sh(body)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(os.stat(dest).st_mode & 0o777, 0o600)
+        with open(dest, "w") as f:
+            f.write("{}")                                    # the app removed the targets since
+        rc, out, err = sh(body)
+        self.assertEqual(rc, 0, err)
+        with open(dest) as f:
+            self.assertEqual(f.read(), "{}")
 
     def test_the_installer_never_writes_a_word_the_old_file_did_not_have(self):
         with open(SCRIPT) as f:
