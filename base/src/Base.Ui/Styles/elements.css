@@ -6,8 +6,8 @@
 :where(a) { text-decoration-thickness: 1px; }
 :where(a:hover) { text-decoration-thickness: 2px; }
 
-/* button: RAISED, the white one; pressed one pixel down with no shadow */
-:where(button:not([class]), input:is([type="button"], [type="submit"], [type="reset"]):not([class]), ::file-selector-button) {
+/* button: RAISED, the white one; pressed one pixel down with no shadow. A pseudo-element cannot stand inside :where() (the browser drops it), so the file chooser's button stands beside it */
+:where(button:not([class]), input:is([type="button"], [type="submit"], [type="reset"]):not([class])), ::file-selector-button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--control-h); padding: 0 var(--s4); border: 0; border-radius: var(--r-btn);
   background: var(--btn-fill); color: var(--text); font-weight: 600; box-shadow: var(--raised); cursor: pointer; transition: transform 0.08s, box-shadow 0.1s;
 }
@@ -23,14 +23,14 @@
 :where(select:not([class])) { appearance: none; padding-inline-end: var(--s6); background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: calc(100% - 22px) 50%, calc(100% - 16px) 50%; background-size: 6px 6px; background-repeat: no-repeat; }
 :where(input:not([class]):focus, textarea:not([class]):focus, select:not([class]):focus) { box-shadow: var(--field-focus-in); }
 :where(input:not([class]):user-invalid, textarea:not([class]):user-invalid, select:not([class]):user-invalid, [aria-invalid="true"]:not([class])) { box-shadow: var(--field-error-in); background: var(--danger-soft); }
-:where(input:not([class])::placeholder, textarea:not([class])::placeholder) { color: var(--text-3); }
+:where(input:not([class]), textarea:not([class]))::placeholder { color: var(--text-3); }
 :where(input[type="file"]:not([class])) { max-width: 100%; color: var(--text-2); }
-:where(::file-selector-button) { margin-inline-end: var(--s3); min-height: 36px; }
+input::file-selector-button { margin-inline-end: var(--s3); min-height: 36px; }
 :where(input[type="range"]:not([class])) { width: 100%; accent-color: var(--accent); }
 :where(input[type="color"]:not([class])) { width: 44px; height: 44px; padding: 4px; border: 0; border-radius: var(--r-m); background: var(--set-in-fill); box-shadow: var(--set-in); }
 :where(input[type="date"], input[type="time"], input[type="datetime-local"], input[type="month"], input[type="week"], input[type="number"], input[type="search"]):not([class]) { font-variant-numeric: tabular-nums; }
 :where(input[type="search"]:not([class])) { border-radius: var(--r-btn); }
-:where(input::-webkit-calendar-picker-indicator) { cursor: pointer; opacity: 0.7; }
+:where(input)::-webkit-calendar-picker-indicator { cursor: pointer; opacity: 0.7; }
 
 /* check box and radio: SET-IN, and when chosen a key in the colour of the accent */
 :where(input:is([type="checkbox"], [type="radio"]):not([class])) {

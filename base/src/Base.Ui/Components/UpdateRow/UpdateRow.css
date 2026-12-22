@@ -1,4 +1,4 @@
-/* ---------- Update list and row (UpdateRow.cs): picture, name and version, tags, live area, state, the button, the menu; a fixed height of 64 px, nothing moves when it runs ---------- */
+/* Update list and row (UpdateRow.cs): rows of a fixed 64 px */
 .ur-arrow { color: var(--text-3); padding: 0 4px; }
 /* a machine: its head, then its updates */
 .ur-gh { display: flex; align-items: center; gap: var(--s3); }
@@ -35,6 +35,8 @@
 .ur-one .btn { min-width: 9.5em; justify-content: center; }
 /* on a phone the reason needs the room of the badge: the red row, the marks and the words say that it failed */
 @media (max-width: 899px) { .ur-one { display: none; } .ur-tags { display: none; } .ur-row.is-fail .ur-state { display: none; } }
+/* phone: short marks, so the word of the step stands whole */
+@media (max-width: 899px) { .ur-list > li > .row { gap: var(--s2); padding-inline: var(--s2) 4px; } .ur-list .row-end { gap: 4px; } .ur-list .ur-live { gap: 4px; } .ur-list .ur-strip i { width: 8px; } .ur-pct { min-width: 2.6em; } }
 .ur-menu-go { display: contents; }
 @media (min-width: 900px) { .ur-menu-go { display: none; } }
 .ur-row.is-run > .row { background: var(--accent-soft); }
@@ -47,7 +49,7 @@
 .ur-strip i.ok { --own: var(--tile-ok); background: var(--own); box-shadow: var(--raised-small); }
 .ur-strip i.run { --own: linear-gradient(90deg, var(--accent) var(--sp, 0%), color-mix(in oklab, var(--accent) 25%, transparent) 0); background: var(--own); box-shadow: var(--raised-small); }
 .ur-strip i.fail { --own: var(--danger); background: var(--own); box-shadow: var(--raised-small); }
-/* the share of the step that runs: a class per ten percent (a page may not write a style) */
+/* a class per ten percent: a page writes no style */
 .ur-sp-0 { --sp: 0%; }
 .ur-sp-10 { --sp: 10%; }
 .ur-sp-20 { --sp: 20%; }
