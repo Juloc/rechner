@@ -26,10 +26,12 @@ public static class RechnerHost
         AccentHue = 0,                         // graphite has no hue: the colour is --accent-color in Assets/app.css (COLOR-01), the same as AccentColor (CONTRACT-02)
         AccentColor = "#1f1f1f",
         Migrations = [MigrationSet.FromAssembly(typeof(RechnerHost).Assembly, "rechner")],
-        // the rights this app asks of JulOS next to the built-in ones (decision 416): the list of the machines and the requests to their agents
-        HubScopes = [HubDoor.Hosts, HubDoor.Agent],
+        // the rights this app asks of JulOS next to the built-in ones (decision 416): the list of the machines, the requests to their agents, and the updates (the app works without the last one)
+        HubScopes = [HubDoor.Hosts, HubDoor.Agent, HubDoor.Updates],
         // this app has no use for the AI of the centre: its pages and cards stay out
         BaseApp = BasePageSet.All & ~BasePageSet.Ai,
+        // the steps of an update as JSON, for the timeline of its page (a door behind the session and the permission)
+        RawDoors = [new RawDoor("GET", "/updates/{id}/steps", DoorProof.Session)],
         // the menu in the order of the agreed mockup; the settings at the foot (and in the person menu)
         Places =
         [
@@ -63,6 +65,12 @@ public static class RechnerHost
         builder.Services.AddSingleton<FakeHosts>(sp => new FakeHosts(sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton<JulosHosts>(sp => new JulosHosts(sp.GetRequiredService<IHubLink>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<JulosHosts>>()));
         builder.Services.AddSingleton<IHostSource, ChosenHosts>();
+        // the updates of apps, agents and JulOS (docs/UPDATES-DOOR.md of JulOS): through JulOS when the connection has the right updates, else made up in development
+        builder.Services.AddSingleton<FakeUpdates>(sp => new FakeUpdates(sp.GetRequiredService<TimeProvider>()));
+        builder.Services.AddSingleton<JulosUpdates>(sp => new JulosUpdates(sp.GetRequiredService<IHubLink>()));
+        builder.Services.AddSingleton<IUpdateSource, ChosenUpdates>();
+        builder.Services.AddSingleton<Updates.UpdatesTicker>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Updates.UpdatesTicker>());
         // the history of the curves: who looks (the page's service tells it) and the worker that reads the machines and keeps the table
         builder.Services.AddSingleton<ViewTracker>();
         builder.Services.AddSingleton<Sampler>();
@@ -72,6 +80,8 @@ public static class RechnerHost
         var app = builder.Build();
         app.UseBase();
         app.MapBase();
+        app.MapLiveStream(Updates.UpdatesTicker.Stream, RechnerPermissions.Read, caller => Updates.UpdatesTicker.Topic(caller.UserId));
+        app.MapGet("/updates/{id}/steps", (Func<HttpContext, string, Task<IResult>>)Updates.StepsDoor.Answer);
         return app;
     }
 
