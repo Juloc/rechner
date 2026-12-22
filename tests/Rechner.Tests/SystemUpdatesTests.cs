@@ -362,6 +362,22 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task With_removals_nothing_is_ordered_and_the_pages_say_it()
+    {
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson.Replace("\"count\":3", "\"count\":3,\"removals\":2"));
+        var token = await FormToken();
+        var question = await Page(Question);
+        Assert.Contains("Apt would remove 2 packages", question);
+        Assert.DoesNotContain("name=\"shown\"", question);
+        var detail = await Page(Detail);
+        Assert.Contains("Apt would remove 2 packages", detail);
+        Assert.DoesNotContain("href=\"" + Question, detail);
+        await Post(Question, _token, token, ("confirm", "1"));
+        Assert.Equal(0, Ordered(Install));
+        Assert.Empty(await States());
+    }
+
+    [Fact]
     public async Task Another_persons_machine_or_a_made_up_id_can_neither_be_refreshed_nor_installed()
     {
         var second = await _kit.AddPersonAsync("Second Person", "admin");

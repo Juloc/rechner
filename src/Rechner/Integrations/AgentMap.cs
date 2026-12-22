@@ -215,6 +215,6 @@ public static class AgentMap
         TimeSpan? listsAge = told && age.ValueKind == JsonValueKind.Number && age.TryGetInt64(out var seconds) ? TimeSpan.FromSeconds(Math.Clamp(seconds, 0, 3_000_000_000)) : null;
         var old = told && (listsAge is null || listsAge > HostUpdates.OldAfter);
         DateTimeOffset? checkedAt = Prop(body, "listsCheckedAt", out var at) && at.ValueKind == JsonValueKind.Number && at.TryGetInt64(out var unix) && unix is > 0 and < 253_402_000_000 ? DateTimeOffset.FromUnixTimeSeconds(unix) : null;
-        return new(host.Id, host.Name, state, CopyOf(sys), packages.Count, sec, packages.Any(p => p.Kind == PackageKind.Kernel) || sys?.NewKernel is { Length: > 0 }, packages, ListsCheckedAt: checkedAt, ListsOld: old, ListsTold: told, ListsAge: listsAge, Broken: Items(body, "broken").Any());
+        return new(host.Id, host.Name, state, CopyOf(sys), packages.Count, sec, packages.Any(p => p.Kind == PackageKind.Kernel) || sys?.NewKernel is { Length: > 0 }, packages, ListsCheckedAt: checkedAt, ListsOld: old, ListsTold: told, ListsAge: listsAge, Broken: Items(body, "broken").Any(), Removals: (int)Math.Clamp(Num(body, "removals"), 0, 100_000));
     }
 }

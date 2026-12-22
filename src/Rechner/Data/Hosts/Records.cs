@@ -97,9 +97,10 @@ public enum CopyKind { Btrfs, Zfs, ListOnly, Unknown }
 /// <param name="ListsOld">The lists are older than <see cref="HostUpdates.OldAfter"/> (or the agent cannot say when): no packages then does not mean up to date.</param>
 /// <param name="ListsTold">The agent says something about the age of its lists at all (an older one does not).</param>
 /// <param name="ListsAge">How old the lists were when they were read; null when the agent cannot say.</param>
+/// <param name="Removals">How many packages apt would remove; the agent gives a count, no names.</param>
 /// <param name="Broken">Packages are half set up (an install that stopped): nothing more is installed until they are repaired.</param>
 public sealed record HostUpdates(string HostId, string Name, HostState State, CopyKind Copy, int Open, int Security, bool Kernel, IReadOnlyList<PackageUpdate> Packages, HostProblem Problem = HostProblem.None,
-    DateTimeOffset? ListsCheckedAt = null, bool ListsOld = false, bool ListsTold = false, TimeSpan? ListsAge = null, bool Broken = false)
+    DateTimeOffset? ListsCheckedAt = null, bool ListsOld = false, bool ListsTold = false, TimeSpan? ListsAge = null, bool Broken = false, int Removals = 0)
 {
     public static readonly TimeSpan OldAfter = TimeSpan.FromDays(2);
     /// <summary>Older lists (or of unknown age) are refreshed by the daily refresh.</summary>
