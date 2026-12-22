@@ -155,7 +155,7 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
     {
         _julos.SetAgent(FakeJulos.Heim, Install, status, """{"error":"x"}""");
         var answer = await Confirm();
-        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, answer.StatusCode);       // the question again, with the reason
         Assert.Equal(["failed " + code], await States());
     }
 
