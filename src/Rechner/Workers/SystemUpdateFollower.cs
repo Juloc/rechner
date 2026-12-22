@@ -26,9 +26,11 @@ public sealed class SystemUpdateFollower(IHostSource source, NpgsqlDataSource db
         var person = run.Sub.Length == 0 ? null : run.Sub;
         var judged = SystemRunRules.Judge(run, await source.Jobs(person, run.HostId, ct), time.GetUtcNow());
         var restart = judged.Restart ?? run.Restart;
+        var held = 0;
         if (judged.Step == RunStep.ReadAgain)
         {
             var host = await source.ReadPackages(person, run.HostId);
+            held = host is { Problem: HostProblem.None } ? host.Packages.Count : 0;
             if (host is { Problem: HostProblem.None })
                 judged = host.Broken ? judged with { Step = RunStep.End, State = RunStates.Failed, Code = "repair" } : judged with { Step = RunStep.End, State = RunStates.Done, Code = "ok" };
             else if (time.GetUtcNow() - run.StartedAt > SystemRunRules.Longest) judged = judged with { Step = RunStep.End, State = RunStates.Unknown, Code = "timeout" };
@@ -37,7 +39,7 @@ public sealed class SystemUpdateFollower(IHostSource source, NpgsqlDataSource db
         if (judged.Step == RunStep.Wait) return;
         await using var tx = await SqlTx.BeginAsync(db, ct);
         if (judged.Step == RunStep.Progress) await SystemUpdates.Progress(tx, run.Id, judged.Done, judged.Total, ct);
-        else await SystemUpdates.Finish(tx, run.Id, judged.State, judged.Code, restart, judged.Done, time.GetUtcNow(), ct);
+        else await SystemUpdates.Finish(tx, run.Id, judged.State, judged.Code, restart, judged.Done, time.GetUtcNow(), ct, held);
         await tx.CommitAsync(ct);
         if (judged.Step == RunStep.End) counts.Clear();
     }

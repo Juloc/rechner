@@ -75,10 +75,17 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, TimePro
         }
     }
 
-    // the timeline with the words of this person
+    // the timeline with the words of this person; an install of system packages measures no time per step (app.css: untimed)
     private sealed class Timeline(BoardRow row, string poll, DateTimeOffset now) : IComponent
     {
-        public void Write(ref Html h) => new StepTimeline(BoardRules.Timeline(row, row.Job, new Words(h.Texts), now), poll).Write(ref h);
+        public void Write(ref Html h)
+        {
+            var timeline = new StepTimeline(BoardRules.Timeline(row, row.Job, new Words(h.Texts), now), poll);
+            if (row.Kind != BoardRow.System) { timeline.Write(ref h); return; }
+            h.Open(Tag.Div); h.Class("untimed"u8);
+            timeline.Write(ref h);
+            h.Close(Tag.Div);
+        }
     }
 
     // when the package lists were last read: a warning when that is long ago; beside it that the machine does not let Rechner refresh them
@@ -126,9 +133,10 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, TimePro
         page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);
         if (row.Job is not null) page.Add(new Card("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow())));
         if (_detail.Problem != HostProblem.None) { page.Add(ProblemView.For(_detail.Problem, true)); return; }
+        if (host.Broken && !running) page.Add(Notice.Warn("err.sys.broken"));
         page.Add(new Lists(host, _detail.RefreshDenied));
         page.Add(new Card("upd.safety", new SafetyNet(row)));
-        page.Add(new Table<PackageUpdate>(host.Packages, Columns, host.ListsOld ? "upd.none_old" : "upd.none")
+        page.Add(new Table<PackageUpdate>(host.Packages, Columns, host.Broken ? "upd.sys_broken" : host.ListsOld ? "upd.none_old" : "upd.none")
         {
             LabelKey = "upd.system", Explorer = true, Head = Bar(),
             Foot = new Say("upd.shown", ("n", host.Packages.Count.ToString(CultureInfo.InvariantCulture)), ("all", _detail.Counts!.All.ToString(CultureInfo.InvariantCulture))),

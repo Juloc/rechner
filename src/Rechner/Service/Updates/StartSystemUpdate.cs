@@ -11,26 +11,32 @@ namespace Rechner.Updates;
 /// <see cref="SystemUpdateFollower"/> finishes it. A refusal is the error <c>sys.&lt;code&gt;</c>.
 /// </summary>
 [NoTool("orders an install on a machine; no tool in V1")]
-public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, NpgsqlDataSource db, UpdatesTicker ticker, WaitingCounts counts, TimeProvider time) : Service<string, None>
+public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, NpgsqlDataSource db, UpdatesTicker ticker, WaitingCounts counts, MachineLocks locks, TimeProvider time) : Service<SystemStart, None>
 {
     public override ServiceInfo Info => new(Op.Execute, RechnerPermissions.Update);
 
     public static Error Refused(string code) => Error.Conflict("sys." + code, "The system packages are not installed.");
 
-    protected override async ValueTask<Result<None>> Run(Call<string> c)
+    protected override async ValueTask<Result<None>> Run(Call<SystemStart> c)
     {
         var person = await people.SubOwn(c.Caller.UserId, c.Ct);
         var read = await hosts.Hosts(person);
         if (read.Problem != HostProblem.None) return Refused(read.Problem == HostProblem.NotPermitted ? "not_permitted" : "away");
+        var id = c.In.HostId;
         // the id a person sends is checked against their own list first
-        if (read.Rows.FirstOrDefault(h => h.Id == c.In) is not { } machine) return Error.NotFound();
+        if (read.Rows.FirstOrDefault(h => h.Id == id) is not { } machine) return Error.NotFound();
+        using var mine = await locks.TryEnter(id, TimeSpan.FromSeconds(3), c.Ct);
+        if (mine is null) return Refused("busy");
         await using (var look = await SqlTx.BeginAsync(db, c.Ct))
-            if ((await SystemUpdates.Latest(look, [c.In], c.Ct)).GetValueOrDefault(c.In) is { State: RunStates.Running }) return Refused("running");
-        if (await hosts.ReadPackages(person, c.In) is not { } host) return Error.NotFound();
+            if ((await SystemUpdates.Latest(look, [id], c.Ct)).GetValueOrDefault(id) is { State: RunStates.Running }) return Refused("running");
+        if (await hosts.ReadPackages(person, id) is not { } host) return Error.NotFound();
         if (SystemRunRules.Why(host) is { } why) return Refused(why);
+        var restart = host.Kernel || machine.NeedsReboot;
+        // what goes in is what the person confirmed: else the question again, with what waits now
+        if (SystemRunRules.Changed(c.In, host.Packages, restart)) return Refused("changed");
         var now = time.GetUtcNow();
-        var run = new SystemRun(Guid.CreateVersion7(now), c.In, person ?? "", c.Caller.UserId, now, null, [.. host.Packages.Select(p => new RunPackage(p.Name, p.Installed, p.New))],
-            0, host.Packages.Count, RunStates.Running, null, host.Kernel || machine.NeedsReboot);
+        var run = new SystemRun(Guid.CreateVersion7(now), id, person ?? "", c.Caller.UserId, now, null, [.. host.Packages.Select(p => new RunPackage(p.Name, p.Installed, p.New))],
+            0, host.Packages.Count, RunStates.Running, null, restart);
         await using (var tx = await SqlTx.BeginAsync(db, c.Ct))
         {
             if (!await SystemUpdates.Open(tx, run, c.Ct)) return Refused("running");
@@ -39,20 +45,25 @@ public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, Npgs
         ticker.Watch(c.Caller.UserId);
         counts.Clear();
         // the order goes out whether the caller still waits or not
-        var code = await hosts.InstallAll(person, c.In, run.Job, CancellationToken.None) switch
+        var result = await hosts.InstallAll(person, id, run.Job, CancellationToken.None);
+        // only an answer that proves nothing started ends the row here; without an answer the follower reads how it ends
+        var code = result switch
         {
             OrderResult.NotPermitted => "not_permitted",
             OrderResult.Busy => "busy",
             OrderResult.Offline => "offline",
             OrderResult.Refused => "refused",
-            _ => null,                                  // taken, or no answer in time: the follower reads how it ends
+            _ => null,
         };
-        if (code is null) return default(None);
         await using (var tx = await SqlTx.BeginAsync(db, CancellationToken.None))
         {
-            await SystemUpdates.Finish(tx, run.Id, RunStates.Failed, code, run.Restart, 0, time.GetUtcNow(), CancellationToken.None);
+            if (result == OrderResult.Taken) await SystemUpdates.Confirm(tx, run.Id, CancellationToken.None);
+            // busy: another job runs, this one is as if never asked for
+            else if (result == OrderResult.Busy) await SystemUpdates.Remove(tx, run.Id, CancellationToken.None);
+            else if (code is not null) await SystemUpdates.Finish(tx, run.Id, RunStates.Failed, code, run.Restart, 0, time.GetUtcNow(), CancellationToken.None);
             await tx.CommitAsync(CancellationToken.None);
         }
+        if (code is null) return default(None);
         return Refused(code);
     }
 }

@@ -14,6 +14,7 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) 
 {
     private UpdateDetail _detail = null!;
     private string _id = "";
+    private bool _changed;
 
     public static string Address(string id) => "/updates/" + id + "/install";
 
@@ -21,6 +22,7 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) 
     {
         _id = c.Route("id") ?? "";
         if (!_id.StartsWith("system:", StringComparison.Ordinal)) { c.Fail(Error.NotFound()); return; }
+        _changed = c.Query("changed") == "1";
         var result = await c.Run(read, new UpdateDetailQuery(_id));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _detail = result.Value;
@@ -32,8 +34,11 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) 
         if (!id.StartsWith("system:", StringComparison.Ordinal)) return PageResult.Fail(Error.NotFound());
         // a post that is not this question's own form starts nothing: it leads to the question
         if (form.Get("confirm") != "1") return PageResult.Redirect(Address(id));
-        var one = await c.Run(start, id["system:".Length..]);
-        return one.Ok ? PageResult.Redirect("/updates/" + id) : UpdatesPage.Answer(one.Error!);
+        var shown = form.Get("shown").Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+        var one = await c.Run(start, new SystemStart(id["system:".Length..], shown, form.Get("restart") == "1", form.Get("containers") == "1"));
+        if (one.Ok) return PageResult.Redirect("/updates/" + id);
+        // what waits is not what was shown: the question again, made of what waits now
+        return one.Error!.Code == "sys.changed" ? PageResult.Redirect(Address(id) + "?changed=1") : UpdatesPage.Answer(one.Error!);
     }
 
     public override void Define(PageBody page)
@@ -58,10 +63,16 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) 
             new Muted("sys.q_together"),
             new Muted(_detail.RebootExpected ? "sys.q_reboot" : "sys.q_noreboot"),
         };
-        if (SystemRunRules.TouchesContainers(host.Packages)) question.Add(new Muted("sys.q_containers"));
-        page.Title("sys.confirm_title").AddDialog(new ConfirmDialog("sys.confirm_title", [.. question], "sys.confirm_go", Address(_id), "/updates/" + _id, danger: false, icon: "upload", problem: Form.Problem)
+        var containers = SystemRunRules.TouchesContainers(host.Packages);
+        if (containers) question.Add(new Muted("sys.q_containers"));
+        page.Title("sys.confirm_title").AddDialog(new ConfirmDialog("sys.confirm_title", [.. question], "sys.confirm_go", Address(_id), "/updates/" + _id, danger: false, icon: "upload", problem: Form.Problem ?? (_changed ? StartSystemUpdate.Refused("changed") : null))
         {
-            Fields = [new HiddenField("confirm", "1")],
+            // what the question showed travels with the answer
+            Fields =
+            [
+                new HiddenField("confirm", "1"), new HiddenField("shown", string.Join(",", host.Packages.Select(SystemRunRules.Seen))),
+                new HiddenField("restart", _detail.RebootExpected ? "1" : "0"), new HiddenField("containers", containers ? "1" : "0"),
+            ],
         });
     }
 }

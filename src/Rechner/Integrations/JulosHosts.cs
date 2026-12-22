@@ -385,7 +385,8 @@ internal sealed class JulosReader : IDisposable
         switch (reply.Status)
         {
             case 200: break;
-            case 409: return OrderResult.Offline;          // no_agent, agent_offline
+            // no_agent proves nothing was sent; agent_offline may be the link breaking after the order went out
+            case 409: return reply.Code == "no_agent" ? OrderResult.Offline : OrderResult.Pending;
             case 429: return OrderResult.Busy;
             case >= 500: return OrderResult.Pending;       // agent_timeout, agent_bad_answer: the order may run
             default: return OrderResult.Refused;           // 401, 403, 404 of JulOS itself
@@ -394,7 +395,7 @@ internal sealed class JulosReader : IDisposable
         return inner switch
         {
             403 => OrderResult.NotPermitted,
-            409 => OrderResult.Busy,
+            409 or 429 => OrderResult.Busy,
             400 or 404 => OrderResult.Refused,
             _ => OrderResult.Taken,                        // 200, or a failure of the job itself: it is in the job list
         };

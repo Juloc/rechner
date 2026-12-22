@@ -72,6 +72,7 @@ public static class RechnerHost
         builder.Services.AddSingleton<Updates.UpdatesTicker>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Updates.UpdatesTicker>());
         // system packages: the open installs are followed, and every machine's package lists are refreshed daily
+        builder.Services.AddSingleton<Updates.MachineLocks>();
         builder.Services.AddSingleton<Updates.SystemUpdateFollower>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Updates.SystemUpdateFollower>());
         builder.Services.AddSingleton<Updates.ListRefresher>();

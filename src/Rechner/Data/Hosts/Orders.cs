@@ -5,13 +5,13 @@ public enum OrderResult
 {
     /// <summary>The agent took it (and may have finished it): its job list says how it ended.</summary>
     Taken,
-    /// <summary>No answer in time, or nothing came back: the order may run on the machine. Not a failure; the job list says.</summary>
+    /// <summary>No answer in time, the link broke, or nothing came back: the order may run on the machine. Not a failure; the job list says.</summary>
     Pending,
     /// <summary>The machine's permission file does not allow it.</summary>
     NotPermitted,
     /// <summary>Another writing job runs on the machine (or the door is full).</summary>
     Busy,
-    /// <summary>The agent is not connected, or the machine has none.</summary>
+    /// <summary>Not sent: the machine has no agent, or it was not connected before the order.</summary>
     Offline,
     /// <summary>Not ordered: the machine is not the person's, the connection is not allowed, or the agent does not know the order.</summary>
     Refused,

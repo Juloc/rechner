@@ -5,7 +5,7 @@ namespace Rechner.Updates;
 
 /// <summary>One row of the updates page: an app, the agents of a machine, JulOS, or (kind <c>system</c>) the system packages of a machine.</summary>
 public sealed record BoardRow(
-    string Id, string Kind, string Name, string Machine, string? From, string? To, long? SizeBytes, bool Security, bool Restart, string State, bool Startable, int Packages = 0, UpdateJob? Job = null)
+    string Id, string Kind, string Name, string Machine, string? From, string? To, long? SizeBytes, bool Security, bool Restart, string State, bool Startable, int Packages = 0, UpdateJob? Job = null, bool Broken = false)
 {
     public const string System = "system";
 }

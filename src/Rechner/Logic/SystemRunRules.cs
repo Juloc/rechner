@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Rechner.Hosts;
 
 namespace Rechner.Updates;
@@ -10,7 +12,10 @@ public readonly record struct Judgement(RunStep Step, string State = "", string 
 /// <summary>The rules of installing system packages: when it may start and what an agent's job list means for an open row. Pure.</summary>
 public static class SystemRunRules
 {
-    /// <summary>A job the agent does not list this soon after the order may still be on its way.</summary>
+    /// <summary>An order without an answer may still be on its way this long; then, when the agent is asked and does not know the job, it was not started.</summary>
+    public static readonly TimeSpan StartGrace = TimeSpan.FromSeconds(30);
+
+    /// <summary>A job the agent had and does not list this soon after the order may be a slip of the list.</summary>
     public static readonly TimeSpan Grace = TimeSpan.FromMinutes(2);
 
     /// <summary>The agent gives apt one hour: a row open this long will not be answered any more.</summary>
@@ -19,7 +24,7 @@ public static class SystemRunRules
     /// <summary>Why nothing can be installed on this machine now (a code with a text <c>err.sys.*</c>), or null.</summary>
     public static string? Why(HostUpdates h) => h.Problem switch
     {
-        HostProblem.None => h.ListsOld ? "lists_old" : h.Packages.Count == 0 ? "nothing" : h.Broken ? "broken" : null,
+        HostProblem.None => h.Broken ? "broken" : h.ListsOld ? "lists_old" : h.Packages.Count == 0 ? "nothing" : null,
         HostProblem.Offline or HostProblem.NoAgent => "offline",
         HostProblem.NotPermitted => "not_permitted",
         _ => "away",
@@ -29,6 +34,13 @@ public static class SystemRunRules
     public static bool TouchesContainers(IEnumerable<PackageUpdate> packages) =>
         packages.Any(p => p.Name.StartsWith("docker", StringComparison.Ordinal) || p.Name.StartsWith("containerd", StringComparison.Ordinal));
 
+    /// <summary>The short mark of a package and the version it becomes, as the question posts what it showed.</summary>
+    public static string Seen(PackageUpdate p) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(p.Name + "\n" + p.New)))[..12];
+
+    /// <summary>Whether the install would be another one than the question showed: a package or target version it did not show, or another word about the restart or docker. Fewer packages is not.</summary>
+    public static bool Changed(SystemStart shown, IReadOnlyList<PackageUpdate> packages, bool restart) =>
+        restart != shown.Restart || TouchesContainers(packages) != shown.Containers || packages.Any(p => !shown.Shown.Contains(Seen(p)));
+
     public static Judgement Judge(SystemRun run, HostReading<AgentJob> jobs, DateTimeOffset now)
     {
         var age = now - run.StartedAt;
@@ -36,7 +48,10 @@ public static class SystemRunRules
         // the machine or JulOS cannot be asked now (Rechner or JulOS may be restarting): wait, but not for ever
         if (jobs.Problem != HostProblem.None) return age > Longest ? tooLong : new(RunStep.Wait);
         if (jobs.Rows.FirstOrDefault(j => j.Job == run.Job) is not { } job)
+        {
+            if (!run.Confirmed) return age > StartGrace ? new(RunStep.End, RunStates.Failed, "not_started", 0, run.Total) : new(RunStep.Wait);
             return age > Grace ? new(RunStep.End, RunStates.Unknown, "lost", run.Done, run.Total) : new(RunStep.Wait);
+        }
         var total = job.Total is > 0 ? job.Total.Value : run.Total;
         var done = Math.Clamp(job.Done ?? run.Done, 0, total);
         return job.State switch

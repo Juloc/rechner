@@ -82,7 +82,19 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         return (RequestChecks.TokenField, found.Groups[1].Value);
     }
 
-    async Task<HttpResponseMessage> Confirm() => await Post(Question, _token, await FormToken(), ("confirm", "1"));
+    // the question's own form, with what it showed
+    async Task<(string, string)[]> Asked()
+    {
+        var html = await Page(Question);
+        var fields = new List<(string, string)> { ("confirm", "1") };
+        foreach (var name in new[] { "shown", "restart", "containers" })
+            if (Regex.Match(html, "name=\"" + name + "\" value=\"([^\"]*)\"") is { Success: true } found) fields.Add((name, found.Groups[1].Value));
+        return [.. fields];
+    }
+
+    async Task<HttpResponseMessage> Send((string, string)[] asked) => await Post(Question, _token, [await FormToken(), .. asked]);
+
+    async Task<HttpResponseMessage> Confirm() => await Send(await Asked());
 
     Task<List<string>> States() => _kit.ColumnAsync("select state || ' ' || coalesce(code, '-') from system_updates order by started_at");
 
@@ -141,38 +153,140 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
     [Fact]
     public async Task Two_starts_give_one_row_and_one_order()
     {
-        await Confirm();
-        var second = await Confirm();
+        var asked = await Asked();
+        await Send(asked);
+        var second = await Send(asked);
         Assert.Contains("running already", await second.Content.ReadAsStringAsync());
         Assert.Single(await States());
         Assert.Equal(1, Ordered(Install));
     }
 
-    [Theory]
-    [InlineData(403, "not_permitted")]
-    [InlineData(409, "busy")]
-    public async Task A_refusal_of_the_agent_ends_the_row(int status, string code)
+    [Fact]
+    public async Task A_refusal_of_the_agent_ends_the_row()
     {
-        _julos.SetAgent(FakeJulos.Heim, Install, status, """{"error":"x"}""");
+        _julos.SetAgent(FakeJulos.Heim, Install, 403, """{"error":"not_permitted","need":"updates"}""");
         var answer = await Confirm();
         Assert.Equal(HttpStatusCode.UnprocessableEntity, answer.StatusCode);       // the question again, with the reason
-        Assert.Equal(["failed " + code], await States());
+        Assert.Equal(["failed not_permitted"], await States());
     }
 
     [Fact]
-    public async Task An_agent_that_is_gone_ends_the_row_as_offline()
+    public async Task A_busy_agent_keeps_no_row_and_leaves_the_last_result()
     {
-        _julos.FailPath(FakeJulos.Heim, Install, 409, "agent_offline");
+        _julos.SetAgent(FakeJulos.Heim, Install, 403, """{"error":"not_permitted"}""");
+        await Confirm();
+        _julos.SetAgent(FakeJulos.Heim, Install, 409, """{"error":"busy"}""");
+        var answer = await Confirm();
+        Assert.Contains("Another job runs on this machine", await answer.Content.ReadAsStringAsync());
+        Assert.Equal(["failed not_permitted"], await States());
+    }
+
+    [Fact]
+    public async Task A_start_waits_for_no_other_writing_job_of_this_app()
+    {
+        // lists old enough for the daily refresh, not old enough to refuse a start
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson.Replace("\"count\":3", "\"count\":3,\"listsAgeSeconds\":90000"));
+        var asked = await Asked();
+        using (await _kit.App.Services.GetRequiredService<MachineLocks>().TryEnter(FakeJulos.Heim, TimeSpan.Zero, default))
+        {
+            var answer = await Send(asked);
+            Assert.Contains("Another job runs on this machine", await answer.Content.ReadAsStringAsync());
+            await _kit.App.Services.GetRequiredService<ListRefresher>().TickAsync(default);
+        }
+        Assert.Empty(_julos.Orders);
+        Assert.Empty(await States());
+    }
+
+    [Fact]
+    public async Task No_agent_proves_nothing_started_and_ends_the_row()
+    {
+        _julos.FailPath(FakeJulos.Heim, Install, 409, "no_agent");
         await Confirm();
         Assert.Equal(["failed offline"], await States());
     }
 
-    [Fact]
-    public async Task A_timeout_is_not_a_failure()
+    [Theory]
+    [InlineData(409, "agent_offline")]
+    [InlineData(504, "agent_timeout")]
+    [InlineData(502, "agent_bad_answer")]
+    public async Task Without_an_answer_the_row_stays_open_and_ends_as_not_started_when_the_agent_does_not_know_the_job(int status, string code)
     {
-        _julos.FailPath(FakeJulos.Heim, Install, 504, "agent_timeout");
-        Assert.Equal(HttpStatusCode.SeeOther, (await Confirm()).StatusCode);
+        _julos.FailPath(FakeJulos.Heim, Install, status, code);
+        var asked = await Asked();
+        Assert.Equal(HttpStatusCode.SeeOther, (await Send(asked)).StatusCode);
         Assert.Equal(["running -"], await States());
+        await Follower().TickAsync(default);
+        Assert.Equal(["running -"], await States());                    // it may still be on its way
+        await Follower(TimeSpan.FromMinutes(1)).TickAsync(default);
+        Assert.Equal(["failed not_started"], await States());
+        await Send(asked);                                              // and may be started again at once
+        Assert.Equal(2, (await States()).Count);
+        Assert.Equal(2, Ordered(Install));
+    }
+
+    [Fact]
+    public async Task Packages_left_after_a_good_job_are_named_as_held_back()
+    {
+        await Confirm();
+        var job = Assert.Single(await JobIds());
+        _julos.SetAgent(FakeJulos.Heim, Jobs, 200, FakeJulos.JobsJson(job, "done", 3, 3, """{"ok":true}"""));
+        await Follower().TickAsync(default);
+        Assert.Equal(["done ok"], await States());
+        var page = await Page(Detail);
+        Assert.Contains("3 packages were held back", page);
+        Assert.Contains("class=\"untimed\"", page);
+        var view = StepTimelineView.FromJson((await Get(Detail + "/steps")).Body);
+        Assert.All(view.Steps, s => Assert.Equal(0, s.Seconds));
+    }
+
+    [Fact]
+    public async Task Half_set_up_packages_are_never_up_to_date()
+    {
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":0,"packages":[],"broken":["openssl"]}""");
+        var list = await Page("/updates");
+        Assert.Contains("Packages are half set up", list);
+        Assert.Contains("href=\"" + Detail + "\"", list);
+        Assert.DoesNotContain("Up to date: Server", list);
+        Assert.Contains("have to be repaired", await Page(Detail));
+    }
+
+    [Theory]
+    [InlineData(RunStates.Failed)]
+    [InlineData(RunStates.Unknown)]
+    public void A_run_that_did_not_work_keeps_its_row_without_packages(string state)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var run = new SystemRun(Guid.CreateVersion7(), "a", "p", Guid.CreateVersion7(), now.AddMinutes(-9), now, [], 0, 3, state, "lost", false);
+        var row = BoardRules.SystemRow(new HostUpdates("a", "a box", HostState.On, CopyKind.Unknown, 0, 0, false, []), run, now);
+        Assert.Equal(UpdateStates.Failed, row.State);
+        Assert.Equal("broken", SystemRunRules.Why(new HostUpdates("a", "a box", HostState.On, CopyKind.Unknown, 0, 0, false, [], Broken: true)));
+    }
+
+    [Theory]
+    [InlineData("\"name\":\"curl\"", "\"name\":\"wget\"")]                       // another package
+    [InlineData("8.14.1-3", "8.14.1-4")]                                        // another version
+    [InlineData("\"name\":\"curl\"", "\"name\":\"containerd\"")]                 // docker comes in
+    [InlineData("linux-image-amd64", "less")]                                   // no restart any more
+    public async Task A_start_that_would_not_be_what_was_shown_asks_again(string from, string to)
+    {
+        var asked = await Asked();
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson.Replace(from, to));
+        var answer = await Send(asked);
+        Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
+        Assert.Equal(Question + "?changed=1", answer.Headers.Location!.OriginalString);
+        Assert.Equal(0, Ordered(Install));
+        Assert.Contains("has changed since you saw it", await Page(Question + "?changed=1"));
+        await Confirm();
+        Assert.Equal(1, Ordered(Install));
+    }
+
+    [Fact]
+    public async Task Fewer_packages_than_shown_are_installed()
+    {
+        var asked = await Asked();
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":1,"packages":[{"name":"linux-image-amd64","from":"6.12.5-1","to":"6.12.6-1"}]}""");
+        await Send(asked);
+        Assert.Equal(1, Ordered(Install));
     }
 
     [Fact]

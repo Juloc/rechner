@@ -26,7 +26,7 @@ public sealed record JobLine(string Key, string Text, string State);
 public sealed record JobStep(string Key, string State, IReadOnlyList<JobLine> Lines, long? Done, long? Total, string? Unit, DateTimeOffset? StartedAt, DateTimeOffset? EndedAt);
 
 /// <summary>A job of an update: its five steps, the outcome (null while it runs), why, and the share done (0 to 1).</summary>
-public sealed record UpdateJob(Guid Id, string ItemId, IReadOnlyList<JobStep> Steps, string? Outcome, string? Code, double Fraction);
+public sealed record UpdateJob(Guid Id, string ItemId, IReadOnlyList<JobStep> Steps, string? Outcome, string? Code, double Fraction, int Held = 0);
 
 /// <summary>What a start was answered with: the job, or the code of the refusal.</summary>
 public sealed record UpdateStart(Guid? JobId, string? Refusal)

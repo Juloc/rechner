@@ -13,6 +13,8 @@ create table system_updates (
   state       text not null default 'running' check (state in ('running', 'done', 'failed', 'unknown')),
   code        text,
   restart     boolean not null default false,
+  confirmed   boolean not null default false,   -- the agent is known to have the job (it answered, or lists it)
+  held        integer not null default 0,       -- packages still waiting after a job that ended well
   check ((state = 'running') = (ended_at is null))
 );
 create unique index system_updates_open on system_updates (host_id) where state = 'running';

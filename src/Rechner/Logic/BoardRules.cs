@@ -50,22 +50,25 @@ public static class BoardRules
     public static readonly TimeSpan ShowRunFor = TimeSpan.FromHours(24);
 
     /// <summary>
-    /// The system packages of a machine, with its newest install when that runs or ended within a day. Running while it runs; failed while it did not work and packages still wait; done when it worked and nothing waits; else ready
+    /// The system packages of a machine, with its newest install when that runs or ended within a day. Running while it runs; failed while it did not work or packages are half set up; done when it worked and nothing waits; else ready
     /// (with a button when <see cref="SystemRunRules.Why"/> allows it).
     /// </summary>
     public static BoardRow SystemRow(HostUpdates h, SystemRun? run = null, DateTimeOffset now = default)
     {
         if (run is { EndedAt: { } ended } && now - ended > ShowRunFor) run = null;
+        var broken = h.Broken && run?.State != RunStates.Running;
         var state = run?.State switch
         {
             RunStates.Running => UpdateStates.Running,
-            RunStates.Failed or RunStates.Unknown when h.Packages.Count > 0 => UpdateStates.Failed,
+            // half set up, or an install that did not work, is never up to date, with or without packages left to upgrade
+            _ when broken => UpdateStates.Failed,
+            RunStates.Failed or RunStates.Unknown => UpdateStates.Failed,
             RunStates.Done when h.Packages.Count == 0 && h.Problem == HostProblem.None => UpdateStates.Done,
             _ => UpdateStates.Ready,
         };
         var running = state == UpdateStates.Running;
         return new(SystemId(h.HostId), BoardRow.System, "", h.Name, null, null, h.Packages.Sum(p => (long)p.SizeKb) is var kb and > 0 ? kb * 1024 : null, h.Security > 0, run is null ? h.Kernel : run.Restart, state,
-            !running && SystemRunRules.Why(h) is null, running ? run!.Total : h.Packages.Count, run is null ? null : JobOf(run, now));
+            !running && SystemRunRules.Why(h) is null, running ? run!.Total : h.Packages.Count, run is null ? null : JobOf(run, now), broken);
     }
 
     /// <summary>An install as the five steps of a job, so the timeline and the list show it like every other update.</summary>
@@ -83,13 +86,13 @@ public static class BoardRules
             var half = state is UpdateStates.Running or UpdateStates.Failed;
             var read = lines[i].Select((key, n) => new JobLine(key, key, half ? n == 0 ? state : UpdateStates.Wait : state)).ToList();
             var counted = i == 2 && state != UpdateStates.Wait && run.Total > 0;
-            // only the step where it stands has a time: how long since the start
-            DateTimeOffset? from = i == Math.Min(at, 4) ? run.StartedAt : null;
-            steps.Add(new JobStep(StepKeys[i], state, read, counted ? Math.Min(run.Done, run.Total) : null, counted ? run.Total : null, counted ? "packages" : null, from, from is null ? null : run.EndedAt ?? now));
+            // no step's time is measured; the running one shows how long the install has run
+            DateTimeOffset? from = state == UpdateStates.Running ? run.StartedAt : null;
+            steps.Add(new JobStep(StepKeys[i], state, read, counted ? Math.Min(run.Done, run.Total) : null, counted ? run.Total : null, counted ? "packages" : null, from, null));
         }
         var fraction = done ? 1 : run.Total > 0 ? Math.Round(0.1 + 0.7 * Math.Min(run.Done, run.Total) / run.Total, 2) : 0.1;
         var outcome = run.State == RunStates.Running ? null : run.State;
-        return new UpdateJob(run.Id, SystemId(run.HostId), steps, outcome, run.Code, fraction);
+        return new UpdateJob(run.Id, SystemId(run.HostId), steps, outcome, run.Code, fraction, run.Held);
     }
 
     /// <summary>
@@ -112,9 +115,9 @@ public static class BoardRules
             foreach (var r in rows) placed.Add(r.Id);
             var p = packages.FirstOrDefault(x => x.HostId == h.Id);
             var run = runs?.GetValueOrDefault(h.Id);
-            // a running install keeps its row whatever the machine answers meanwhile
-            if (p is { Problem: HostProblem.None, Packages.Count: > 0 } || run is { State: RunStates.Running })
-                rows.Add(SystemRow(p ?? new HostUpdates(h.Id, h.Name, h.State, CopyKind.Unknown, 0, 0, false, []), run, now));
+            // a running or failed install, and half set up packages, keep their row whatever else the machine answers
+            var packaged = SystemRow(p ?? new HostUpdates(h.Id, h.Name, h.State, CopyKind.Unknown, 0, 0, false, []), run, now);
+            if (p is { Problem: HostProblem.None, Packages.Count: > 0 } || packaged.State is UpdateStates.Running or UpdateStates.Failed) rows.Add(packaged);
             var refused = denied?.Contains(h.Id) == true;
             var problem = p?.Problem ?? HostProblem.None;
             var old = p is { ListsOld: true, Problem: HostProblem.None };
@@ -171,6 +174,7 @@ public static class BoardRules
     /// <summary>"Download · 40 of 72 MB" while running, the reason while failed.</summary>
     public static string Now(Words w, BoardRow row)
     {
+        if (row.Broken) return w["upd.sys_broken"];
         if (row.State is UpdateStates.PutBack or UpdateStates.Failed)
             return w.With(row.State == UpdateStates.PutBack ? "upd.put_back" : row.Job?.Outcome == RunStates.Unknown ? "upd.unknown" : "upd.failed", ("reason", Code(w, row.Job?.Code)));
         if (row.Job is not { } job) return w["upd.running"];
@@ -209,10 +213,18 @@ public static class BoardRules
     private static string Result(Words w, BoardRow row, UpdateJob? job, string state) => state switch
     {
         "ready" => w[!row.Startable ? "upd.no_button" : row.Kind == UpdateStates.App ? "updres.ready_back" : "updres.ready"],
-        "done" => row.Kind == BoardRow.System ? w[row.Restart ? "updres.sys_done_restart" : "updres.sys_done"] : w.With("updres.done", ("to", row.To ?? "")),
+        "done" => row.Kind == BoardRow.System ? SystemDone(w, row.Restart, job?.Held ?? 0) : w.With("updres.done", ("to", row.To ?? "")),
         "failed" => w.With(job!.Outcome == UpdateStates.PutBack ? "upd.put_back" : job.Outcome == RunStates.Unknown ? "upd.unknown" : "upd.failed", ("reason", Code(w, job.Code))),
         _ => job is null ? w["updres.unseen"] : w.With("updres.running", ("n", (ProgressOf(job).Step + 1).ToString(System.Globalization.CultureInfo.InvariantCulture))),
     };
+
+    // done means nothing is left; what still waits is said
+    private static string SystemDone(Words w, bool restart, int held)
+    {
+        if (held == 0) return w[restart ? "updres.sys_done_restart" : "updres.sys_done"];
+        var text = w.With(held == 1 ? "updres.sys_held_one" : "updres.sys_held", ("n", held.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        return restart ? text + " \u00b7 " + w["updres.sys_restart_part"] : text;
+    }
 
     // the keys of the lines every job of a kind has, so a page shows them before a start (docs/UPDATES-DOOR.md)
     private static string[][] DefaultLines(bool agent) => agent

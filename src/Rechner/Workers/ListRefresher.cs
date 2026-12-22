@@ -9,7 +9,7 @@ namespace Rechner.Updates;
 /// Keeps every machine's package lists fresh: once an hour every online machine of every person (the union, as the sampler reads it) whose lists are older than a day, or of unknown age, is asked for a refresh, one after the other,
 /// never while an install of ours runs there. A machine that does not allow it is not asked again for a day, and the pages say so (<see cref="Denied"/>). An agent that says nothing about the age of its lists is left alone.
 /// </summary>
-public sealed class ListRefresher(IHostSource source, IUpdateSource updates, IHubPerson people, NpgsqlDataSource db, TimeProvider time, ILogger<ListRefresher> log) : BackgroundService
+public sealed class ListRefresher(IHostSource source, IUpdateSource updates, IHubPerson people, NpgsqlDataSource db, MachineLocks locks, TimeProvider time, ILogger<ListRefresher> log) : BackgroundService
 {
     public static readonly TimeSpan Every = TimeSpan.FromHours(1), DeniedFor = TimeSpan.FromHours(24), FirstAfter = TimeSpan.FromMinutes(1);
 
@@ -31,7 +31,9 @@ public sealed class ListRefresher(IHostSource source, IUpdateSource updates, IHu
             foreach (var host in (await source.Updates(person)).Where(u => online.Contains(u.HostId)))
             {
                 seen.Add(host.HostId);
-                if (Due(host) && !Denied(host.HostId) && !await Installing(host.HostId, ct)) await Refresh(person, host.HostId, ct);
+                if (!Due(host) || Denied(host.HostId)) continue;
+                using var mine = await locks.TryEnter(host.HostId, TimeSpan.Zero, ct);
+                if (mine is not null && !await Installing(host.HostId, ct)) await Refresh(person, host.HostId, ct);
             }
         }
     }

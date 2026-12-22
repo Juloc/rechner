@@ -91,3 +91,7 @@ a.rk-tile:hover { background: var(--surface-2); }
 .t-explorer td .meter-row { display: inline-flex; width: 28px; margin-right: var(--s1); vertical-align: middle; }
 .t-explorer td .spark { width: 96px; height: 22px; }
 .t-explorer td .spark .sp-area { fill: none; }
+
+/* An install of system packages measures no time per step: a finished one shows a dash (the base's timeline would write 0:00). */
+.untimed .ud-step.ok .ud-time, .untimed .ud-step.fail .ud-time { visibility: hidden; position: relative; }
+.untimed .ud-step.ok .ud-time::after, .untimed .ud-step.fail .ud-time::after { content: "\2013"; visibility: visible; position: absolute; inset-inline-end: 0; }

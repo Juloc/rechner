@@ -11,11 +11,14 @@ public static class RunStates
 
 /// <summary>
 /// One install of all system packages of a machine (the table <c>system_updates</c>). <paramref name="Id"/> without dashes is the job number at the agent. <paramref name="Sub"/> is the JulOS person it was ordered for (the follower asks as that person).
-/// <paramref name="Code"/> is a stable result code (<c>ok</c>, <c>failed</c>, <c>repair</c>, <c>lost</c>, <c>interrupted</c>, <c>timeout</c>, <c>not_permitted</c>, <c>busy</c>, <c>offline</c>, <c>refused</c>); <paramref name="Restart"/> whether the machine needs a restart
-/// (expected before the end, the agent's word after it).
+/// <paramref name="Code"/> is a stable result code (<c>ok</c>, <c>failed</c>, <c>repair</c>, <c>lost</c>, <c>interrupted</c>, <c>timeout</c>, <c>not_started</c>, <c>not_permitted</c>, <c>offline</c>, <c>refused</c>); <paramref name="Restart"/> whether the machine needs a restart
+/// (expected before the end, the agent's word after it). <paramref name="Confirmed"/>: the agent is known to have the job; <paramref name="Held"/>: packages still waiting after a job that ended well.
 /// </summary>
 public sealed record SystemRun(
-    Guid Id, string HostId, string Sub, Guid StartedBy, DateTimeOffset StartedAt, DateTimeOffset? EndedAt, IReadOnlyList<RunPackage> Packages, int Done, int Total, string State, string? Code, bool Restart)
+    Guid Id, string HostId, string Sub, Guid StartedBy, DateTimeOffset StartedAt, DateTimeOffset? EndedAt, IReadOnlyList<RunPackage> Packages, int Done, int Total, string State, string? Code, bool Restart, bool Confirmed = false, int Held = 0)
 {
     public string Job => Id.ToString("N");
 }
+
+/// <summary>What the question about an install showed and the person confirmed: the packages (<see cref="SystemRunRules.Seen"/> of each) and whether it said a restart and docker.</summary>
+public sealed record SystemStart(string HostId, IReadOnlySet<string> Shown, bool Restart, bool Containers);
