@@ -27,10 +27,10 @@ public static class SystemUpdates
     public static async ValueTask<IReadOnlyList<SystemRun>> OpenRuns(ISqlRead sql, CancellationToken ct) =>
         await sql.QueryAsync($"select {Columns} from system_updates where state = 'running' order by started_at", Map, ct);
 
-    public static Task Progress(SqlTx tx, Guid id, int done, int total, CancellationToken ct) =>
-        tx.ExecAsync("update system_updates set done = $2, total = $3 where id = $1 and state = 'running' and (done <> $2 or total <> $3)", ct, id, done, total);
+    public static async Task Progress(SqlTx tx, Guid id, int done, int total, CancellationToken ct) =>
+        await tx.ExecAsync("update system_updates set done = $2, total = $3 where id = $1 and state = 'running' and (done <> $2 or total <> $3)", ct, id, done, total);
 
     /// <summary>Ends an open row; an ended one stays as it is.</summary>
-    public static Task Finish(SqlTx tx, Guid id, string state, string code, bool restart, int done, DateTimeOffset now, CancellationToken ct) =>
-        tx.ExecAsync("update system_updates set state = $2, code = $3, restart = $4, done = $5, ended_at = $6 where id = $1 and state = 'running'", ct, id, state, code, restart, done, now.ToUniversalTime());
+    public static async Task Finish(SqlTx tx, Guid id, string state, string code, bool restart, int done, DateTimeOffset now, CancellationToken ct) =>
+        await tx.ExecAsync("update system_updates set state = $2, code = $3, restart = $4, done = $5, ended_at = $6 where id = $1 and state = 'running'", ct, id, state, code, restart, done, now.ToUniversalTime());
 }

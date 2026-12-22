@@ -38,13 +38,15 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) 
 
     public override void Define(PageBody page)
     {
-        if (_detail.Row is not { } row || !BoardRules.CanTry(row) || _detail.Host is not { } host)
+        var row = _detail.Row;
+        var host = _detail.Host;
+        if (row is null || host is null || !BoardRules.CanTry(row))
         {
             page.Back("/updates");
             page.Title("upd.system");
             if (Form.Problem is { } problem) page.Add(Notice.Danger(new ProblemText(problem)));
-            else if (_detail.Row is null) page.Add(_detail.Problem != HostProblem.None ? ProblemView.For(_detail.Problem, false) : BoardView.SourceNotice(_detail.Source));
-            else page.Add(Notice.Info(new Say("err.sys." + (row.State == UpdateStates.Running ? "running" : SystemRunRules.Why(_detail.Host!) ?? "nothing"))));
+            else if (row is null) page.Add(_detail.Problem != HostProblem.None ? ProblemView.For(_detail.Problem, false) : BoardView.SourceNotice(_detail.Source));
+            else page.Add(Notice.Info(new Say("err.sys." + (row.State == UpdateStates.Running ? "running" : (host is null ? null : SystemRunRules.Why(host)) ?? "nothing"))));
             return;
         }
         var all = _detail.Counts!;

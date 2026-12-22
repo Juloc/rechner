@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using Base.Accounts;
 using Base.Core;
 using Base.Service;
 using Base.Ui;
@@ -21,8 +22,8 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
     string _token = "";
 
     const string Row = "system:" + FakeJulos.Heim;
-    const string Page_ = "/updates/" + Row;
-    const string Question = Page_ + "/install";
+    const string Detail = "/updates/" + Row;
+    const string Question = Detail + "/install";
     const string Install = "/v1/host/updates/install", Refresh = "/v1/host/updates/refresh", Jobs = "/v1/host/jobs", Packages = "/v1/host/updates";
 
     public async ValueTask InitializeAsync()
@@ -115,7 +116,7 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         Assert.DoesNotContain("Docker is among them", question);
         var bare = await Post(Question, _token, token);
         Assert.Equal(HttpStatusCode.SeeOther, bare.StatusCode);
-        await Post(Page_, _token, token);
+        await Post(Detail, _token, token);
         Assert.Equal(0, Ordered(Install));
         Assert.Empty(await States());
 
@@ -182,9 +183,9 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         _julos.SetAgent(FakeJulos.Heim, Jobs, 200, FakeJulos.JobsJson(job, "running", 1));
         await Follower().TickAsync(default);
         Assert.Equal(["1"], await _kit.ColumnAsync("select done from system_updates"));
-        var page = await Page(Page_);
-        foreach (var words in new[] { "Set up the packages", "Restart of the machine needed", "There is no automatic way back", "data-poll=\"" + Page_ + "/steps\"" }) Assert.Contains(words, page);
-        var view = StepTimelineView.FromJson((await Get(Page_ + "/steps")).Body);
+        var page = await Page(Detail);
+        foreach (var words in new[] { "Set up the packages", "Restart of the machine needed", "There is no automatic way back", "data-poll=\"" + Detail + "/steps\"" }) Assert.Contains(words, page);
+        var view = StepTimelineView.FromJson((await Get(Detail + "/steps")).Body);
         Assert.Equal("running", view.State);
         Assert.Equal("running", view.Steps[2].State);
         Assert.Equal((1L, 3L), (view.Steps[2].Meter!.Value.Done, view.Steps[2].Meter!.Value.Total));
@@ -270,8 +271,8 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
     public async Task Without_the_right_to_update_there_is_no_button_and_a_post_is_refused()
     {
         var viewer = await _kit.AddPersonAsync("Viewer", "viewer");
-        Assert.DoesNotContain("href=\"" + Question, await Page(Page_, viewer.Token));
-        Assert.Contains("href=\"" + Question, await Page(Page_));
+        Assert.DoesNotContain("href=\"" + Question, await Page(Detail, viewer.Token));
+        Assert.Contains("href=\"" + Question, await Page(Detail));
         Assert.Equal(HttpStatusCode.Forbidden, (await Get(Question, viewer.Token)).Status);
         var token = await FormToken(viewer.Token);
         Assert.Equal(HttpStatusCode.Forbidden, (await Post(Question, viewer.Token, token, ("confirm", "1"))).StatusCode);
@@ -311,7 +312,7 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         Assert.Equal(1, Ordered(Refresh));
         Assert.True(refresher.Denied(FakeJulos.Heim));
         Assert.Contains("does not allow Rechner to refresh", await Page("/updates"));
-        Assert.Contains("does not allow Rechner to refresh", await Page(Page_));
+        Assert.Contains("does not allow Rechner to refresh", await Page(Detail));
     }
 
     [Fact]
