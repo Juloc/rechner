@@ -4,6 +4,7 @@ on:
   push:
     branches: [main, dev]
   pull_request:
+  workflow_dispatch:                         # base/tools/check-gh.sh runs the full check for a work branch
 
 permissions:
   contents: read
