@@ -175,7 +175,9 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
         page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);
         if (row.Job is not null || row.Startable) page.Add(new Card("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow())));
         if (_detail.Problem != HostProblem.None) { page.Add(ProblemView.For(_detail.Problem, true)); return; }
-        if (host.Broken && !running) page.Add(Notice.Warn("err.sys.broken"));
+        if (host.Broken && !running) page.Add(Notice.Warn(host.Unsettled ? "err.sys.checking" : "err.sys.broken"));
+        if (!running && SystemInstallPage.Blocked(_detail) is { } blocked) page.Add(blocked);
+        if (row is { Job.Outcome: RunStates.Done, Restart: true }) page.Add(new Muted("sys.old_libs"));
         page.Add(new Lists(host, _detail.RefreshDenied));
         About(page, row, Notes(_words, host, row));
         page.Add(new Table<PackageUpdate>(host.Packages, Columns, host.Broken ? "upd.sys_broken" : host.ListsOld ? "upd.none_old" : "upd.none")
@@ -185,9 +187,10 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
         });
         if (!_canUpdate) return;
         var actions = new List<IComponent>();
+        if (row.Broken && !_detail.Wait) actions.Add(new LinkButton(SystemRepairPage.Address(row.Id), "sys.repair", ButtonKind.Primary) { IconName = "upload" });
         if (BoardRules.CanTry(row))
         {
-            var go = row.State == UpdateStates.Failed ? "upd.again" : "upd.button_one";
+            var go = row.State is UpdateStates.Failed or UpdateStates.Unknown ? "upd.again" : "upd.button_one";
             actions.Add(new LinkButton(SystemInstallPage.Address(row.Id), go, ButtonKind.Primary) { IconName = "upload", Words = [("name", BoardView.DisplayName(_words, row.Kind, row.Name))] });
         }
         Actions(page, row, actions);

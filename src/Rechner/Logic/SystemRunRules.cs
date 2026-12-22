@@ -21,14 +21,56 @@ public static class SystemRunRules
     /// <summary>The agent gives apt one hour: a row open this long will not be answered any more.</summary>
     public static readonly TimeSpan Longest = TimeSpan.FromHours(6);
 
+    /// <summary>The reading gives no word of a running apt or dpkg (no lock, and an interrupted job is listed as ended): a package program counts as gone when the machine's reading has not changed for this long.</summary>
+    public static readonly TimeSpan Wait = TimeSpan.FromMinutes(10);
+
+    /// <summary>A package program may still run on the machine, so nothing new is ordered: the end of the run is not shown.</summary>
+    public static bool MayStillRun(SystemRun? run) => run is { Over: false } && (run.State == RunStates.Unknown || run.State == RunStates.Failed && run.Code == "apt_locked");
+
+    /// <summary>What of a reading moves while apt is at work: the run's packages that still wait and what is half set up.</summary>
+    public static string Fingerprint(SystemRun run, HostUpdates h) =>
+        string.Join(",", run.Packages.Select(p => h.Packages.FirstOrDefault(x => x.Name == p.Name) is { } left ? left.Name + "@" + left.Installed : null).Where(x => x is not null))
+        + "|" + (h.Broken ? "broken:" + string.Join(",", (h.BrokenNames ?? []).Order(StringComparer.Ordinal)) : "");
+
+    /// <summary>
+    /// Whether a reading made after an unknown outcome shows that the run got through: nothing half set up, and none of its packages still waits at another version than the one it was to become. A reading that cannot tell (a problem, old or cut lists)
+    /// shows nothing.
+    /// </summary>
+    public static bool Proven(SystemRun run, HostUpdates h) =>
+        h is { Problem: HostProblem.None, Broken: false, ListsOld: false, Truncated: false }
+        && run.Packages.All(p => h.Packages.FirstOrDefault(x => x.Name == p.Name) is not { } left || left.Installed == p.To);
+
     /// <summary>Why nothing can be installed on this machine now (a code with a text <c>err.sys.*</c>), or null.</summary>
     public static string? Why(HostUpdates h) => h.Problem switch
     {
-        HostProblem.None => h.Broken ? "broken" : h.ListsOld ? "lists_old" : h.Packages.Count == 0 ? "nothing" : null,
+        HostProblem.None => h.Broken ? h.Unsettled ? "checking" : "broken" : h.ListsOld ? "lists_old" : h.Packages.Count == 0 ? "nothing" : h.Removals > 0 ? "removals" : !Goes(h).Any() ? "all_kept" : Space(h),
         HostProblem.Offline or HostProblem.NoAgent => "offline",
         HostProblem.NotPermitted => "not_permitted",
         _ => "away",
     };
+
+    /// <summary>Why nothing can be repaired on this machine now, or null when packages are half set up.</summary>
+    public static string? WhyNotRepair(HostUpdates h) => h.Problem switch
+    {
+        HostProblem.None => !h.Broken ? "not_broken" : h.Unsettled ? "checking" : null,
+        HostProblem.Offline or HostProblem.NoAgent => "offline",
+        HostProblem.NotPermitted => "not_permitted",
+        _ => "away",
+    };
+
+    /// <summary>Free bytes an install needs on <c>/</c> at least (more when the download is large) and on <c>/boot</c> when a kernel goes in.</summary>
+    public const long RootNeeds = 1_000_000_000, BootNeeds = 150_000_000;
+
+    /// <summary>Too little free space, where a reading says how much there is; what is not known refuses nothing.</summary>
+    private static string? Space(HostUpdates h)
+    {
+        var download = Goes(h).Sum(p => (long)p.SizeKb) * 1024;
+        if (h.RootFree is { } root && root < Math.Max(RootNeeds, 2 * download)) return "space";
+        return h.BootFree is { } boot && boot < BootNeeds && Goes(h).Any(p => p.Kernel) ? "space_boot" : null;
+    }
+
+    /// <summary>What an install of all puts in: everything but what the run holds back.</summary>
+    public static IEnumerable<PackageUpdate> Goes(HostUpdates h) => h.Packages.Where(p => !p.Kept);
 
     /// <summary>A docker or containerd package among them: their services restart, so what runs in containers is away for a moment.</summary>
     public static bool TouchesContainers(IEnumerable<PackageUpdate> packages) =>
@@ -56,9 +98,15 @@ public static class SystemRunRules
         var done = Math.Clamp(job.Done ?? run.Done, 0, total);
         return job.State switch
         {
+            // the agent gave up waiting for its helper: apt may go on
+            "failed" when job.Error is "timeout" or "helper_closed" => new(RunStep.End, RunStates.Unknown, "interrupted", done, total),
             "running" => age > Longest ? tooLong : new(RunStep.Progress, Done: done, Total: total),
             "done" => new(RunStep.ReadAgain, Done: total, Total: total, Restart: job.RebootRequired),
-            "failed" => new(RunStep.End, RunStates.Failed, job.NeedsRepair ? "repair" : job.Error == "not_permitted" ? "not_permitted" : "failed", done, total, job.RebootRequired),
+            // the lock was held before anything was set up: nothing was changed, and another package program runs
+            "failed" when job.Error == "apt_locked" && done == 0 => new(RunStep.End, RunStates.Failed, "apt_locked", done, total),
+            // half set up packages may be another apt at work: the verdict waits until the machine is quiet
+            "failed" when job.NeedsRepair => new(RunStep.End, RunStates.Unknown, "checking", done, total),
+            "failed" => new(RunStep.End, RunStates.Failed, job.Error == "not_permitted" ? "not_permitted" : "failed", done, total, job.RebootRequired),
             "interrupted" => new(RunStep.End, RunStates.Unknown, "interrupted", done, total),
             _ => age > Longest ? tooLong : new(RunStep.Wait),
         };

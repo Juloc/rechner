@@ -88,7 +88,9 @@ public sealed record MachineService(string Name, ServiceState State, bool? OnBoo
 
 public enum PackageKind { Normal, Security, Kernel }
 
-public sealed record PackageUpdate(string Name, string Installed, string New, PackageKind Kind, int SizeKb, string Source);
+/// <param name="Kernel">It is a kernel; a kernel that closes a security hole has <see cref="PackageKind.Security"/> and this.</param>
+/// <param name="Kept">The run holds it back: it does not go in.</param>
+public sealed record PackageUpdate(string Name, string Installed, string New, PackageKind Kind, int SizeKb, string Source, bool Kernel = false, bool Kept = false);
 
 /// <summary>How a copy before an update is made on a machine: a snapshot of the file system, none possible (the list of packages is saved instead), or not known (the machine is off).</summary>
 public enum CopyKind { Btrfs, Zfs, ListOnly, Unknown }
@@ -97,9 +99,16 @@ public enum CopyKind { Btrfs, Zfs, ListOnly, Unknown }
 /// <param name="ListsOld">The lists are older than <see cref="HostUpdates.OldAfter"/> (or the agent cannot say when): no packages then does not mean up to date.</param>
 /// <param name="ListsTold">The agent says something about the age of its lists at all (an older one does not).</param>
 /// <param name="ListsAge">How old the lists were when they were read; null when the agent cannot say.</param>
+/// <param name="Removals">How many packages the run would remove; 0 on a machine known not to be Proxmox (its run removes nothing). The agent gives a count, no names.</param>
+/// <param name="RootFree">Free bytes on <c>/</c>; null when no reading says.</param>
+/// <param name="BootFree">Free bytes on <c>/boot</c> when it is a disk of its own; else null.</param>
+/// <param name="BrokenNames">The half set up packages, as far as the agent names them.</param>
+/// <param name="Truncated">The agent cut its package list: what it leaves out proves nothing.</param>
+/// <param name="Unsettled">Half set up, but not yet quiet long enough to say so: a package program may be at work.</param>
 /// <param name="Broken">Packages are half set up (an install that stopped): nothing more is installed until they are repaired.</param>
 public sealed record HostUpdates(string HostId, string Name, HostState State, CopyKind Copy, int Open, int Security, bool Kernel, IReadOnlyList<PackageUpdate> Packages, HostProblem Problem = HostProblem.None,
-    DateTimeOffset? ListsCheckedAt = null, bool ListsOld = false, bool ListsTold = false, TimeSpan? ListsAge = null, bool Broken = false)
+    DateTimeOffset? ListsCheckedAt = null, bool ListsOld = false, bool ListsTold = false, TimeSpan? ListsAge = null, bool Broken = false, int Removals = 0, long? RootFree = null, long? BootFree = null,
+    IReadOnlyList<string>? BrokenNames = null, bool Truncated = false, bool Unsettled = false)
 {
     public static readonly TimeSpan OldAfter = TimeSpan.FromDays(2);
     /// <summary>Older lists (or of unknown age) are refreshed by the daily refresh.</summary>

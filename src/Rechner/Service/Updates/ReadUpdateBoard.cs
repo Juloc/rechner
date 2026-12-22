@@ -6,7 +6,7 @@ namespace Rechner.Updates;
 
 /// <summary>Everything the updates page shows: every waiting update grouped by machine, and the machines with none. The machines and their packages from the host source, apps, agents and JulOS from the update source; the running ones with their job.</summary>
 [NoTool("the updates page's list; no tool in V1")]
-public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IHubPerson people, UpdatesTicker ticker, ListRefresher refresher, WaitingCounts counts, TimeProvider time) : Service<None, UpdateBoard>
+public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IHubPerson people, UpdatesTicker ticker, ListRefresher refresher, WaitingCounts counts, BrokenWatch watch, TimeProvider time) : Service<None, UpdateBoard>
 {
     private const int MaxJobs = 20;
 
@@ -22,6 +22,7 @@ public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IH
         var jobs = await Jobs(person, list.Items, c.Ct);
         string[] ids = [.. read.Rows.Select(h => h.Id)];
         var runs = await SystemUpdates.Latest(c.Sql, ids, c.Ct);
+        packages = [.. packages.Select(p => watch.Apply(p, runs.GetValueOrDefault(p.HostId), time.GetUtcNow()))];
         var denied = ids.Where(refresher.Denied).ToHashSet(StringComparer.Ordinal);
         var (groups, quiet) = BoardRules.Group(read.Rows, packages, list.Items, jobs, runs, denied, time.GetUtcNow());
         var history = BoardRules.History(list.Items, jobs, await SystemUpdates.Done(c.Sql, ids, BoardRules.MaxHistory, c.Ct), read.Rows);

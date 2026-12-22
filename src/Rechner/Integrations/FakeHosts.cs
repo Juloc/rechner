@@ -266,6 +266,9 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
         return OrderResult.Taken;
     }
 
+    // the made-up machines are never half set up: there is nothing to repair
+    public ValueTask<OrderResult> Repair(string? person, string hostId, string jobId, CancellationToken ct) => new(OrderResult.Refused);
+
     private int Elapsed(DateTimeOffset at) => (int)Math.Max(0, (time.GetUtcNow() - at).TotalSeconds);
 
     public ValueTask<HostReading<AgentJob>> Jobs(string? person, string hostId, CancellationToken ct)

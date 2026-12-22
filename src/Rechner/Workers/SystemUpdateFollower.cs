@@ -12,6 +12,10 @@ public sealed class SystemUpdateFollower(IHostSource source, NpgsqlDataSource db
 {
     public static readonly TimeSpan Every = TimeSpan.FromSeconds(3);
 
+    /// <summary>How often a machine whose last run a later reading may still change is read again.</summary>
+    public static readonly TimeSpan ProveEvery = TimeSpan.FromMinutes(1);
+
+    private readonly Dictionary<Guid, DateTimeOffset> _proved = [];
     private bool _failing;
 
     public async Task TickAsync(CancellationToken ct)
@@ -19,6 +23,49 @@ public sealed class SystemUpdateFollower(IHostSource source, NpgsqlDataSource db
         IReadOnlyList<SystemRun> open;
         await using (var tx = await SqlTx.BeginAsync(db, ct)) open = await SystemUpdates.OpenRuns(tx, ct);
         foreach (var run in open) await Follow(run, ct);
+        IReadOnlyList<SystemRun> unknown;
+        var now = time.GetUtcNow();
+        await using (var tx = await SqlTx.BeginAsync(db, ct)) unknown = await SystemUpdates.Unsettled(tx, now - BoardRules.ShowRunFor, ct);
+        foreach (var run in unknown)
+        {
+            if (_proved.TryGetValue(run.Id, out var last) && now - last < ProveEvery) continue;
+            _proved[run.Id] = now;
+            await Prove(run, ct);
+        }
+    }
+
+    // What a fresh reading says about a run whose end is open: done when it shows that; over when the machine has been quiet long enough, and only then half set up packages mean a repair; a repair verdict the reading disproves is taken back.
+    private async Task Prove(SystemRun run, CancellationToken ct)
+    {
+        var person = run.Sub.Length == 0 ? null : run.Sub;
+        if (await source.ReadPackages(person, run.HostId) is not { Problem: HostProblem.None } host) return;
+        var now = time.GetUtcNow();
+        if (SystemRunRules.Proven(run, host))
+        {
+            var restart = (await source.Hosts(person)).Rows.FirstOrDefault(h => h.Id == run.HostId)?.NeedsReboot == true;
+            await using var done = await SqlTx.BeginAsync(db, ct);
+            await SystemUpdates.Resolve(done, run.Id, restart, run.IsRepair ? 0 : host.Packages.Count, ct);
+            await done.CommitAsync(ct);
+            counts.Clear();
+            return;
+        }
+        var (state, code, over) = (run.State, run.Code ?? "", run.Over);
+        var seen = SystemRunRules.Fingerprint(run, host);
+        var since = run.Seen == seen && run.SeenAt is { } at ? at : now;
+        if (state == RunStates.Failed && code == "repair")
+        {
+            if (!host.Broken) code = "failed";
+        }
+        else if (!over && now - since >= SystemRunRules.Wait && now - run.EndedAt >= SystemRunRules.Wait)
+        {
+            over = true;
+            if (host.Broken) (state, code) = (RunStates.Failed, "repair");
+            else if (code == "checking") (state, code) = (RunStates.Failed, "failed");
+        }
+        await using var tx = await SqlTx.BeginAsync(db, ct);
+        await SystemUpdates.Observe(tx, run.Id, state, code, seen, since, over, ct);
+        await tx.CommitAsync(ct);
+        if (over != run.Over) counts.Clear();
     }
 
     private async Task Follow(SystemRun run, CancellationToken ct)
@@ -30,9 +77,9 @@ public sealed class SystemUpdateFollower(IHostSource source, NpgsqlDataSource db
         if (judged.Step == RunStep.ReadAgain)
         {
             var host = await source.ReadPackages(person, run.HostId);
-            held = host is { Problem: HostProblem.None } ? host.Packages.Count : 0;
+            held = host is { Problem: HostProblem.None } && !run.IsRepair ? host.Packages.Count : 0;
             if (host is { Problem: HostProblem.None })
-                judged = host.Broken ? judged with { Step = RunStep.End, State = RunStates.Failed, Code = "repair" } : judged with { Step = RunStep.End, State = RunStates.Done, Code = "ok" };
+                judged = host.Broken ? judged with { Step = RunStep.End, State = RunStates.Unknown, Code = "checking" } : judged with { Step = RunStep.End, State = RunStates.Done, Code = "ok" };
             else if (time.GetUtcNow() - run.StartedAt > SystemRunRules.Longest) judged = judged with { Step = RunStep.End, State = RunStates.Unknown, Code = "timeout" };
             else judged = judged with { Step = RunStep.Progress };
         }

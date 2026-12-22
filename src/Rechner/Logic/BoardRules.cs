@@ -36,7 +36,7 @@ public static class BoardRules
     public static bool CanStart(BoardRow r) => r.Startable && r.State == UpdateStates.Ready;
 
     /// <summary>The same on the detail page, where a put back or failed update can be tried again.</summary>
-    public static bool CanTry(BoardRow r) => r.Startable && r.State is UpdateStates.Ready or UpdateStates.PutBack or UpdateStates.Failed;
+    public static bool CanTry(BoardRow r) => r.Startable && r.State is UpdateStates.Ready or UpdateStates.PutBack or UpdateStates.Failed or UpdateStates.Unknown;
 
     /// <summary>The order of "Update all": every one that may start now, JulOS itself last (it restarts the centre the others go through).</summary>
     public static IReadOnlyList<UpdateItem> StartOrder(IReadOnlyList<UpdateItem> items) =>
@@ -107,20 +107,24 @@ public static class BoardRules
     /// </summary>
     public static BoardRow SystemRow(HostUpdates h, SystemRun? run = null, DateTimeOffset now = default, string os = "")
     {
-        if (run is { EndedAt: { } ended } && now - ended > ShowRunFor) run = null;
-        var broken = h.Broken && run?.State != RunStates.Running;
+        if (run is { EndedAt: { } ended } && now - ended > ShowRunFor && !SystemRunRules.MayStillRun(run)) run = null;
+        var broken = h.Broken && !h.Unsettled && run?.State != RunStates.Running && !SystemRunRules.MayStillRun(run);
         var state = run?.State switch
         {
             RunStates.Running => UpdateStates.Running,
+            // how it ended cannot be told: neither failed nor done
+            RunStates.Unknown => UpdateStates.Unknown,
             // half set up, or an install that did not work, is never up to date, with or without packages left to upgrade
             _ when broken => UpdateStates.Failed,
-            RunStates.Failed or RunStates.Unknown => UpdateStates.Failed,
+            // half set up, but maybe only for now: neither said to need a repair nor to be up to date
+            _ when h.Broken && h.Unsettled && run?.State != RunStates.Running => UpdateStates.Unknown,
+            RunStates.Failed => UpdateStates.Failed,
             RunStates.Done when h.Packages.Count == 0 && h.Problem == HostProblem.None => UpdateStates.Done,
             _ => UpdateStates.Ready,
         };
         var running = state == UpdateStates.Running;
         return new(SystemId(h.HostId), BoardRow.System, OsName(os), h.Name, null, null, h.Packages.Sum(p => (long)p.SizeKb) is var kb and > 0 ? kb * 1024 : null, h.Security > 0 || (running || state == UpdateStates.Done) && run!.Packages.Any(p => p.Security), run is null ? h.Kernel : run.Restart, state,
-            !running && SystemRunRules.Why(h) is null, running || state == UpdateStates.Done ? run!.Total : h.Packages.Count, run is null ? null : JobOf(run, now), broken);
+            !running && !SystemRunRules.MayStillRun(run) && SystemRunRules.Why(h) is null, (running || state == UpdateStates.Done) && !run!.IsRepair ? run.Total : h.Packages.Count, run is null ? null : JobOf(run, now), broken);
     }
 
     /// <summary>An install as the five steps of a job, so the timeline and the list show it like every other update.</summary>
@@ -128,9 +132,9 @@ public static class BoardRules
     {
         var done = run.State == RunStates.Done;
         // the agent counts the packages it sets up: none yet is the download, all of them is the services after it
-        var at = done ? 5 : run.Done <= 0 ? 1 : run.Done < run.Total ? 2 : run.State == RunStates.Running ? 3 : 4;
-        var here = run.State == RunStates.Running ? UpdateStates.Running : UpdateStates.Failed;
-        var lines = SystemLines(run.Restart);
+        var at = done ? 5 : run.IsRepair ? 2 : run.Done <= 0 ? 1 : run.Done < run.Total ? 2 : run.State == RunStates.Running ? 3 : 4;
+        var here = run.State == RunStates.Running ? UpdateStates.Running : run.State == RunStates.Unknown ? UpdateStates.Wait : UpdateStates.Failed;
+        var lines = run.IsRepair ? RepairLines(run.Restart) : SystemLines(run.Restart);
         var steps = new List<JobStep>(5);
         for (var i = 0; i < 5; i++)
         {
@@ -138,7 +142,7 @@ public static class BoardRules
             var half = state is UpdateStates.Running or UpdateStates.Failed;
             // the restart of the machine is the person's to do: its line stays open, also when the install is done
             var read = lines[i].Select((key, n) => new JobLine(key, key, key == "sys_reboot" ? UpdateStates.Wait : half ? n == 0 ? state : UpdateStates.Wait : state)).ToList();
-            var counted = i == 2 && run.Total > 0;      // from the start, so the step never changes its size
+            var counted = i == 2 && run.Total > 0 && run.State != RunStates.Unknown;      // from the start, so the step never changes its size
             // no step's time is measured; the running one shows how long the install has run
             DateTimeOffset? from = state == UpdateStates.Running ? run.StartedAt : null;
             steps.Add(new JobStep(StepKeys[i], state, read, counted ? state == UpdateStates.Wait ? 0 : Math.Min(run.Done, run.Total) : null, counted ? run.Total : null, counted ? "packages" : null, from, null));
@@ -173,7 +177,7 @@ public static class BoardRules
             var run = runs?.GetValueOrDefault(h.Id);
             // a running or failed install, and half set up packages, keep their row whatever else the machine answers
             var packaged = SystemRow(p ?? new HostUpdates(h.Id, h.Name, h.State, CopyKind.Unknown, 0, 0, false, []), run, now, h.Os);
-            if (p is { Problem: HostProblem.None, Packages.Count: > 0 } || packaged.State is UpdateStates.Running or UpdateStates.Failed) rows.Add(packaged);
+            if (p is { Problem: HostProblem.None, Packages.Count: > 0 } || packaged.State is UpdateStates.Running or UpdateStates.Failed or UpdateStates.Unknown) rows.Add(packaged);
             foreach (var r in open.Where(i => i.Kind == UpdateStates.Agent && i.MachineId == h.Id).Select(Of)) { rows.Add(r); placed.Add(r.Id); }
             var refused = denied?.Contains(h.Id) == true;
             var problem = p?.Problem ?? HostProblem.None;
@@ -194,6 +198,7 @@ public static class BoardRules
         UpdateStates.Done => "done",
         UpdateStates.PutBack => "put_back",
         UpdateStates.Failed => "failed",
+        UpdateStates.Unknown => "unknown",
         _ => r.Startable ? "ready" : "waits",
     };
 
@@ -224,10 +229,12 @@ public static class BoardRules
         var restart = waiting.Count(r => r.Restart);
         if (running.Count > 0)
         {
-            var run = rows.Count(r => r.State != UpdateStates.Ready);
-            var share = rows.Count(r => r.State is UpdateStates.Done or UpdateStates.PutBack or UpdateStates.Failed) + running.Sum(r => r.Job?.Fraction ?? 0);
+            var run = rows.Count(r => r.State != UpdateStates.Ready);      // an unknown one has ended
+            var share = rows.Count(r => r.State is UpdateStates.Done or UpdateStates.PutBack or UpdateStates.Failed or UpdateStates.Unknown) + running.Sum(r => r.Job?.Fraction ?? 0);
             return new Hero(UpdateHeroState.Running, waiting.Count, (int)Math.Round(100 * share / run, MidpointRounding.AwayFromZero), security, restart, running[0]);
         }
+        // nobody can say that all is done while the end of a run is unknown
+        if (waiting.Count == 0 && failed.Count == 0 && rows.Any(r => r.State == UpdateStates.Unknown)) return null;
         if (ready.Count > 0) return new Hero(UpdateHeroState.Ready, ready.Count, 0, security, restart, null);
         if (failed.Count > 0) return new Hero(UpdateHeroState.Failed, failed.Count, 0, 0, 0, null);
         return board.Source == UpdateProblem.None && !board.Quiet.Any(q => q.ListsOld) ? new Hero(UpdateHeroState.Done, 0, 0, 0, 0, null) : null;
@@ -242,6 +249,8 @@ public static class BoardRules
     public static string Now(Words w, BoardRow row)
     {
         if (row.Broken) return w["upd.sys_broken"];
+        if (row.State == UpdateStates.Unknown && row.Job is null) return w["upd.sys_checking"];
+        if (row.State == UpdateStates.Unknown) return w.With("upd.unknown", ("reason", Code(w, row.Job?.Code)));
         if (row.State is UpdateStates.PutBack or UpdateStates.Failed)
             return w.With(row.State == UpdateStates.PutBack ? "upd.put_back" : row.Job?.Outcome == RunStates.Unknown ? "upd.unknown" : "upd.failed", ("reason", Code(w, row.Job?.Code)));
         if (row.Job is not { } job) return w["upd.running"];
@@ -259,7 +268,7 @@ public static class BoardRules
     public static StepTimelineView Timeline(BoardRow row, UpdateJob? job, Words w, DateTimeOffset now)
     {
         var agent = row.Kind == UpdateStates.Agent;
-        var kind = agent ? "agent" : row.Kind == BoardRow.System ? "system" : "app";
+        var kind = agent ? "agent" : row.Kind != BoardRow.System ? "app" : IsRepair(job) ? "repair" : "system";
         var steps = new List<TimelineStep>();
         for (var i = 0; i < StepKeys.Length; i++)
         {
@@ -276,8 +285,8 @@ public static class BoardRules
             // an install of system packages measures no time per step: only the running one has one, how long the install has run
             steps.Add(new TimelineStep(key, s?.State ?? UpdateStates.Wait, what, lines, seconds, meter) { Untimed = row.Kind == BoardRow.System && s?.State is UpdateStates.Done or UpdateStates.Failed });
         }
-        var state = job is null ? row.State == UpdateStates.Running ? "running" : "ready" : job.Outcome is null ? "running" : job.Outcome == UpdateStates.Done ? "done" : "failed";
-        return new StepTimelineView(state, steps, Result(w, row, job, state));
+        var state = job is null ? row.State == UpdateStates.Running ? "running" : "ready" : job.Outcome == RunStates.Unknown ? "ready" : job.Outcome is null ? "running" : job.Outcome == UpdateStates.Done ? "done" : "failed";
+        return new StepTimelineView(state, steps, job?.Outcome == RunStates.Unknown ? w.With("upd.unknown", ("reason", Code(w, job.Code))) : Result(w, row, job, state));
     }
 
     // the download before it starts: nothing of its size yet
@@ -306,7 +315,7 @@ public static class BoardRules
     private static string Result(Words w, BoardRow row, UpdateJob? job, string state) => state switch
     {
         "ready" => Ready(w, row),
-        "done" => row.Kind == BoardRow.System ? SystemDone(w, row.Restart, job?.Held ?? 0) : w.With("updres.done", ("to", row.To ?? "")),
+        "done" => IsRepair(job) ? w[row.Restart ? "updres.rep_done_restart" : "updres.rep_done"] : row.Kind == BoardRow.System ? SystemDone(w, row.Restart, job?.Held ?? 0) : w.With("updres.done", ("to", row.To ?? "")),
         "failed" => w.With(job!.Outcome == UpdateStates.PutBack ? "upd.put_back" : job.Outcome == RunStates.Unknown ? "upd.unknown" : "upd.failed", ("reason", Code(w, job.Code))),
         _ => job is null ? w["updres.unseen"] : w.With("updres.running", ("n", (ProgressOf(job).Step + 1).ToString(System.Globalization.CultureInfo.InvariantCulture))),
     };
@@ -326,6 +335,10 @@ public static class BoardRules
         BoardRow.System => SystemLines(row.Restart),
         _ => [["keep", "data"], ["catalog", "image"], ["save", "check"], ["start", "healthy"], ["address", "version"]],
     };
+
+    private static bool IsRepair(UpdateJob? job) => job?.Steps[0].Lines is [{ Key: "rep_order" }, ..];
+
+    private static string[][] RepairLines(bool restart) => [["rep_order"], ["rep_fetch"], ["rep_setup"], ["sys_services", restart ? "sys_reboot" : "sys_noreboot"], ["sys_end", "sys_read"]];
 
     private static string[][] SystemLines(bool restart) => [["sys_versions"], ["sys_fetch"], ["sys_setup"], ["sys_services", restart ? "sys_reboot" : "sys_noreboot"], ["sys_end", "sys_read"]];
 }

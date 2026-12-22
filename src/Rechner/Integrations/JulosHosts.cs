@@ -71,10 +71,16 @@ public sealed class JulosHosts : IHostSource, IDisposable
         return result;
     }
 
-    public async ValueTask<OrderResult> InstallAll(string? person, string hostId, string jobId, CancellationToken ct)
+    public ValueTask<OrderResult> InstallAll(string? person, string hostId, string jobId, CancellationToken ct) =>
+        Writing(person, hostId, "/v1/host/updates/install", new { job = jobId, all = true }, ct);
+
+    public ValueTask<OrderResult> Repair(string? person, string hostId, string jobId, CancellationToken ct) =>
+        Writing(person, hostId, "/v1/host/updates/repair", new { job = jobId }, ct);
+
+    private async ValueTask<OrderResult> Writing(string? person, string hostId, string path, object body, CancellationToken ct)
     {
         // a short wait: the agent goes on by itself, and a quick refusal (not allowed, busy) still comes back
-        var result = await Reader(person).Order(hostId, "/v1/host/updates/install", new { job = jobId, all = true }, InstallSeconds, ct);
+        var result = await Reader(person).Order(hostId, path, body, InstallSeconds, ct);
         if (result is OrderResult.Taken or OrderResult.Pending) Forget(hostId);
         return result;
     }
@@ -431,7 +437,7 @@ internal sealed class JulosReader : IDisposable
         {
             if (m.Problem != HostProblem.None || door is null || sub is null) { result.Add(new(m.Door.Id, m.Door.Name, HostState.Down, CopyKind.Unknown, 0, 0, false, [], m.Problem)); continue; }
             if (Stale(m.Door.Id)) await RefreshUpdates(door, sub, m, default);
-            lock (_state) result.Add(_updates.TryGetValue(m.Door.Id, out var u) ? u.Updates with { State = m.Summary.State, Name = m.Door.Name } : new(m.Door.Id, m.Door.Name, m.Summary.State, CopyKind.Unknown, 0, 0, false, [], HostProblem.Unreadable));
+            lock (_state) result.Add(_updates.TryGetValue(m.Door.Id, out var u) ? u.Updates with { State = m.Summary.State, Name = m.Door.Name, RootFree = AgentMap.Free(m.Sys, "/"), BootFree = AgentMap.Free(m.Sys, "/boot") } : new(m.Door.Id, m.Door.Name, m.Summary.State, CopyKind.Unknown, 0, 0, false, [], HostProblem.Unreadable));
         }
         _updatesOpen = result.Count(u => u.Open > 0);
         return result;

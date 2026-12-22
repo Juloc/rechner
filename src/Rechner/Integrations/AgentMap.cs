@@ -198,16 +198,28 @@ public static class AgentMap
     /// <summary>The copy a machine can make before an update, from the file system of its root: a snapshot on btrfs or zfs, else only the list of packages is saved; unknown without a reading.</summary>
     public static CopyKind CopyOf(AgentSys? sys) => sys?.Root?.Fs switch { null => CopyKind.Unknown, "btrfs" => CopyKind.Btrfs, "zfs" => CopyKind.Zfs, _ => CopyKind.ListOnly };
 
+    public static long? Free(AgentSys? sys, string mount) => sys?.Disks.FirstOrDefault(d => d.Mount == mount)?.FreeBytes;
+
+    private static HashSet<string> Names(JsonElement body, string name) =>
+        Items(body, name).Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToHashSet(StringComparer.Ordinal);
+
     /// <summary><c>GET /v1/host/updates</c>. The agent names neither the size nor the source of a package: 0 and empty (the page shows a dash).</summary>
     public static HostUpdates Updates(DoorHost host, HostState state, AgentSys? sys, JsonElement body)
     {
         var packages = new List<PackageUpdate>();
+        // `upgrade` holds back what needs a new package and never installs one; a Proxmox machine runs `dist-upgrade`, which keeps only what is on hold
+        var proxmox = Bool(body, "proxmox");
+        var back = Names(body, "keptBack");
+        // the agent's count is of `dist-upgrade`; `upgrade`, which a machine known not to be Proxmox runs, removes nothing: what would need a removal is held back
+        var plain = Prop(body, "proxmox", out var px) && px.ValueKind == JsonValueKind.False;
+        if (proxmox) back.IntersectWith(Names(body, "held"));
         foreach (var p in Items(body, "packages"))
         {
             var name = Str(p, "name");
             if (name.Length == 0) continue;
             var security = Prop(p, "security", out var s) && s.ValueKind == JsonValueKind.True;
-            packages.Add(new(name, Str(p, "from"), Str(p, "to"), security ? PackageKind.Security : IsKernel(name) ? PackageKind.Kernel : PackageKind.Normal, 0, ""));
+            packages.Add(new(name, Str(p, "from"), Str(p, "to"), security ? PackageKind.Security : IsKernel(name) ? PackageKind.Kernel : PackageKind.Normal, 0, "", IsKernel(name),
+                back.Contains(name) || (!proxmox && Bool(p, "new"))));
         }
         var sec = packages.Count(p => p.Kind == PackageKind.Security);
         // an agent that says nothing about its lists tells no age (older agents); one that says null cannot tell when they were read
@@ -215,6 +227,8 @@ public static class AgentMap
         TimeSpan? listsAge = told && age.ValueKind == JsonValueKind.Number && age.TryGetInt64(out var seconds) ? TimeSpan.FromSeconds(Math.Clamp(seconds, 0, 3_000_000_000)) : null;
         var old = told && (listsAge is null || listsAge > HostUpdates.OldAfter);
         DateTimeOffset? checkedAt = Prop(body, "listsCheckedAt", out var at) && at.ValueKind == JsonValueKind.Number && at.TryGetInt64(out var unix) && unix is > 0 and < 253_402_000_000 ? DateTimeOffset.FromUnixTimeSeconds(unix) : null;
-        return new(host.Id, host.Name, state, CopyOf(sys), packages.Count, sec, packages.Any(p => p.Kind == PackageKind.Kernel) || sys?.NewKernel is { Length: > 0 }, packages, ListsCheckedAt: checkedAt, ListsOld: old, ListsTold: told, ListsAge: listsAge, Broken: Items(body, "broken").Any());
+        return new(host.Id, host.Name, state, CopyOf(sys), packages.Count, sec, packages.Any(p => p.Kernel && !p.Kept) || sys?.NewKernel is { Length: > 0 }, packages, ListsCheckedAt: checkedAt, ListsOld: old, ListsTold: told, ListsAge: listsAge, Broken: Items(body, "broken").Any(), Removals: plain ? 0 : (int)Math.Clamp(Num(body, "removals"), 0, 100_000),
+            RootFree: Free(sys, "/"), BootFree: Free(sys, "/boot"),
+            BrokenNames: Items(body, "broken").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList(), Truncated: Bool(body, "truncated"));
     }
 }
