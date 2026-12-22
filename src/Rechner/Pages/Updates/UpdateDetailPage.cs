@@ -40,7 +40,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
         }
         if (id.StartsWith("system:", StringComparison.Ordinal))
             return c.Allows(RechnerPermissions.Update) ? PageResult.Redirect(SystemInstallPage.Address(id)) : PageResult.Fail(Error.Forbidden());
-        var one = await c.Run(start, id);
+        var one = await c.Run(start, new UpdateOrder(id, form.Get("skipped") == "1"));
         return one.Ok ? PageResult.Redirect("/updates/" + id) : UpdatesPage.Answer(one.Error!);
     }
 

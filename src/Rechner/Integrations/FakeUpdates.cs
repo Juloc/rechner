@@ -10,6 +10,7 @@ public sealed class FakeUpdates(TimeProvider time) : IUpdateSource
 {
     public const int Seconds = 20, StepSeconds = Seconds / 5;
     public const string PutBackId = "app:jularr";
+    public const string SkippedId = "app:photos", SkippedVersion = "1.4.0";
     private const int FailsAt = 3;       // restart
 
     private sealed record Started(Guid Job, DateTimeOffset At);
@@ -23,17 +24,39 @@ public sealed class FakeUpdates(TimeProvider time) : IUpdateSource
         new(id, UpdateStates.App, null, "JulOS", name, from, to, security, true, size, UpdateStates.Ready, true, null, notes, 120);
 
     private static UpdateItem Agent(string host, string machine) =>
-        new("agent:" + host, UpdateStates.Agent, host, machine, "JulOS agent", "0.14.2", "0.15.0", false, true, 48_000, UpdateStates.Ready, true, null, ["Wake-on-LAN", "Prozesse beenden und Priorität ändern"], 30);
+        new("agent:" + host, UpdateStates.Agent, host, machine, "JulOS agent", "0.14.2", "0.15.0", false, true, 48_000, UpdateStates.Ready, true, null, ["neu: Fortschritt Schritt für Schritt | Du siehst live, was der Agent gerade tut."], 30);
 
+    // the notes of the agreed design, in the shape a door hands them on (NoteRules)
     private static readonly UpdateItem[] All =
     [
-        new("julos", UpdateStates.Julos, null, "JulOS", "JulOS", "1.0.1", "1.0.2", false, false, 84 * MB, UpdateStates.Ready, true, null, ["Updates für alle Apps an einem Ort", "Schnellere Anmeldung"], 120),
-        App("app:docker", "Docker-App", "1.6.0", "1.6.1", 61 * MB, false, "Protokolle je Container", "Fehler beim Sichern behoben"),
-        App("app:finance", "Finanzen", "2.2.0", "2.3.0", 72 * MB, false, "Belege direkt an der Buchung", "Budgets je Monat", "Diagramme im neuen Look"),
-        App(PutBackId, "Jularr", "1.8.0", "1.9.0", 95 * MB, true, "Sicherheits-Fix in der Anmeldung", "Weiterschauen auf allen Geräten"),
+        new("julos", UpdateStates.Julos, null, "JulOS", "JulOS", "1.0.1", "1.0.2", false, false, 84 * MB, UpdateStates.Ready, true, null,
+            ["neu: Updates-Knopf neben der Uhr | Zahl und Fortschritt siehst du immer, ohne etwas zu öffnen.", "besser: Anmeldung schneller | Die Startseite steht sofort da.", "fix: 3 Fehler behoben | Fenster merken sich ihre Größe wieder."], 120),
+        App("app:docker", "Docker-App", "1.6.0", "1.6.1", 61 * MB, false, "neu: Größe jeder Sicherung | Bei den Volumes steht, wie viel Platz die Sicherung braucht.", "fix: 2 Fehler behoben | Lange Namen brechen nicht mehr um."),
+        App("app:finance", "Finanzen", "2.2.0", "2.3.0", 72 * MB, false, "neu: Belege direkt an der Buchung | Foto oder PDF anhängen, es bleibt an der Buchung.", "neu: Budgets je Monat | Mit Hinweis, bevor es eng wird.",
+            "besser: Diagramme im neuen Look | Ruhiger, mit Werten direkt an den Säulen."),
+        App(PutBackId, "Jularr", "1.8.0", "1.9.0", 95 * MB, true, "sicher: Anmeldung abgesichert | Schließt eine Lücke, bitte bald einspielen.", "neu: Favoriten je Medium | Filme, Serien und Bücher haben eigene Listen."),
+        App(SkippedId, "Fotos", "1.3.0", SkippedVersion, 44 * MB, false),
         Agent(FakeHosts.Heim, "Heimserver"),
         Agent(FakeHosts.Werk, "Büro-PC"),
     ];
+
+    // how many days ago the notes of an update are dated
+    private static readonly Dictionary<string, int> NoteAge = new() { ["julos"] = 1, ["app:docker"] = 2, ["app:finance"] = 1, [PutBackId] = 0, ["agent:" + FakeHosts.Heim] = 3, ["agent:" + FakeHosts.Werk] = 3 };
+
+    private UpdateItem Dated(UpdateItem item) => NoteAge.TryGetValue(item.Id, out var days) ? item with { NotesDate = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime).AddDays(-days) } : item;
+
+    // "Fotos 1.4.0" is put aside until the person shows it again
+    private readonly HashSet<string> _shown = [];
+
+    private Dictionary<string, string> Held(string person)
+    {
+        lock (_gate) return _shown.Contains(person) ? [] : new() { [SkippedId] = SkippedVersion };
+    }
+
+    public void Shown(string? person, string id)
+    {
+        lock (_gate) if (id == SkippedId) _shown.Add(person ?? "");
+    }
 
     // the finished updates of the agreed design ("last"): how many days back, the clock, and whether it was put back
     private sealed record Before(UpdateItem Item, int Days, int Hour, int Minute);
@@ -88,11 +111,11 @@ public sealed class FakeUpdates(TimeProvider time) : IUpdateSource
 
     private List<UpdateItem> Items(string person)
     {
-        lock (_gate) return [.. All.Select(i => Now(person, i)).OfType<UpdateItem>(), .. Past.Select(b => b.Item)];
+        lock (_gate) return [.. All.Select(i => Now(person, Dated(i))).OfType<UpdateItem>(), .. Past.Select(b => b.Item)];
     }
 
     public ValueTask<UpdateListing> List(string? person, CancellationToken ct = default) =>
-        new(new UpdateListing(Items(person ?? ""), CheckedAt()));
+        new(new UpdateListing(Items(person ?? ""), CheckedAt(), Skipped: Held(person ?? "")));
 
     public int Waiting(string? person) => Items(person ?? "").Count(i => i.State is UpdateStates.Ready or UpdateStates.Running);
 

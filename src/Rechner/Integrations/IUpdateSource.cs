@@ -13,6 +13,9 @@ public interface IUpdateSource
 
     ValueTask<UpdateStart> Start(string? person, string id, CancellationToken ct = default);
 
+    /// <summary>A skip the source holds itself is taken back ("show after all"); a real source holds none.</summary>
+    void Shown(string? person, string id) { }
+
     /// <summary>The job; null when it cannot be read or does not exist.</summary>
     ValueTask<UpdateJob?> Job(string? person, Guid jobId, CancellationToken ct = default);
 }
@@ -35,6 +38,8 @@ public sealed class ChosenUpdates(IHubLink link, JulosUpdates julos, FakeUpdates
         if (allowed.Value) return (_last = fake, UpdateProblem.None);
         return (null, door is null ? UpdateProblem.NotConnected : UpdateProblem.NoRight);
     }
+
+    public void Shown(string? person, string id) => _last?.Shown(person, id);
 
     public async ValueTask<UpdateListing> List(string? person, CancellationToken ct = default) =>
         await Pick(ct) is { Source: { } s } ? await s.List(person, ct) : UpdateListing.Failed((await Pick(ct)).Problem);

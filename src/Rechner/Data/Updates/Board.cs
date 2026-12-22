@@ -3,9 +3,9 @@ using Rechner.Hosts;
 
 namespace Rechner.Updates;
 
-/// <summary>One row of the updates page: an app, the agents of a machine, JulOS, or (kind <c>system</c>) the system packages of a machine.</summary>
+/// <summary>One row of the updates page: an app, the agents of a machine, JulOS, or (kind <c>system</c>) the system packages of a machine. <c>Mark</c> is what a skip remembers: the version that waits, for system packages the fingerprint of the set.</summary>
 public sealed record BoardRow(
-    string Id, string Kind, string Name, string Machine, string? From, string? To, long? SizeBytes, bool Security, bool Restart, string State, bool Startable, int Packages = 0, UpdateJob? Job = null, bool Broken = false, IReadOnlyList<string>? Notes = null, int? Seconds = null)
+    string Id, string Kind, string Name, string Machine, string? From, string? To, long? SizeBytes, bool Security, bool Restart, string State, bool Startable, int Packages = 0, UpdateJob? Job = null, bool Broken = false, IReadOnlyList<string>? Notes = null, int? Seconds = null, string Mark = "", DateOnly? NotesDate = null)
 {
     public const string System = "system";
 }
@@ -19,8 +19,9 @@ public sealed record QuietMachine(string Name, HostProblem Problem, bool Off = f
 /// <summary>A finished update the app knows of: an item of the door that was done or put back, or an install of system packages that worked. <paramref name="Id"/> is the item's id (its picture).</summary>
 public sealed record PastUpdate(string Id, string Kind, string Name, string? Version, DateTimeOffset At, bool PutBack);
 
-public sealed record UpdateBoard(Machines Machines, UpdateProblem Source, DateTimeOffset? CheckedAt, IReadOnlyList<BoardGroup> Groups, IReadOnlyList<QuietMachine> Quiet, IReadOnlyList<PastUpdate>? History = null)
+public sealed record UpdateBoard(Machines Machines, UpdateProblem Source, DateTimeOffset? CheckedAt, IReadOnlyList<BoardGroup> Groups, IReadOnlyList<QuietMachine> Quiet, IReadOnlyList<PastUpdate>? History = null, IReadOnlyList<BoardRow>? Skipped = null)
 {
+    /// <summary>The rows that count: the skipped ones are apart (<see cref="Skipped"/>).</summary>
     public IEnumerable<BoardRow> Rows => Groups.SelectMany(g => g.Rows);
 }
 
@@ -29,6 +30,12 @@ public sealed record UpdateDetailQuery(string Id, string? Filter = null, string?
 /// <summary>
 /// What the page of one update shows. <paramref name="Row"/> is null when it cannot be read (<paramref name="Source"/> or <paramref name="Problem"/> says why); <paramref name="Host"/> and <paramref name="Counts"/> are for the system packages of a machine.
 /// </summary>
-public sealed record UpdateDetail(BoardRow? Row, UpdateProblem Source, HostProblem Problem = HostProblem.None, HostUpdates? Host = null, UpdateCounts? Counts = null, bool RefreshDenied = false, bool RebootExpected = false, bool Wait = false);
+public sealed record UpdateDetail(BoardRow? Row, UpdateProblem Source, HostProblem Problem = HostProblem.None, HostUpdates? Host = null, UpdateCounts? Counts = null, bool RefreshDenied = false, bool RebootExpected = false, bool Wait = false, bool Skipped = false);
+
+/// <summary>A start: <c>Skipped</c> says the person's page knew that the update is put aside, so a page drawn before a skip starts nothing.</summary>
+public sealed record UpdateOrder(string Id, bool Skipped = false);
+
+/// <summary>A row of <c>update_skips</c>.</summary>
+public sealed record Skip(string ItemId, string Version, DateTimeOffset At);
 
 public sealed record StartAllResult(int Started, int Refused);

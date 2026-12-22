@@ -44,7 +44,7 @@ public static class BoardRules
 
     public static BoardRow Row(UpdateItem i, UpdateJob? job = null) =>
         // the door's restart is the thing updated restarting; the tag stands only where the machine or JulOS itself restarts
-        new(i.Id, i.Kind, i.Name, i.Machine, i.From, i.To, i.SizeBytes, i.Security, i.Restart && i.Kind == UpdateStates.Julos, i.State, i.Startable, 0, job, Notes: i.Notes, Seconds: i.Seconds);
+        new(i.Id, i.Kind, i.Name, i.Machine, i.From, i.To, i.SizeBytes, i.Security, i.Restart && i.Kind == UpdateStates.Julos, i.State, i.Startable, 0, job, Notes: i.Notes, Seconds: i.Seconds, Mark: i.To, NotesDate: i.NotesDate);
 
     // the family's pictures the base embeds for this app (Directory.Build.props, BaseAppIcon)
     private static readonly HashSet<string> Pictures =
@@ -124,7 +124,7 @@ public static class BoardRules
         };
         var running = state == UpdateStates.Running;
         return new(SystemId(h.HostId), BoardRow.System, OsName(os), h.Name, null, null, h.Packages.Sum(p => (long)p.SizeKb) is var kb and > 0 ? kb * 1024 : null, h.Security > 0 || (running || state == UpdateStates.Done) && run!.Packages.Any(p => p.Security), run is null ? h.Kernel : run.Restart, state,
-            !running && !SystemRunRules.MayStillRun(run) && SystemRunRules.Why(h) is null, (running || state == UpdateStates.Done) && !run!.IsRepair ? run.Total : h.Packages.Count, run is null ? null : JobOf(run, now), broken);
+            !running && !SystemRunRules.MayStillRun(run) && SystemRunRules.Why(h) is null, (running || state == UpdateStates.Done) && !run!.IsRepair ? run.Total : h.Packages.Count, run is null ? null : JobOf(run, now), broken, Mark: SkipRules.Mark(h.Packages));
     }
 
     /// <summary>An install as the five steps of a job, so the timeline and the list show it like every other update.</summary>

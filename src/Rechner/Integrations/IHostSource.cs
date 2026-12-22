@@ -60,6 +60,6 @@ public sealed class RechnerBadges(IHostSource source, IUpdateSource updates, IHu
     {
         if (place.Path != "/updates") return MenuBadge.None;
         var person = people.Known(caller.UserId);
-        return MenuBadge.Of(counts.Get(person) ?? source.UpdatesOpen(person) + updates.Waiting(person));
+        return MenuBadge.Of(counts.Get(person) ?? Math.Max(0, source.UpdatesOpen(person) + updates.Waiting(person) - counts.Skipped(person)));
     }
 }

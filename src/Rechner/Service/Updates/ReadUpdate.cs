@@ -35,7 +35,8 @@ public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPer
         // an app and JulOS run on the one machine that runs docker, when there is one
         if (item.Kind != UpdateStates.Agent && BoardRules.DockerMachine((await hosts.UpdateHosts(person)).Rows) is { } docker) row = row with { Machine = docker.Name };
         else if (item.Kind != UpdateStates.Agent) row = row with { Machine = "" };
-        return new UpdateDetail(row, UpdateProblem.None);
+        var skips = SkipRules.Merge(await Skips.Of(c.Sql, c.Caller.UserId, c.Ct), list.Skipped);
+        return new UpdateDetail(row, UpdateProblem.None, Skipped: SkipRules.IsSkipped(row, skips));
     }
 
     private async ValueTask<Result<UpdateDetail>> SystemPackages(string? person, Call<UpdateDetailQuery> c)
@@ -49,8 +50,10 @@ public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPer
         var run = (await SystemUpdates.Latest(c.Sql, [id], c.Ct)).GetValueOrDefault(id);
         if (run is { State: RunStates.Running }) ticker.Watch(c.Caller.UserId);
         host = watch.Apply(host, run, time.GetUtcNow());
+        var row = BoardRules.SystemRow(host with { Name = machine.Name }, run, time.GetUtcNow(), machine.Os);
+        var skipped = SkipRules.IsSkipped(row, SkipRules.Merge(await Skips.Of(c.Sql, c.Caller.UserId, c.Ct), null));
         var filtered = UpdateRules.Filtered([host], UpdateRules.FilterKey(q.Filter), (q.Search ?? "").Trim())[0];
-        return new UpdateDetail(BoardRules.SystemRow(host with { Name = machine.Name }, run, time.GetUtcNow(), machine.Os), UpdateProblem.None, host.Problem, filtered, UpdateRules.Count([host]), refresher.Denied(id), host.Kernel || machine.NeedsReboot,
-            SystemRunRules.MayStillRun(run));
+        return new UpdateDetail(row, UpdateProblem.None, host.Problem, filtered, UpdateRules.Count([host]), refresher.Denied(id), host.Kernel || machine.NeedsReboot,
+            SystemRunRules.MayStillRun(run), skipped);
     }
 }

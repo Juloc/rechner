@@ -351,6 +351,8 @@ err.upd.docker_not_connected = JulOS ist nicht mit der Docker-App verbunden.
 err.upd.no_file = JulOS hat keine Agent-Datei.
 err.upd.not_permitted = Nicht erlaubt. Verbinde diese App in den Einstellungen neu mit JulOS.
 err.upd.away = JulOS hat nicht geantwortet. Schau in der Liste, ob das Update läuft.
+err.upd.skipped = Du hast dieses Update übersprungen. Öffne es, um es doch zu installieren.
+err.upd.changed = Jetzt wartet eine andere Version. Sieh nach und entscheide neu.
 err.upd.failed = Das Update wurde nicht gestartet.
 # what a step does, per kind
 updwhat.app.backup = Version {from} bleibt erhalten

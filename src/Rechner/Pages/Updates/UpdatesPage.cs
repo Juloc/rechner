@@ -42,7 +42,7 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
         // system packages are never started from the list: the button leads to the question, which starts them
         if (id.StartsWith("system:", StringComparison.Ordinal))
             return c.Allows(RechnerPermissions.Update) ? PageResult.Redirect(SystemInstallPage.Address(id)) : PageResult.Fail(Error.Forbidden());
-        var one = await c.Run(start, id);
+        var one = await c.Run(start, new UpdateOrder(id));
         return one.Ok ? PageResult.Redirect("/updates") : Answer(one.Error!);
     }
 

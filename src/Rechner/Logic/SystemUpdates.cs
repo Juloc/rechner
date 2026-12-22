@@ -20,9 +20,14 @@ public static class SystemUpdates
             "insert into system_updates (id, host_id, sub, started_by, started_at, packages, total, restart) values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8) on conflict (host_id) where state = 'running' do nothing",
             ct, run.Id, run.HostId, run.Sub, run.StartedBy, run.StartedAt.ToUniversalTime(), JsonSerializer.Serialize(run.Packages), run.Total, run.Restart) == 1;
 
+    private const string LatestSql = $"select distinct on (host_id) {Columns} from system_updates where host_id = any($1) order by host_id, started_at desc";
+
+    /// <summary>The newest install of each of these machines, as a part of a batch.</summary>
+    public static SqlBatch.Rows<SystemRun> Latest(SqlBatch batch, string[] hosts) => batch.Add(LatestSql, Map, (object)hosts);
+
     /// <summary>The newest install of each of these machines (at most one per machine).</summary>
     public static async ValueTask<IReadOnlyDictionary<string, SystemRun>> Latest(ISqlRead sql, string[] hosts, CancellationToken ct) =>
-        (await sql.QueryAsync($"select distinct on (host_id) {Columns} from system_updates where host_id = any($1) order by host_id, started_at desc", Map, ct, (object)hosts))
+        (await sql.QueryAsync(LatestSql, Map, ct, (object)hosts))
             .ToDictionary(r => r.HostId, StringComparer.Ordinal);
 
     /// <summary>The installs of these machines that worked, newest first.</summary>
