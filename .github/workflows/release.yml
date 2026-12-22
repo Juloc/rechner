@@ -30,10 +30,10 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --rechner-cmd "pg_isready -U base -d base"
-          --rechner-interval 5s
-          --rechner-timeout 3s
-          --rechner-retries 20
+          --health-cmd "pg_isready -U base -d base"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     env:
       BASE_TEST_DB: Host=127.0.0.1;Port=5432;Database=base;Username=base;Password=ci-throwaway
     steps:
