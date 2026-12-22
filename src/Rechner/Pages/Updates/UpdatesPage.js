@@ -1,4 +1,4 @@
-// While something runs the region of the page reads itself again; the first key of the pill stands outside it. Its words follow the region (data-pill), and when the run has ended the page is read once more, so the
+// The list and the page of one update: while something runs their region reads itself again, but the first key of the pill stands outside it. Its words follow the region (data-pill), and when the run has ended the page is read once more, so the
 // keys, the count in the menu and the facts are the server's. Without script the page refreshes itself.
 let running = false;
 
@@ -7,7 +7,7 @@ function follow() {
   if (!now) return;
   const words = now.dataset.pill;
   const was = running;
-  running = !!document.querySelector('.ur-row.is-run, .ud-head[data-running]');
+  running = now.dataset.run === '1';
   if (was && !running && !document.querySelector(':popover-open')) { location.reload(); return; }
   if (!words) return;
   for (const key of document.querySelectorAll('.top-act.top-main')) {

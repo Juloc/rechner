@@ -20,7 +20,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         var w = new Words(h.Texts);
         h.Open(Tag.Div); h.Class("stack"u8);
         WriteFacts(ref h, w);
-        PillData.Write(ref h, canUpdate ? PillLabel(w) : "");
+        PillData.Write(ref h, canUpdate ? PillLabel(w) : "", board.Rows.Any(r => r.State == UpdateStates.Running));
         if (board.Source != UpdateProblem.None) SourceNotice(board.Source).Write(ref h);
         foreach (var group in board.Groups)
         {
