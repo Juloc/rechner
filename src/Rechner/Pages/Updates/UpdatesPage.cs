@@ -67,12 +67,13 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
             actions.Add(new Button("upd.all", ButtonKind.Primary) { FormId = "upd-all", IconName = "upload", Words = [("n", startable.ToString(CultureInfo.InvariantCulture))] });
         }
         page.Add(new Form("/updates", new HiddenField("search", "1")) { Id = "upd-search", Layout = "" });
-        actions.Add(SearchButton("upd-search"));
+        // with nothing to start, "Check for updates" is the button itself, not a lone "⋮"
+        actions.Add(SearchButton("upd-search", alone: actions.Count == 0));
         page.Add(new ActionBar(null, null, [.. actions]) { Pill = true });
     }
 
-    /// <summary>"Check for updates", behind the "⋮" of the page's actions.</summary>
-    internal static Button SearchButton(string form) => new("upd.search_now", ButtonKind.Quiet) { FormId = form, IconName = "refresh", InMenu = true };
+    /// <summary>"Check for updates": behind the "⋮" of the page's actions, or (<paramref name="alone"/>) the one button.</summary>
+    internal static Button SearchButton(string form, bool alone = false) => new("upd.search_now", alone ? ButtonKind.Primary : ButtonKind.Quiet) { FormId = form, IconName = "refresh", InMenu = !alone };
 }
 
 /// <summary>The list again, for the region of the page while something runs.</summary>

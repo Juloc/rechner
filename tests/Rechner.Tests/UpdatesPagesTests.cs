@@ -84,7 +84,21 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
         Assert.Contains("name=\"id\" value=\"system:", html);
         Assert.DoesNotContain("Apps und JulOS", html);
         // the update without a button says so on its own page, in one quiet line
-        Assert.Contains("This update has no button yet.", await Page("/updates/julos"));
+        var bare = await Page("/updates/julos");
+        Assert.Contains("This update has no button yet.", bare);
+        // nothing to start there: no pill, and no line of its own for looking again
+        Assert.DoesNotContain("actions-dock", bare);
+        Assert.DoesNotContain("upd-search", bare);
+    }
+
+    [Fact]
+    public async Task With_nothing_to_start_looking_again_is_the_button_itself()
+    {
+        _julos.UpdatesList = FakeJulos.DefaultUpdates.Replace("\"startable\":true", "\"startable\":false").Replace("\"state\":\"ready\"}", "\"state\":\"ready\",\"startable\":false}");
+        var html = await Page("/updates");
+        Assert.DoesNotContain("Update all", html);
+        Assert.Contains("form=\"upd-search\"", html);
+        Assert.DoesNotContain("page-more-btn", html);
     }
 
     [Fact]
