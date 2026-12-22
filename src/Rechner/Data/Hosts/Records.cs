@@ -99,7 +99,7 @@ public enum CopyKind { Btrfs, Zfs, ListOnly, Unknown }
 /// <param name="ListsOld">The lists are older than <see cref="HostUpdates.OldAfter"/> (or the agent cannot say when): no packages then does not mean up to date.</param>
 /// <param name="ListsTold">The agent says something about the age of its lists at all (an older one does not).</param>
 /// <param name="ListsAge">How old the lists were when they were read; null when the agent cannot say.</param>
-/// <param name="Removals">How many packages apt would remove; the agent gives a count, no names.</param>
+/// <param name="Removals">How many packages the run would remove; 0 on a machine known not to be Proxmox (its run removes nothing). The agent gives a count, no names.</param>
 /// <param name="RootFree">Free bytes on <c>/</c>; null when no reading says.</param>
 /// <param name="BootFree">Free bytes on <c>/boot</c> when it is a disk of its own; else null.</param>
 /// <param name="BrokenNames">The half set up packages, as far as the agent names them.</param>

@@ -210,6 +210,8 @@ public static class AgentMap
         // `upgrade` holds back what needs a new package and never installs one; a Proxmox machine runs `dist-upgrade`, which keeps only what is on hold
         var proxmox = Bool(body, "proxmox");
         var back = Names(body, "keptBack");
+        // the agent's count is of `dist-upgrade`; `upgrade`, which a machine known not to be Proxmox runs, removes nothing: what would need a removal is held back
+        var plain = Prop(body, "proxmox", out var px) && px.ValueKind == JsonValueKind.False;
         if (proxmox) back.IntersectWith(Names(body, "held"));
         foreach (var p in Items(body, "packages"))
         {
@@ -225,7 +227,7 @@ public static class AgentMap
         TimeSpan? listsAge = told && age.ValueKind == JsonValueKind.Number && age.TryGetInt64(out var seconds) ? TimeSpan.FromSeconds(Math.Clamp(seconds, 0, 3_000_000_000)) : null;
         var old = told && (listsAge is null || listsAge > HostUpdates.OldAfter);
         DateTimeOffset? checkedAt = Prop(body, "listsCheckedAt", out var at) && at.ValueKind == JsonValueKind.Number && at.TryGetInt64(out var unix) && unix is > 0 and < 253_402_000_000 ? DateTimeOffset.FromUnixTimeSeconds(unix) : null;
-        return new(host.Id, host.Name, state, CopyOf(sys), packages.Count, sec, packages.Any(p => p.Kernel && !p.Kept) || sys?.NewKernel is { Length: > 0 }, packages, ListsCheckedAt: checkedAt, ListsOld: old, ListsTold: told, ListsAge: listsAge, Broken: Items(body, "broken").Any(), Removals: (int)Math.Clamp(Num(body, "removals"), 0, 100_000),
+        return new(host.Id, host.Name, state, CopyOf(sys), packages.Count, sec, packages.Any(p => p.Kernel && !p.Kept) || sys?.NewKernel is { Length: > 0 }, packages, ListsCheckedAt: checkedAt, ListsOld: old, ListsTold: told, ListsAge: listsAge, Broken: Items(body, "broken").Any(), Removals: plain ? 0 : (int)Math.Clamp(Num(body, "removals"), 0, 100_000),
             RootFree: Free(sys, "/"), BootFree: Free(sys, "/boot"),
             BrokenNames: Items(body, "broken").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList(), Truncated: Bool(body, "truncated"));
     }

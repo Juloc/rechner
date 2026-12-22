@@ -659,6 +659,29 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         watch.Apply(host, null, DateTimeOffset.UtcNow - TimeSpan.FromMinutes(11));
     }
 
+    [Theory]
+    [InlineData(",\"proxmox\":false", true)]
+    [InlineData(",\"proxmox\":true", false)]
+    [InlineData("", false)]                                                      // Rechner cannot tell which way the agent takes
+    public async Task Removals_refuse_only_where_the_run_could_remove(string machine, bool allowed)
+    {
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson.Replace("\"count\":3", "\"count\":3,\"removals\":2,\"keptBack\":[\"curl\"]" + machine));
+        var token = await FormToken();
+        var question = await Page(Question);
+        if (!allowed)
+        {
+            Assert.Contains("Apt would remove 2 packages", question);
+            await Post(Question, _token, token, ("confirm", "1"));
+            Assert.Equal(0, Ordered(Install));
+            return;
+        }
+        Assert.DoesNotContain("would remove", question);
+        Assert.Contains("1 stays back: curl", question);
+        await Confirm();
+        Assert.Equal(1, Ordered(Install));
+        Assert.DoesNotContain("curl", Assert.Single(await _kit.ColumnAsync("select packages::text from system_updates")));
+    }
+
     [Fact]
     public async Task Another_persons_machine_or_a_made_up_id_can_neither_be_refreshed_nor_installed()
     {
