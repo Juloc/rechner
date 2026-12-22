@@ -400,6 +400,7 @@ drop.upload = Upload
 drop.size_b = {n} B
 drop.size_k = {n} KB
 drop.size_m = {n} MB
+drop.zip_hint = Or one ZIP file: it is unpacked, with its folders.
 
 # the words for a failure that belongs to no field (a notice at the top of a form, FORM-02)
 err.too_many = Too many attempts. Please try again in {seconds} seconds.
@@ -795,3 +796,10 @@ updaterow.state_failed = put back
 updaterow.runs = {to} runs · just now
 updatelist.count = {n} updates
 updatelist.count_one = 1 update
+window.shrink = Shrink
+window.full = Full screen
+window.restore = Small window
+window.close = Close, the draft stays
+window.more = More
+window.saved = Saved
+window.unsaved = Not saved

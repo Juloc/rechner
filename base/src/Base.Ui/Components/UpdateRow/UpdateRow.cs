@@ -199,7 +199,8 @@ public sealed class UpdateList(IReadOnlyList<UpdateRow> rows) : IComponent
             if (Subtitle is not null) { h.Open(Tag.Span); h.Class("muted"u8); h.Text(Subtitle); h.Close(Tag.Span); }
             h.Close(Tag.Div);
             h.Open(Tag.Span); h.Class("ur-gn"u8);
-            if (rows.Count == 1) h.T("updatelist.count_one"); else h.T("updatelist.count", ("n", rows.Count));
+            var waiting = rows.Count(r => r.State != UpdateRowState.Done);     // a row that is up to date is no update any more
+            if (waiting == 0) h.T("updaterow.state_done"); else if (waiting == 1) h.T("updatelist.count_one"); else h.T("updatelist.count", ("n", waiting));
             h.Close(Tag.Span);
             h.Close(Tag.Div);
         }
