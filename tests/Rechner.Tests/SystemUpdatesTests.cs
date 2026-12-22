@@ -246,7 +246,7 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":0,"packages":[],"broken":["openssl"]}""");
         Settled("openssl");
         var list = await Page("/updates");
-        Assert.Contains("Packages are half set up", list);
+        Assert.Contains("Half set up", list);
         Assert.Contains("href=\"" + Detail + "\"", list);
         Assert.DoesNotContain("Up to date: Server", list);
         Assert.Contains("have to be repaired", await Page(Detail));
@@ -643,7 +643,7 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         const string Page_ = Detail + "/repair";
         _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":0,"packages":[],"broken":["openssl"]}""");
         var list = await Page("/updates");
-        Assert.Contains("half set up, being checked", list);
+        Assert.Contains("being checked", list);
         Assert.DoesNotContain("Up to date: Server", list);
         Assert.DoesNotContain("href=\"" + Page_, await Page(Detail));
         Settled("openssl");

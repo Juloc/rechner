@@ -112,7 +112,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         var button = canUpdate && BoardRules.CanStart(r);
         return new UpdateRow(Name(w, r), DetailHref(r.Id))
         {
-            Id = r.Id, State = state, From = from, To = to, SizeBytes = r.SizeBytes, Symbol = Symbol(r.Kind), ImageHref = Picture(r.Id), Security = r.Security && state != UpdateRowState.Done, Restart = r.Restart,
+            Id = r.Id, State = state, From = from, To = to, SizeBytes = r.State == UpdateStates.Unknown ? null : r.SizeBytes, Symbol = Symbol(r.Kind), ImageHref = Picture(r.Id), Security = r.Security && state != UpdateRowState.Done, Restart = r.Restart,
             Step = progress.Step, StepPercent = progress.StepPercent, Percent = progress.Percent,
             Now = state is UpdateRowState.Running or UpdateRowState.Failed ? BoardRules.Now(w, r) : null,
             Note = state == UpdateRowState.Done ? w.With("upd.runs", ("to", r.To ?? "")) : null,
