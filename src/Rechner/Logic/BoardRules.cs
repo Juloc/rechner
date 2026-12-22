@@ -68,7 +68,7 @@ public static class BoardRules
         };
         var running = state == UpdateStates.Running;
         return new(SystemId(h.HostId), BoardRow.System, "", h.Name, null, null, h.Packages.Sum(p => (long)p.SizeKb) is var kb and > 0 ? kb * 1024 : null, h.Security > 0, run is null ? h.Kernel : run.Restart, state,
-            !running && SystemRunRules.Why(h) is null, running ? run!.Total : h.Packages.Count, run is null ? null : JobOf(run, now), broken);
+            !running && SystemRunRules.Why(h) is null, running || state == UpdateStates.Done ? run!.Total : h.Packages.Count, run is null ? null : JobOf(run, now), broken);
     }
 
     /// <summary>An install as the five steps of a job, so the timeline and the list show it like every other update.</summary>
@@ -78,7 +78,7 @@ public static class BoardRules
         // the agent counts the packages it sets up: none yet is the download, all of them is the services after it
         var at = done ? 5 : run.Done <= 0 ? 1 : run.Done < run.Total ? 2 : run.State == RunStates.Running ? 3 : 4;
         var here = run.State == RunStates.Running ? UpdateStates.Running : UpdateStates.Failed;
-        string[][] lines = [["sys_versions"], ["sys_fetch"], ["sys_setup"], ["sys_services", run.Restart ? "sys_reboot" : "sys_noreboot"], ["sys_end", "sys_read"]];
+        var lines = SystemLines(run.Restart);
         var steps = new List<JobStep>(5);
         for (var i = 0; i < 5; i++)
         {
@@ -130,6 +130,16 @@ public static class BoardRules
             groups.Add(new BoardGroup(other.Key, null, [.. other.Select(Of)]));
         return (groups, quiet);
     }
+
+    /// <summary>The short word in the ring of the head (texts <c>updring.*</c>): the step that runs, how it ended, or whether it waits for a start.</summary>
+    public static string RingWord(BoardRow r) => r.State switch
+    {
+        UpdateStates.Running => r.Job is { Outcome: null } job ? StepKeys[ProgressOf(job).Step] : "running",
+        UpdateStates.Done => "done",
+        UpdateStates.PutBack => "put_back",
+        UpdateStates.Failed => "failed",
+        _ => r.Startable ? "ready" : "waits",
+    };
 
     public static Progress ProgressOf(UpdateJob job)
     {
@@ -201,7 +211,7 @@ public static class BoardRules
             var s = job?.Steps[i];
             var what = w.With($"updwhat.{kind}.{key}", ("from", row.From ?? ""), ("to", row.To ?? ""));
             var lines = s is null
-                ? [.. DefaultLines(agent)[i].Select(l => new TimelineLine(w["updline." + l]))]
+                ? [.. DefaultLines(row)[i].Select(l => new TimelineLine(w["updline." + l]))]
                 : s.Lines.Select(l => new TimelineLine(w.Or("updline." + l.Key, l.Text), l.State is UpdateStates.Done or UpdateStates.Failed ? l.State : UpdateStates.Wait)).ToArray();
             var seconds = s?.StartedAt is { } from ? (int)Math.Clamp(((s.EndedAt ?? now) - from).TotalSeconds, 0, 86_400) : 0;
             TimelineMeter? meter = s is { Done: { } done, Total: > 0 } ? new TimelineMeter(done, s.Total.Value, Unit(w, s.Unit)) : null;
@@ -228,7 +238,12 @@ public static class BoardRules
     }
 
     // the keys of the lines every job of a kind has, so a page shows them before a start (docs/UPDATES-DOOR.md)
-    private static string[][] DefaultLines(bool agent) => agent
-        ? [["none"], ["fetch"], ["verify", "replace"], ["restart", "reconnect"], ["version"]]
-        : [["keep", "data"], ["catalog", "image"], ["save", "check"], ["start", "healthy"], ["address", "version"]];
+    private static string[][] DefaultLines(BoardRow row) => row.Kind switch
+    {
+        UpdateStates.Agent => [["none"], ["fetch"], ["verify", "replace"], ["restart", "reconnect"], ["version"]],
+        BoardRow.System => SystemLines(row.Restart),
+        _ => [["keep", "data"], ["catalog", "image"], ["save", "check"], ["start", "healthy"], ["address", "version"]],
+    };
+
+    private static string[][] SystemLines(bool restart) => [["sys_versions"], ["sys_fetch"], ["sys_setup"], ["sys_services", restart ? "sys_reboot" : "sys_noreboot"], ["sys_end", "sys_read"]];
 }

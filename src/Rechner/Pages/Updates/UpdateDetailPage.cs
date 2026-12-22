@@ -129,9 +129,9 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, TimePro
         var host = _detail.Host!;
         page.Title("upd.system");
         var running = row.State == UpdateStates.Running;
-        var head = new HeadCard(row, ring: row.Job is not null);
+        var head = new HeadCard(row);
         page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);
-        if (row.Job is not null) page.Add(new Card("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow())));
+        if (row.Job is not null || row.Startable) page.Add(new Card("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow())));
         if (_detail.Problem != HostProblem.None) { page.Add(ProblemView.For(_detail.Problem, true)); return; }
         if (host.Broken && !running) page.Add(Notice.Warn("err.sys.broken"));
         page.Add(new Lists(host, _detail.RefreshDenied));
