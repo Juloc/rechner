@@ -12,6 +12,10 @@ public sealed class SystemUpdateFollower(IHostSource source, NpgsqlDataSource db
 {
     public static readonly TimeSpan Every = TimeSpan.FromSeconds(3);
 
+    /// <summary>How often a machine whose last run has an unknown outcome is read again, for as long as the page shows that run.</summary>
+    public static readonly TimeSpan ProveEvery = TimeSpan.FromMinutes(1);
+
+    private readonly Dictionary<Guid, DateTimeOffset> _proved = [];
     private bool _failing;
 
     public async Task TickAsync(CancellationToken ct)
@@ -19,6 +23,27 @@ public sealed class SystemUpdateFollower(IHostSource source, NpgsqlDataSource db
         IReadOnlyList<SystemRun> open;
         await using (var tx = await SqlTx.BeginAsync(db, ct)) open = await SystemUpdates.OpenRuns(tx, ct);
         foreach (var run in open) await Follow(run, ct);
+        IReadOnlyList<SystemRun> unknown;
+        var now = time.GetUtcNow();
+        await using (var tx = await SqlTx.BeginAsync(db, ct)) unknown = await SystemUpdates.Unknown(tx, now - BoardRules.ShowRunFor, ct);
+        foreach (var run in unknown)
+        {
+            if (_proved.TryGetValue(run.Id, out var last) && now - last < ProveEvery) continue;
+            _proved[run.Id] = now;
+            await Prove(run, ct);
+        }
+    }
+
+    // an unknown run becomes done when a fresh reading shows it; else it stays as it is
+    private async Task Prove(SystemRun run, CancellationToken ct)
+    {
+        var person = run.Sub.Length == 0 ? null : run.Sub;
+        if (await source.ReadPackages(person, run.HostId) is not { } host || !SystemRunRules.Proven(run, host)) return;
+        var restart = (await source.Hosts(person)).Rows.FirstOrDefault(h => h.Id == run.HostId)?.NeedsReboot == true;
+        await using var tx = await SqlTx.BeginAsync(db, ct);
+        await SystemUpdates.Resolve(tx, run.Id, restart, run.IsRepair ? 0 : host.Packages.Count, ct);
+        await tx.CommitAsync(ct);
+        counts.Clear();
     }
 
     private async Task Follow(SystemRun run, CancellationToken ct)

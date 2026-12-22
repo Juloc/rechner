@@ -258,7 +258,7 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         var now = DateTimeOffset.UtcNow;
         var run = new SystemRun(Guid.CreateVersion7(), "a", "p", Guid.CreateVersion7(), now.AddMinutes(-9), now, [], 0, 3, state, "lost", false);
         var row = BoardRules.SystemRow(new HostUpdates("a", "a box", HostState.On, CopyKind.Unknown, 0, 0, false, []), run, now);
-        Assert.Equal(UpdateStates.Failed, row.State);
+        Assert.Equal(state == RunStates.Unknown ? UpdateStates.Unknown : UpdateStates.Failed, row.State);
         Assert.Equal("broken", SystemRunRules.Why(new HostUpdates("a", "a box", HostState.On, CopyKind.Unknown, 0, 0, false, [], Broken: true)));
     }
 
@@ -525,6 +525,48 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":0,"packages":[]}""");
         await Follower().TickAsync(default);
         Assert.Equal(said, (await Page(Detail)).Contains("may use old libraries"));
+    }
+
+    [Fact]
+    public async Task An_interrupted_run_that_got_through_becomes_done_and_else_stays_unknown_never_failed()
+    {
+        await Confirm();
+        var job = Assert.Single(await JobIds());
+        _julos.SetAgent(FakeJulos.Heim, Jobs, 200, FakeJulos.JobsJson(job, "interrupted", 1, 3, """{"error":"interrupted"}"""));
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson);
+        await Follower().TickAsync(default);
+        Assert.Equal(["unknown interrupted"], await States());
+        await Follower().TickAsync(default);                            // everything still waits: not provable
+        Assert.Equal(["unknown interrupted"], await States());
+        foreach (var page in new[] { await Page("/updates"), await Page(Detail) })
+        {
+            Assert.Contains("utcome unknown", page);
+            Assert.DoesNotContain("data-state=\"failed\"", page);
+            Assert.DoesNotContain("1 of 3", page);
+        }
+        Assert.Equal("ready", StepTimelineView.FromJson((await Get(Detail + "/steps")).Body).State);
+
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":0,"packages":[],"broken":["openssl"]}""");
+        await Follower().TickAsync(default);
+        Assert.Equal(["unknown interrupted"], await States());
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":0,"packages":[]}""");
+        await Follower().TickAsync(default);
+        Assert.Equal(["done ok"], await States());
+        Assert.Equal(["3"], await _kit.ColumnAsync("select done from system_updates"));
+    }
+
+    [Theory]
+    [InlineData("""{"packages":[]}""", true)]
+    [InlineData("""{"packages":[{"name":"curl","from":"2","to":"3"}]}""", true)]                   // at the run's version, a newer one waits
+    [InlineData("""{"packages":[{"name":"curl","from":"1","to":"2"}]}""", false)]
+    [InlineData("""{"packages":[],"broken":["curl"]}""", false)]
+    [InlineData("""{"packages":[],"listsAgeSeconds":999999}""", false)]
+    [InlineData("""{"packages":[],"truncated":true}""", false)]
+    public void Only_a_reading_that_shows_it_proves_a_run(string body, bool proven)
+    {
+        var run = new SystemRun(Guid.CreateVersion7(), "a", "p", Guid.CreateVersion7(), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, [new RunPackage("curl", "1", "2")], 0, 1, RunStates.Unknown, "interrupted", false);
+        var host = AgentMap.Updates(new AgentMap.DoorHost("a", "a box", null, null), HostState.On, null, System.Text.Json.JsonDocument.Parse(body).RootElement);
+        Assert.Equal(proven, SystemRunRules.Proven(run, host));
     }
 
     [Fact]

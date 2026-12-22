@@ -103,10 +103,11 @@ public enum CopyKind { Btrfs, Zfs, ListOnly, Unknown }
 /// <param name="RootFree">Free bytes on <c>/</c>; null when no reading says.</param>
 /// <param name="BootFree">Free bytes on <c>/boot</c> when it is a disk of its own; else null.</param>
 /// <param name="BrokenNames">The half set up packages, as far as the agent names them.</param>
+/// <param name="Truncated">The agent cut its package list: what it leaves out proves nothing.</param>
 /// <param name="Broken">Packages are half set up (an install that stopped): nothing more is installed until they are repaired.</param>
 public sealed record HostUpdates(string HostId, string Name, HostState State, CopyKind Copy, int Open, int Security, bool Kernel, IReadOnlyList<PackageUpdate> Packages, HostProblem Problem = HostProblem.None,
     DateTimeOffset? ListsCheckedAt = null, bool ListsOld = false, bool ListsTold = false, TimeSpan? ListsAge = null, bool Broken = false, int Removals = 0, long? RootFree = null, long? BootFree = null,
-    IReadOnlyList<string>? BrokenNames = null)
+    IReadOnlyList<string>? BrokenNames = null, bool Truncated = false)
 {
     public static readonly TimeSpan OldAfter = TimeSpan.FromDays(2);
     /// <summary>Older lists (or of unknown age) are refreshed by the daily refresh.</summary>

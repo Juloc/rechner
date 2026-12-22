@@ -31,6 +31,14 @@ public static class SystemUpdates
     public static async ValueTask<IReadOnlyList<SystemRun>> OpenRuns(ISqlRead sql, CancellationToken ct) =>
         await sql.QueryAsync($"select {Columns} from system_updates where state = 'running' order by started_at", Map, ct);
 
+    /// <summary>The machines' newest runs that ended after <paramref name="since"/> with an outcome nobody knows.</summary>
+    public static async ValueTask<IReadOnlyList<SystemRun>> Unknown(ISqlRead sql, DateTimeOffset since, CancellationToken ct) =>
+        await sql.QueryAsync($"select * from (select distinct on (host_id) {Columns} from system_updates order by host_id, started_at desc) newest where state = 'unknown' and ended_at > $1", Map, ct, since.ToUniversalTime());
+
+    /// <summary>A later reading showed that an unknown run got through.</summary>
+    public static async Task Resolve(SqlTx tx, Guid id, bool restart, int held, CancellationToken ct) =>
+        await tx.ExecAsync("update system_updates set state = 'done', code = 'ok', done = total, restart = $2, held = $3 where id = $1 and state = 'unknown'", ct, id, restart, held);
+
     /// <summary>The agent lists the job: its count, and from now on a job it no longer knows is lost, not unstarted.</summary>
     public static async Task Progress(SqlTx tx, Guid id, int done, int total, CancellationToken ct) =>
         await tx.ExecAsync("update system_updates set done = $2, total = $3, confirmed = true where id = $1 and state = 'running' and (done <> $2 or total <> $3 or not confirmed)", ct, id, done, total);

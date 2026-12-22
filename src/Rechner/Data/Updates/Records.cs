@@ -8,7 +8,7 @@ public enum UpdateProblem { None, NoRight, NoPerson, NotConnected, Away }
 /// <summary>The words of the door for the state of an item and a step.</summary>
 public static class UpdateStates
 {
-    public const string Ready = "ready", Running = "running", Done = "done", PutBack = "put_back", Failed = "failed", Wait = "wait";
+    public const string Ready = "ready", Running = "running", Done = "done", PutBack = "put_back", Failed = "failed", Wait = "wait", Unknown = "unknown";
     public const string App = "app", Agent = "agent", Julos = "julos";
 }
 

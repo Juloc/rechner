@@ -27,6 +27,14 @@ public static class SystemRunRules
     /// <summary>A package program may still run on the machine, so nothing new is ordered.</summary>
     public static bool MayStillRun(SystemRun? run, DateTimeOffset now) => run is { EndedAt: { } ended } && (run.State == RunStates.Unknown || run.Code == "apt_locked") && now - ended < Wait;
 
+    /// <summary>
+    /// Whether a reading made after an unknown outcome shows that the run got through: nothing half set up, and none of its packages still waits at another version than the one it was to become. A reading that cannot tell (a problem, old or cut lists)
+    /// shows nothing.
+    /// </summary>
+    public static bool Proven(SystemRun run, HostUpdates h) =>
+        h is { Problem: HostProblem.None, Broken: false, ListsOld: false, Truncated: false }
+        && run.Packages.All(p => h.Packages.FirstOrDefault(x => x.Name == p.Name) is not { } left || left.Installed == p.To);
+
     /// <summary>Why nothing can be installed on this machine now (a code with a text <c>err.sys.*</c>), or null.</summary>
     public static string? Why(HostUpdates h) => h.Problem switch
     {

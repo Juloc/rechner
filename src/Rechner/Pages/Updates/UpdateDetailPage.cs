@@ -195,7 +195,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
         if (row.Broken && !_detail.Wait) actions.Add(new LinkButton(SystemRepairPage.Address(row.Id), "sys.repair", ButtonKind.Primary) { IconName = "upload" });
         if (BoardRules.CanTry(row))
         {
-            var go = row.State == UpdateStates.Failed ? "upd.again" : "upd.button_one";
+            var go = row.State is UpdateStates.Failed or UpdateStates.Unknown ? "upd.again" : "upd.button_one";
             actions.Add(new LinkButton(SystemInstallPage.Address(row.Id), go, ButtonKind.Primary) { IconName = "upload", Words = [("name", BoardView.DisplayName(_words, row.Kind, row.Name))] });
         }
         Actions(page, row, actions);

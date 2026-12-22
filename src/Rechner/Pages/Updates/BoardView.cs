@@ -107,6 +107,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         var to = packages is null ? r.To : null;
         if (r.State == UpdateStates.Running && r.Job is null) from = (to is null ? from : from + " " + to) + " \u00b7 " + w["upd.running"];
         if (r.State == UpdateStates.Running && r.Job is null) to = null;
+        if (r.State == UpdateStates.Unknown) from += " \u00b7 " + w["upd.unknown_short"];      // the base row has no badge for it
         var progress = r.Job is { } job ? BoardRules.ProgressOf(job) : default;
         var button = canUpdate && BoardRules.CanStart(r);
         return new UpdateRow(Name(w, r), DetailHref(r.Id))
