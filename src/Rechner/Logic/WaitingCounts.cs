@@ -18,6 +18,9 @@ public sealed class WaitingCounts(TimeProvider time)
         _last[person ?? ""] = (security, skipped);
     }
 
+    /// <summary>What a page of one update knows before the list was ever read: whether a security update waits and how many are skipped. The list's own reading stands over it.</summary>
+    public void Learn(string? person, bool security, int skipped) => _last.TryAdd(person ?? "", (security, skipped));
+
     public int? Get(string? person) => _known.TryGetValue(person ?? "", out var k) && time.GetUtcNow() - k.At < Keep ? k.Count : null;
 
     public bool Security(string? person) => _last.TryGetValue(person ?? "", out var l) && l.Security;

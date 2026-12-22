@@ -20,6 +20,8 @@ public static class SystemUpdates
             "insert into system_updates (id, host_id, sub, started_by, started_at, packages, total, restart) values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8) on conflict (host_id) where state = 'running' do nothing",
             ct, run.Id, run.HostId, run.Sub, run.StartedBy, run.StartedAt.ToUniversalTime(), JsonSerializer.Serialize(run.Packages), run.Total, run.Restart) == 1;
 
+    private const string DoneSql = $"select {Columns} from system_updates where host_id = any($1) and state = 'done' and total > 0 and ended_at is not null order by ended_at desc limit $2";
+
     private const string LatestSql = $"select distinct on (host_id) {Columns} from system_updates where host_id = any($1) order by host_id, started_at desc";
 
     /// <summary>The newest install of each of these machines, as a part of a batch.</summary>
@@ -30,9 +32,8 @@ public static class SystemUpdates
         (await sql.QueryAsync(LatestSql, Map, ct, (object)hosts))
             .ToDictionary(r => r.HostId, StringComparer.Ordinal);
 
-    /// <summary>The installs of these machines that worked, newest first.</summary>
-    public static async ValueTask<IReadOnlyList<SystemRun>> Done(ISqlRead sql, string[] hosts, int max, CancellationToken ct) =>
-        await sql.QueryAsync($"select {Columns} from system_updates where host_id = any($1) and state = 'done' and total > 0 and ended_at is not null order by ended_at desc limit $2", Map, ct, hosts, max);
+    /// <summary>The installs of these machines that worked, newest first, as a part of a batch.</summary>
+    public static SqlBatch.Rows<SystemRun> Done(SqlBatch batch, string[] hosts, int max) => batch.Add(DoneSql, Map, hosts, max);
 
     public static async ValueTask<IReadOnlyList<SystemRun>> OpenRuns(ISqlRead sql, CancellationToken ct) =>
         await sql.QueryAsync($"select {Columns} from system_updates where state = 'running' order by started_at", Map, ct);

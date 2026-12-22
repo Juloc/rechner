@@ -9,7 +9,7 @@ namespace Rechner.Updates;
 /// An id that is not in the list is not found, the same as one that does not exist.
 /// </summary>
 [NoTool("the updates page's detail; no tool in V1")]
-public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPerson people, UpdatesTicker ticker, ListRefresher refresher, BrokenWatch watch, TimeProvider time) : Service<UpdateDetailQuery, UpdateDetail>
+public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPerson people, UpdatesTicker ticker, ListRefresher refresher, BrokenWatch watch, WaitingCounts counts, TimeProvider time) : Service<UpdateDetailQuery, UpdateDetail>
 {
     public override ServiceInfo Info => new(Op.Read, RechnerPermissions.Read);
 
@@ -36,6 +36,9 @@ public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPer
         if (item.Kind != UpdateStates.Agent && BoardRules.DockerMachine((await hosts.UpdateHosts(person)).Rows) is { } docker) row = row with { Machine = docker.Name };
         else if (item.Kind != UpdateStates.Agent) row = row with { Machine = "" };
         var skips = SkipRules.Merge(await Skips.Of(c.Sql, c.Caller.UserId, c.Ct), list.Skipped);
+        // the badge of the menu, before the list was ever read: what this reading can tell of the apps and agents
+        var waiting = list.Items.Where(i => i.State is UpdateStates.Ready or UpdateStates.Running).Select(i => BoardRules.Row(i)).ToList();
+        counts.Learn(person, waiting.Any(r => r.Security && !SkipRules.IsSkipped(r, skips)), waiting.Count(r => SkipRules.IsSkipped(r, skips)));
         return new UpdateDetail(row, UpdateProblem.None, Skipped: SkipRules.IsSkipped(row, skips));
     }
 

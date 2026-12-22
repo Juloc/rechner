@@ -84,9 +84,10 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         ? Notice.Info(new Say("upd.noright"), new LinkButton("/settings/connections", "problem.action_connection", ButtonKind.Quiet) { IconName = "globe" })
         : Notice.Warn("upd.away_text");
 
-    /// <summary>The name a row shows: the system packages by their system ("Debian-System"), the agent by the app's own words, everything else by its name.</summary>
+    /// <summary>The name a row shows: the system packages by their system ("Debian-System", "Windows"), the agent by the app's own words, everything else by its name.</summary>
     public static string DisplayName(Words w, string kind, string name) => kind switch
     {
+        BoardRow.System when name == "Windows" => name,
         BoardRow.System => name.Length > 0 ? w.With("upd.system_of", ("os", name)) : w["upd.system"],
         UpdateStates.Agent => w["upd.agent"],
         _ => name,
@@ -100,7 +101,9 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
     /// <summary>The family picture of an update, when the base embeds one for it.</summary>
     public static string? Picture(string id) => BoardRules.PictureId(id) is { } picture ? AppPictures.Href(picture) : null;
 
-    private static string Packages(Words w, BoardRow r) => w.With(r.Packages == 1 ? "upd.n_packages_one" : "upd.n_packages", ("n", N(r.Packages)));
+    /// <summary>"14 packages"; what waits on Windows is an update, not a package.</summary>
+    public static string Packages(Words w, BoardRow r) =>
+        w.With((r.Name == "Windows" ? "upd.n_updates" : "upd.n_packages") + (r.Packages == 1 ? "_one" : ""), ("n", N(r.Packages)));
 
     private UpdateRow Row(ref Html h, Words w, BoardRow r)
     {

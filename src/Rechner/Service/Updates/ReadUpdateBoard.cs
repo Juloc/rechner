@@ -21,9 +21,10 @@ public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IH
         var list = await updates.List(person, c.Ct);
         var jobs = await Jobs(person, list.Items, c.Ct);
         string[] ids = [.. read.Rows.Select(h => h.Id)];
-        var batch = c.Sql.Batch();      // the installs and the person's skips in one trip (PERF-02)
+        var batch = c.Sql.Batch();      // the installs, the person's skips and what was installed in one trip (PERF-02)
         var latest = SystemUpdates.Latest(batch, ids);
         var own = Skips.Of(batch, c.Caller.UserId);
+        var done = SystemUpdates.Done(batch, ids, BoardRules.MaxHistory);
         await batch.RunAsync(c.Ct);
         IReadOnlyDictionary<string, SystemRun> runs = latest.Items.ToDictionary(r => r.HostId, StringComparer.Ordinal);
         packages = [.. packages.Select(p => watch.Apply(p, runs.GetValueOrDefault(p.HostId), time.GetUtcNow()))];
@@ -34,7 +35,7 @@ public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IH
         var denied = ids.Where(refresher.Denied).ToHashSet(StringComparer.Ordinal);
         var (groups, quiet) = BoardRules.Group(read.Rows, packages, list.Items, jobs, runs, denied, time.GetUtcNow());
         var (shown, skipped) = SkipRules.Apply(groups, SkipRules.Merge(own.Items, list.Skipped));
-        var history = BoardRules.History(list.Items, jobs, await SystemUpdates.Done(c.Sql, ids, BoardRules.MaxHistory, c.Ct), read.Rows);
+        var history = BoardRules.History(list.Items, jobs, done.Items, read.Rows);
         if (list.Items.Any(i => i.State == UpdateStates.Running) || runs.Values.Any(r => r.State == RunStates.Running)) ticker.Watch(c.Caller.UserId);
         var board = new UpdateBoard(new(read.Rows, null), list.Problem, list.CheckedAt, shown, quiet, history, skipped);
         var waiting = board.Rows.Where(r => r.State is UpdateStates.Ready or UpdateStates.Running).ToList();

@@ -11,7 +11,7 @@ public sealed class HeadCard(BoardRow row) : IComponent
         var w = new Words(h.Texts);
         var system = row.Kind == BoardRow.System;
         var percent = row.Job is { } job && row.State != UpdateStates.Unknown ? BoardRules.ProgressOf(job).Percent : (int?)null;
-        new UpdateHead(BoardView.DisplayName(w, row.Kind, row.Name), system ? w.With(row.Packages == 1 ? "upd.n_packages_one" : "upd.n_packages", ("n", row.Packages.ToString(CultureInfo.InvariantCulture))) : row.To ?? "")
+        new UpdateHead(BoardView.DisplayName(w, row.Kind, row.Name), system ? BoardView.Packages(w, row) : row.To ?? "")
         {
             From = system ? null : row.From,
             Where = row.Machine.Length > 0 ? row.Machine : w["upd.apps_place"],
