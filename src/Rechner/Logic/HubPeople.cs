@@ -24,6 +24,16 @@ public sealed class HubPeople(NpgsqlDataSource db, TimeProvider time) : IHubPers
         return found;
     }
 
+    public async ValueTask<string?> SubOwn(Guid userId, CancellationToken ct = default)
+    {
+        if (_known.TryGetValue(userId, out var last) && time.GetUtcNow() - last.At < Keep) return last.Sub;
+        await using var cmd = db.CreateCommand("select hub_sub from users where id = $1 and hub_sub is not null and state = 'active'");
+        cmd.Parameters.Add(new NpgsqlParameter { Value = userId });
+        var found = await cmd.ExecuteScalarAsync(ct) as string;
+        _known[userId] = (time.GetUtcNow(), found);
+        return found;
+    }
+
     public string? Known(Guid userId) => _known.TryGetValue(userId, out var last) ? last.Sub : null;
 
     public async ValueTask<IReadOnlyList<string>> All(CancellationToken ct = default)

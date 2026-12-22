@@ -1,0 +1,40 @@
+using Rechner.Updates;
+
+namespace Rechner;
+
+/// <summary>
+/// The updates of apps, agents and JulOS itself that wait, and how one is started and followed. Every call names the JulOS person it is made for. The system packages of the machines are not here: they come from <see cref="IHostSource.Updates"/>.
+/// </summary>
+public interface IUpdateSource
+{
+    ValueTask<UpdateListing> List(string? person, CancellationToken ct = default);
+    ValueTask<UpdateStart> Start(string? person, string id, CancellationToken ct = default);
+
+    /// <summary>The job; null when it cannot be read or does not exist.</summary>
+    ValueTask<UpdateJob?> Job(string? person, Guid jobId, CancellationToken ct = default);
+}
+
+/// <summary>
+/// The one update source the app uses, chosen at every call like <see cref="ChosenHosts"/>: JulOS when the connection holds the right <c>updates</c>; a connection without it (hosts and agent only) shows no apps and agents and says to connect again;
+/// without a usable connection the made-up updates in development, else none.
+/// </summary>
+public sealed class ChosenUpdates(IHubLink link, JulosUpdates julos, FakeUpdates fake, FakeAllowed allowed) : IUpdateSource
+{
+    private async ValueTask<(IUpdateSource? Source, UpdateProblem Problem)> Pick(CancellationToken ct)
+    {
+        var door = await link.Open(ct);
+        if (door is not null && door.Scopes.Contains(HubDoor.Updates)) return (julos, UpdateProblem.None);
+        if (door is { Ready: true }) return (null, UpdateProblem.NoRight);
+        if (allowed.Value) return (fake, UpdateProblem.None);
+        return (null, door is null ? UpdateProblem.NotConnected : UpdateProblem.NoRight);
+    }
+
+    public async ValueTask<UpdateListing> List(string? person, CancellationToken ct = default) =>
+        await Pick(ct) is { Source: { } s } ? await s.List(person, ct) : UpdateListing.Failed((await Pick(ct)).Problem);
+
+    public async ValueTask<UpdateStart> Start(string? person, string id, CancellationToken ct = default) =>
+        await Pick(ct) is { Source: { } s } ? await s.Start(person, id, ct) : UpdateStart.No("not_permitted");
+
+    public async ValueTask<UpdateJob?> Job(string? person, Guid jobId, CancellationToken ct = default) =>
+        await Pick(ct) is { Source: { } s } ? await s.Job(person, jobId, ct) : null;
+}

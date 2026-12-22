@@ -5,7 +5,7 @@ namespace Rechner;
 /// <summary>Where and with which key this app calls JulOS (the hub), and what the connect granted.</summary>
 public sealed record HubDoor(string Base, string Key, IReadOnlyList<string> Scopes)
 {
-    public const string Hosts = "hosts", Agent = "agent";
+    public const string Hosts = "hosts", Agent = "agent", Updates = "updates";
 
     /// <summary>The two rights this app needs: to read the list of machines and to send requests to their agents (<c>BaseAppOptions.HubScopes</c>, decision 416).</summary>
     public bool Ready => Scopes.Contains(Hosts) && Scopes.Contains(Agent);
@@ -40,6 +40,9 @@ public sealed class BaseHubLink(AppConnections connections, IHubKeySource keys, 
 public interface IHubPerson
 {
     ValueTask<string?> Sub(Guid userId, Base.Data.SqlScope sql, CancellationToken ct = default);
+
+    /// <summary>The same for a service that holds no connection of the request (an execute service, which calls another server): read on a connection of its own.</summary>
+    ValueTask<string?> SubOwn(Guid userId, CancellationToken ct = default);
 
     /// <summary>The sub from memory with no wait (the badge of the menu must not await); null when not read yet or none.</summary>
     string? Known(Guid userId);
