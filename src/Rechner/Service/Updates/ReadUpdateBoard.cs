@@ -23,6 +23,10 @@ public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IH
         string[] ids = [.. read.Rows.Select(h => h.Id)];
         var runs = await SystemUpdates.Latest(c.Sql, ids, c.Ct);
         packages = [.. packages.Select(p => watch.Apply(p, runs.GetValueOrDefault(p.HostId), time.GetUtcNow()))];
+        // no word of a repair while a package program is in the process list
+        for (var i = 0; i < packages.Count; i++)
+            if (packages[i].Broken && await PackagePrograms.See(hosts, person, packages[i].HostId) == ProgramSight.Running)
+                packages = [.. packages.Select((p, n) => n == i ? p with { Unsettled = true } : p)];
         var denied = ids.Where(refresher.Denied).ToHashSet(StringComparer.Ordinal);
         var (groups, quiet) = BoardRules.Group(read.Rows, packages, list.Items, jobs, runs, denied, time.GetUtcNow());
         var history = BoardRules.History(list.Items, jobs, await SystemUpdates.Done(c.Sql, ids, BoardRules.MaxHistory, c.Ct), read.Rows);

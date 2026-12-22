@@ -27,6 +27,12 @@ public static class SystemRunRules
     /// <summary>A package program may still run on the machine, so nothing new is ordered: the end of the run is not shown.</summary>
     public static bool MayStillRun(SystemRun? run) => run is { Over: false } && (run.State == RunStates.Unknown || run.State == RunStates.Failed && run.Code == "apt_locked");
 
+    /// <summary>The run ended in a way that left a package program possibly at work: the process list is read before anything new.</summary>
+    public static bool WasOpen(SystemRun? run) => run is { State: RunStates.Unknown } or { Over: true } or { Code: "apt_locked" or "repair" };
+
+    /// <summary>Two looks at the process list this far apart that show no package program end the wait early.</summary>
+    public static readonly TimeSpan Idle = TimeSpan.FromSeconds(15);
+
     /// <summary>What of a reading moves while apt is at work: the run's packages that still wait and what is half set up.</summary>
     public static string Fingerprint(SystemRun run, HostUpdates h) =>
         string.Join(",", run.Packages.Select(p => h.Packages.FirstOrDefault(x => x.Name == p.Name) is { } left ? left.Name + "@" + left.Installed : null).Where(x => x is not null))
@@ -37,7 +43,7 @@ public static class SystemRunRules
     /// shows nothing.
     /// </summary>
     public static bool Proven(SystemRun run, HostUpdates h) =>
-        h is { Problem: HostProblem.None, Broken: false, ListsOld: false, Truncated: false }
+        h is { Problem: HostProblem.None, Broken: false, AuditUnknown: false, ListsOld: false, Truncated: false }
         && run.Packages.All(p => h.Packages.FirstOrDefault(x => x.Name == p.Name) is not { } left || left.Installed == p.To);
 
     /// <summary>Why nothing can be installed on this machine now (a code with a text <c>err.sys.*</c>), or null.</summary>
@@ -52,7 +58,7 @@ public static class SystemRunRules
     /// <summary>Why nothing can be repaired on this machine now, or null when packages are half set up.</summary>
     public static string? WhyNotRepair(HostUpdates h) => h.Problem switch
     {
-        HostProblem.None => !h.Broken ? "not_broken" : h.Unsettled ? "checking" : null,
+        HostProblem.None => !h.Broken ? h.AuditUnknown ? "no_audit" : "not_broken" : h.Unsettled ? "checking" : null,
         HostProblem.Offline or HostProblem.NoAgent => "offline",
         HostProblem.NotPermitted => "not_permitted",
         _ => "away",

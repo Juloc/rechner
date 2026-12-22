@@ -15,9 +15,12 @@ public sealed class BrokenWatch
     public HostUpdates Apply(HostUpdates h, SystemRun? last, DateTimeOffset now)
     {
         if (h.Problem != HostProblem.None) return h;
+        var verdict = last is { Code: "repair", Over: true, EndedAt: { } ended } && now - ended < BoardRules.ShowRunFor;
+        // an agent that cannot audit cannot take the job's own word back
+        if (!h.Broken && h.AuditUnknown && verdict) return h with { Broken = true };
         if (!h.Broken) { _seen.TryRemove(h.HostId, out _); return h; }
         var seen = string.Join(",", (h.BrokenNames ?? []).Order(StringComparer.Ordinal));
         var since = _seen.AddOrUpdate(h.HostId, (seen, now), (_, was) => was.Seen == seen ? was : (seen, now)).Since;
-        return last is { Code: "repair", Over: true } || now - since >= SystemRunRules.Wait ? h : h with { Unsettled = true };
+        return verdict || now - since >= SystemRunRules.Wait ? h : h with { Unsettled = true };
     }
 }

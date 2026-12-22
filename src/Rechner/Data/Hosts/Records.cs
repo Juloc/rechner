@@ -28,9 +28,9 @@ public enum HostProblem
 }
 
 /// <summary>What a source tells of one reading: the rows and, when they could not be read, why (the rows are empty then).</summary>
-public sealed record HostReading<T>(IReadOnlyList<T> Rows, HostProblem Problem = HostProblem.None)
+public sealed record HostReading<T>(IReadOnlyList<T> Rows, HostProblem Problem = HostProblem.None, bool Complete = false)
 {
-    public static HostReading<T> Of(IReadOnlyList<T> rows) => new(rows);
+    public static HostReading<T> Of(IReadOnlyList<T> rows, bool complete = false) => new(rows, Complete: complete);
     public static HostReading<T> Failed(HostProblem problem) => new([], problem);
 }
 
@@ -105,10 +105,11 @@ public enum CopyKind { Btrfs, Zfs, ListOnly, Unknown }
 /// <param name="BrokenNames">The half set up packages, as far as the agent names them.</param>
 /// <param name="Truncated">The agent cut its package list: what it leaves out proves nothing.</param>
 /// <param name="Unsettled">Half set up, but not yet quiet long enough to say so: a package program may be at work.</param>
+/// <param name="AuditUnknown">The agent cannot say whether something is half set up (an older one never can): an empty <paramref name="Broken"/> then means nothing.</param>
 /// <param name="Broken">Packages are half set up (an install that stopped): nothing more is installed until they are repaired.</param>
 public sealed record HostUpdates(string HostId, string Name, HostState State, CopyKind Copy, int Open, int Security, bool Kernel, IReadOnlyList<PackageUpdate> Packages, HostProblem Problem = HostProblem.None,
     DateTimeOffset? ListsCheckedAt = null, bool ListsOld = false, bool ListsTold = false, TimeSpan? ListsAge = null, bool Broken = false, int Removals = 0, long? RootFree = null, long? BootFree = null,
-    IReadOnlyList<string>? BrokenNames = null, bool Truncated = false, bool Unsettled = false)
+    IReadOnlyList<string>? BrokenNames = null, bool Truncated = false, bool Unsettled = false, bool AuditUnknown = false)
 {
     public static readonly TimeSpan OldAfter = TimeSpan.FromDays(2);
     /// <summary>Older lists (or of unknown age) are refreshed by the daily refresh.</summary>

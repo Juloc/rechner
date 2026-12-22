@@ -7,12 +7,12 @@ namespace Rechner.Updates;
 /// <summary>The statements of the table <c>system_updates</c>. A caller names only machines of the person's own list (DATA-03, docs/DECISIONS.md); the worker reads every open row.</summary>
 public static class SystemUpdates
 {
-    private const string Columns = "id, host_id, sub, started_by, started_at, ended_at, packages::text, done, total, state, code, restart, confirmed, held, seen, seen_at, over";
+    private const string Columns = "id, host_id, sub, started_by, started_at, ended_at, packages::text, done, total, state, code, restart, confirmed, held, seen, seen_at, over, idle_since";
 
     private static SystemRun Map(NpgsqlDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetFieldValue<DateTimeOffset>(4), r.IsDBNull(5) ? null : r.GetFieldValue<DateTimeOffset>(5),
         JsonSerializer.Deserialize<List<RunPackage>>(r.GetString(6)) ?? [], r.GetInt32(7), r.GetInt32(8), r.GetString(9), r.IsDBNull(10) ? null : r.GetString(10), r.GetBoolean(11), r.GetBoolean(12), r.GetInt32(13),
-        r.IsDBNull(14) ? null : r.GetString(14), r.IsDBNull(15) ? null : r.GetFieldValue<DateTimeOffset>(15), r.GetBoolean(16));
+        r.IsDBNull(14) ? null : r.GetString(14), r.IsDBNull(15) ? null : r.GetFieldValue<DateTimeOffset>(15), r.GetBoolean(16), r.IsDBNull(17) ? null : r.GetFieldValue<DateTimeOffset>(17));
 
     /// <summary>Writes a new open row; false when the machine already has one (the database decides).</summary>
     public static async Task<bool> Open(SqlTx tx, SystemRun run, CancellationToken ct) =>
@@ -41,8 +41,8 @@ public static class SystemUpdates
         await tx.ExecAsync("update system_updates set state = 'done', code = 'ok', done = total, restart = $2, held = $3, over = true where id = $1 and state <> 'running'", ct, id, restart, held);
 
     /// <summary>What the last reading showed and since when; with it the state and the code the run has now.</summary>
-    public static async Task Observe(SqlTx tx, Guid id, string state, string code, string seen, DateTimeOffset since, bool over, CancellationToken ct) =>
-        await tx.ExecAsync("update system_updates set state = $2, code = $3, seen = $4, seen_at = $5, over = $6 where id = $1 and state <> 'running'", ct, id, state, code, seen, since.ToUniversalTime(), over);
+    public static async Task Observe(SqlTx tx, Guid id, string state, string code, string seen, DateTimeOffset since, bool over, DateTimeOffset? idle, CancellationToken ct) =>
+        await tx.ExecAsync("update system_updates set state = $2, code = $3, seen = $4, seen_at = $5, over = $6, idle_since = $7 where id = $1 and state <> 'running'", ct, id, state, code, seen, since.ToUniversalTime(), over, idle?.ToUniversalTime());
 
     /// <summary>The agent lists the job: its count, and from now on a job it no longer knows is lost, not unstarted.</summary>
     public static async Task Progress(SqlTx tx, Guid id, int done, int total, CancellationToken ct) =>

@@ -178,6 +178,8 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
         if (host.Broken && !running) page.Add(Notice.Warn(host.Unsettled ? "err.sys.checking" : "err.sys.broken"));
         if (!running && SystemInstallPage.Blocked(_detail) is { } blocked) page.Add(blocked);
         if (row is { Job.Outcome: RunStates.Done, Restart: true }) page.Add(new Muted("sys.old_libs"));
+        if (_detail.Blind) page.Add(new Muted("sys.blind"));
+        if (row is { Job.Outcome: RunStates.Done or RunStates.Unknown } && host.AuditUnknown) page.Add(new Muted("sys.no_audit"));
         page.Add(new Lists(host, _detail.RefreshDenied));
         About(page, row, Notes(_words, host, row));
         page.Add(new Table<PackageUpdate>(host.Packages, Columns, host.Broken ? "upd.sys_broken" : host.ListsOld ? "upd.none_old" : "upd.none")
