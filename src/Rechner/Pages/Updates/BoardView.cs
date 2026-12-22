@@ -6,8 +6,8 @@ using Rechner.Hosts;
 namespace Rechner.Updates;
 
 /// <summary>
-/// The content of the updates page that changes while something runs: the head, a notice when apps and agents cannot be read, one list per machine (JulOS and the apps on the machine that runs them, its system packages, its agent), a card per machine that is up to date,
-/// the line about the safety net and what was updated lately. The words are made while it is written, in the person's language. Built from the base's parts only.
+/// The content of the updates page that changes while something runs (the owner's design of 22 December): the facts as large tags, a notice when apps and agents cannot be read, one list per machine (JulOS and the apps on the machine that runs them,
+/// its system packages, its agent), a card per machine that is up to date, the skipped ones apart, the line about the safety net and what was updated lately. The words are made while it is written, in the person's language. Built from the base's parts only.
 /// </summary>
 public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
 {
@@ -19,18 +19,20 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
     {
         var w = new Words(h.Texts);
         h.Open(Tag.Div); h.Class("stack"u8);
-        WriteHero(ref h, w);
+        WriteFacts(ref h, w);
+        PillData.Write(ref h, canUpdate ? PillLabel(w) : "");
         if (board.Source != UpdateProblem.None) SourceNotice(board.Source).Write(ref h);
         foreach (var group in board.Groups)
         {
             var rows = new List<UpdateRow>();
-            foreach (var r in group.Rows) rows.Add(Row(w, r));
+            foreach (var r in group.Rows) rows.Add(Row(ref h, w, r));
             new UpdateList(rows)
             {
                 Title = group.Machine ?? w["upd.apps"], Subtitle = group.Machine is null ? w["upd.apps_sub"] : Subtitle(w, group.Os, group.Docker, group.RefreshDenied), Symbol = group.Machine is null ? "grid" : "monitor",
             }.Write(ref h);
         }
         WriteQuiet(ref h, w);
+        WriteSkipped(ref h, w);
         if (board.Groups.Count > 0) new UpdateNote(w["upd.note"]).Write(ref h);
         WriteHistory(ref h, w);
         if (board.Rows.Any(r => r.State == UpdateStates.Running)) new NoScriptRefresh(5).Write(ref h);
@@ -47,6 +49,28 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         return parts.Count > 0 ? string.Join(" \u00b7 ", parts) : null;
     }
 
+    private void WriteFacts(ref Html h, Words w)
+    {
+        var hero = BoardRules.HeroOf(board);
+        new UpdateFacts
+        {
+            Security = hero?.Security ?? 0, Restart = hero?.Restart ?? 0, PutBack = board.Rows.Count(r => r.State == UpdateStates.PutBack), Done = hero?.State == UpdateHeroState.Done,
+            Checked = board.CheckedAt is { } at ? w.With("upd.why_checked", ("time", h.StampText(at))) : null,
+        }.Write(ref h);
+    }
+
+    /// <summary>The words of the first key while the page stands: how far the run is, else how many "Update all" starts; empty when neither.</summary>
+    public string PillLabel(Words w)
+    {
+        if (board.Rows.Any(r => r.State == UpdateStates.Running)) return w.With("upd.running_pct", ("n", N(Percent)));
+        return Startable > 0 ? w.With("upd.all", ("n", N(Startable))) : "";
+    }
+
+    /// <summary>"Update all" leaves the system packages out: they are installed per machine, after their own question; the skipped ones are not among the rows.</summary>
+    public int Startable => board.Rows.Count(r => r.Kind != BoardRow.System && BoardRules.CanStart(r));
+
+    public int Percent => BoardRules.HeroOf(board)?.Percent ?? 0;
+
     private void WriteHistory(ref Html h, Words w)
     {
         if (board.History is not { Count: > 0 } past) return;
@@ -59,22 +83,6 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
     public static Notice SourceNotice(UpdateProblem problem) => problem == UpdateProblem.NoRight
         ? Notice.Info(new Say("upd.noright"), new LinkButton("/settings/connections", "problem.action_connection", ButtonKind.Quiet) { IconName = "globe" })
         : Notice.Warn("upd.away_text");
-
-    private void WriteHero(ref Html h, Words w)
-    {
-        if (BoardRules.HeroOf(board) is not { } hero) return;
-        var why = new List<string>();
-        if (hero.Security > 0) why.Add(w.With(hero.Security == 1 ? "upd.why_security_one" : "upd.why_security", ("n", N(hero.Security))));
-        if (hero.Restart > 0) why.Add(w.With(hero.Restart == 1 ? "upd.why_restart_one" : "upd.why_restart", ("n", N(hero.Restart))));
-        if (board.CheckedAt is { } at) why.Add(w.With("upd.why_checked", ("time", h.StampText(at))));
-        new UpdateHero(hero.State, hero.Count)
-        {
-            ImageHref = AppPictures.Href("hosts"),
-            Why = why.Count > 0 ? string.Join(" \u00b7 ", why) : null,
-            Percent = hero.Percent,
-            Now = hero.Running is { } r ? Name(w, r) + ": " + BoardRules.Now(w, r) : null,
-        }.Write(ref h);
-    }
 
     /// <summary>The name a row shows: the system packages by their system ("Debian-System"), the agent by the app's own words, everything else by its name.</summary>
     public static string DisplayName(Words w, string kind, string name) => kind switch
@@ -92,7 +100,9 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
     /// <summary>The family picture of an update, when the base embeds one for it.</summary>
     public static string? Picture(string id) => BoardRules.PictureId(id) is { } picture ? AppPictures.Href(picture) : null;
 
-    private UpdateRow Row(Words w, BoardRow r)
+    private static string Packages(Words w, BoardRow r) => w.With(r.Packages == 1 ? "upd.n_packages_one" : "upd.n_packages", ("n", N(r.Packages)));
+
+    private UpdateRow Row(ref Html h, Words w, BoardRow r)
     {
         // a running one without a readable job shows no meter: it only says that it runs
         var state = r.State switch
@@ -102,23 +112,49 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
             UpdateStates.PutBack or UpdateStates.Failed => UpdateRowState.Failed,
             _ => UpdateRowState.Ready,
         };
-        var packages = r.Kind == BoardRow.System ? w.With(r.Packages == 1 ? "upd.n_packages_one" : "upd.n_packages", ("n", N(r.Packages))) : null;
+        var packages = r.Kind == BoardRow.System ? Packages(w, r) : null;
         var from = packages ?? r.From;
         var to = packages is null ? r.To : null;
         if (r.State == UpdateStates.Running && r.Job is null) from = (to is null ? from : from + " " + to) + " \u00b7 " + w["upd.running"];
         if (r.State == UpdateStates.Running && r.Job is null) to = null;
         if (r.State == UpdateStates.Unknown) from += " \u00b7 " + w[r.Job is null ? "upd.sys_checking" : "upd.unknown_short"];      // the base row has no badge for it
         var progress = r.Job is { } job ? BoardRules.ProgressOf(job) : default;
-        var button = canUpdate && BoardRules.CanStart(r);
+        // the keys keep their room while the row runs or is done (the base hides them there)
+        var held = r.State is UpdateStates.Running or UpdateStates.Done;
+        var update = canUpdate && (BoardRules.CanStart(r) || (held && (r.Startable || r.Kind == BoardRow.System)));
+        var skip = canUpdate && r.Mark.Length > 0 && !r.Broken && (held || SkipRules.CanSkip(r));
+        var title = Name(w, r) + " " + (r.To ?? "");
         return new UpdateRow(Name(w, r), DetailHref(r.Id))
         {
             Id = r.Id, State = state, From = from, To = to, SizeBytes = r.State == UpdateStates.Unknown ? null : r.SizeBytes, Symbol = Symbol(r.Kind), ImageHref = Picture(r.Id), Security = r.Security && state != UpdateRowState.Done, Restart = r.Restart,
             Step = progress.Step, StepPercent = progress.StepPercent, Percent = progress.Percent,
             Now = state is UpdateRowState.Running or UpdateRowState.Failed ? BoardRules.Now(w, r) : null,
             Note = state == UpdateRowState.Done ? w.With("upd.runs", ("to", r.To ?? "")) : null,
-            ActionAddress = button ? "/updates" : null,
-            ActionFields = button ? [("id", r.Id)] : [],
+            ActionAddress = update ? "/updates" : null,
+            ActionFields = update ? [("id", r.Id)] : [],
+            SkipAddress = skip ? "/updates" : null,
+            SkipFields = skip ? [("skip", r.Id), ("mark", r.Mark)] : [],
+            Notes = NotesView.Of(ref h, w, r, title.Trim()),
         };
+    }
+
+    // the skipped ones in a group of their own; a security update keeps its tag there
+    private void WriteSkipped(ref Html h, Words w)
+    {
+        if (board.Skipped is not { Count: > 0 } skipped) return;
+        var rows = new List<UpdateRow>(skipped.Count);
+        foreach (var r in skipped)
+        {
+            var system = r.Kind == BoardRow.System;
+            rows.Add(new UpdateRow(Name(w, r), DetailHref(r.Id))
+            {
+                Id = r.Id, Undo = true, From = system ? Packages(w, r) : null, To = system ? null : r.To, Symbol = Symbol(r.Kind), ImageHref = Picture(r.Id), Security = r.Security, Restart = r.Restart,
+                SkipAddress = canUpdate ? "/updates" : null,
+                SkipFields = canUpdate ? [("unskip", r.Id)] : [],
+                Notes = NotesView.Of(ref h, w, r, (Name(w, r) + " " + (r.To ?? "")).Trim()),
+            });
+        }
+        new UpdateList(rows) { Title = w["upd.skipped"], Subtitle = w["upd.skipped_sub"], Symbol = "skip-next" }.Write(ref h);
     }
 
     private void WriteQuiet(ref Html h, Words w)

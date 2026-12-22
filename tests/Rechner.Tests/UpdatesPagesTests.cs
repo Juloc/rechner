@@ -77,7 +77,7 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
     public async Task The_list_shows_every_update_by_machine_with_buttons_only_where_one_may_start()
     {
         var html = await Page("/updates");
-        foreach (var words in new[] { "Todo", "Notes", "JulOS agent", "Debian system", "3 packages", "Update all (3)", "5 updates" })
+        foreach (var words in new[] { "Todo", "Notes", "JulOS agent", "Debian system", "3 packages", "Update all (3)", "Check for updates" })
             Assert.Contains(words, html);
         Assert.DoesNotContain("name=\"id\" value=\"julos\"", html);
         Assert.Contains("name=\"id\" value=\"app:todo\"", html);
@@ -86,8 +86,9 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
         // the update without a button says so on its own page, in one quiet line
         var bare = await Page("/updates/julos");
         Assert.Contains("This update has no button yet.", bare);
-        // nothing to start there: no pill, and no line of its own for looking again
-        Assert.DoesNotContain("actions-dock", bare);
+        // nothing to start there: the pill only skips it, and looking again stands on the list
+        Assert.DoesNotContain("upd-go", bare);
+        Assert.Contains("form=\"upd-skip\"", bare);
         Assert.DoesNotContain("upd-search", bare);
     }
 

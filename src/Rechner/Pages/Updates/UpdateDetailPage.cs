@@ -6,11 +6,11 @@ using Rechner.Hosts;
 namespace Rechner.Updates;
 
 /// <summary>
-/// One update: its head with the ring, its five steps live (all lines from the start; the timeline asks this app's own server) and what keeps it safe; the button in the pill. The system packages of a machine show their table instead
+/// One update: its head with the ring, what is new (the notes of its version), its five steps live (all lines from the start; the timeline asks this app's own server) and what keeps it safe; in the pill the button and "Skip". The system packages of a machine show their table instead
 /// (search, kind), the steps while and after an install, and the button that leads to the question (<see cref="SystemInstallPage"/>).
 /// </summary>
 [Page("/updates/{id}", RechnerPermissions.Read)]
-public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchUpdates search, TimeProvider time, TextCatalog texts) : Page
+public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpdate skip, UnskipUpdate unskip, TimeProvider time, TextCatalog texts) : Page
 {
     private UpdateDetail _detail = null!;
     private Words _words;
@@ -33,10 +33,15 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var id = c.Route("id") ?? "";
-        if (form.Get("search") == "1")
+        if (form.Get("skip") == "1")
         {
-            var looked = await c.Run(search, default);
-            return looked.Ok ? PageResult.Redirect("/updates/" + id, "upd.searched") : UpdatesPage.Answer(looked.Error!);
+            var put = await c.Run(skip, new SkipInput(id, form.Get("mark") ?? ""));
+            return put.Ok ? PageResult.Redirect("/updates") : UpdatesPage.Answer(put.Error!);
+        }
+        if (form.Get("unskip") == "1")
+        {
+            var back = await c.Run(unskip, id);
+            return back.Ok ? PageResult.Redirect("/updates/" + id) : UpdatesPage.Answer(back.Error!);
         }
         if (id.StartsWith("system:", StringComparison.Ordinal))
             return c.Allows(RechnerPermissions.Update) ? PageResult.Redirect(SystemInstallPage.Address(id)) : PageResult.Fail(Error.Forbidden());
@@ -61,15 +66,18 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
         var head = new HeadCard(row);
         var running = row.State == UpdateStates.Running;
         page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);
+        page.Add(new NotesCard(row));
         page.Add(new Card("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow())));
-        About(page, row, row.Notes);
+        page.Add(new Card("upd.safety", new SafetyNet(row)));
         // no button yet: one quiet line where the button would be
         if (row is { State: UpdateStates.Ready, Startable: false }) page.Add(new Muted(new Say("err.upd.not_yet")));
         if (!_canUpdate) return;
         var actions = new List<IComponent>();
-        if (BoardRules.CanTry(row))
+        if (running) actions.Add(UpdatesPage.RunningKey("/updates/" + row.Id, row.Job is { } job ? BoardRules.ProgressOf(job).Percent : 0));
+        else if (BoardRules.CanTry(row))
         {
-            page.Add(new Form("/updates/" + row.Id) { Id = "upd-go", Layout = "" });
+            // a page that shows the update as skipped says so, so the start is not refused as a stale one
+            page.Add(new Form("/updates/" + row.Id, [.. _detail.Skipped ? [new HiddenField("skipped", "1")] : Array.Empty<IComponent>()]) { Id = "upd-go", Layout = "" });
             actions.Add(row.State == UpdateStates.Ready
                 ? new Button("upd.button_one", ButtonKind.Primary) { FormId = "upd-go", IconName = "upload", Words = [("name", BoardView.DisplayName(_words, row.Kind, row.Name))] }
                 : new Button("upd.again", ButtonKind.Primary) { FormId = "upd-go", IconName = "upload" });
@@ -77,21 +85,30 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
         Actions(page, row, actions);
     }
 
-    // "what is new" beside the safety net on a wide screen, under each other on a phone; what nobody says is left out
-    private static void About(PageBody page, BoardRow row, IReadOnlyList<string>? notes)
-    {
-        var safety = new Card("upd.safety", new SafetyNet(row));
-        if (notes is not { Count: > 0 }) page.Add(safety);
-        else page.Add(new PanelRow((1, new Card("upd.news", new News(notes))), (1, safety)));
-    }
-
-    // the page's button with "Check for updates" behind its "⋮"; a page with nothing to start has no pill at all (the line stays on the list)
+    // beside the page's main key: skip this version, or show a skipped one again
     private void Actions(PageBody page, BoardRow row, List<IComponent> actions)
     {
-        if (actions.Count == 0) return;
-        page.Add(new Form("/updates/" + row.Id, new HiddenField("search", "1")) { Id = "upd-search", Layout = "" });
-        actions.Add(UpdatesPage.SearchButton("upd-search"));
-        page.Add(new ActionBar(null, null, [.. actions]) { Pill = true });
+        if (_detail.Skipped)
+        {
+            page.Add(new Form("/updates/" + row.Id, new HiddenField("unskip", "1")) { Id = "upd-skip", Layout = "" });
+            actions.Add(new Button("upd.show_again", ButtonKind.Quiet) { FormId = "upd-skip", IconName = "refund" });
+        }
+        else if (SkipRules.CanSkip(row))
+        {
+            page.Add(new Form("/updates/" + row.Id, new HiddenField("skip", "1"), new HiddenField("mark", row.Mark)) { Id = "upd-skip", Layout = "" });
+            actions.Add(new Button("upd.skip", ButtonKind.Quiet) { FormId = "upd-skip", IconName = "skip-next" });
+        }
+        if (actions.Count > 0) page.Add(new ActionBar(null, null, [.. actions]) { Pill = true });
+    }
+
+    // what is new, first on the page; an update without notes has no card
+    private sealed class NotesCard(BoardRow row) : IComponent
+    {
+        public void Write(ref Html h)
+        {
+            var w = new Words(h.Texts);
+            NotesView.Of(ref h, w, row, w.With("upd.news_in", ("to", row.To ?? "")))?.Write(ref h);
+        }
     }
 
     private sealed class News(IReadOnlyList<string> lines) : IComponent
@@ -173,13 +190,14 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
         var running = row.State == UpdateStates.Running;
         var head = new HeadCard(row);
         page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);
-        if (row.Job is not null || row.Startable) page.Add(new Card("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow())));
         if (_detail.Problem != HostProblem.None) { page.Add(ProblemView.For(_detail.Problem, true)); return; }
         if (host.Broken && !running) page.Add(Notice.Warn(host.Unsettled ? "err.sys.checking" : "err.sys.broken"));
         if (!running && SystemInstallPage.Blocked(_detail) is { } blocked) page.Add(blocked);
         if (row is { Job.Outcome: RunStates.Done, Restart: true }) page.Add(new Muted("sys.old_libs"));
         page.Add(new Lists(host, _detail.RefreshDenied));
-        About(page, row, Notes(_words, host, row));
+        if (Contents(_words, host, row) is { } lines) page.Add(new Card("upd.contents", new News(lines)));
+        if (row.Job is not null || row.Startable) page.Add(new Card("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow())));
+        page.Add(new Card("upd.safety", new SafetyNet(row)));
         page.Add(new Table<PackageUpdate>(host.Packages, Columns, host.Broken ? "upd.sys_broken" : host.ListsOld ? "upd.none_old" : "upd.none")
         {
             LabelKey = "upd.system", Explorer = true, Head = Bar(),
@@ -187,6 +205,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
         });
         if (!_canUpdate) return;
         var actions = new List<IComponent>();
+        if (running) actions.Add(UpdatesPage.RunningKey("/updates/" + row.Id, row.Job is { } job ? BoardRules.ProgressOf(job).Percent : 0));
         if (row.Broken && !_detail.Wait) actions.Add(new LinkButton(SystemRepairPage.Address(row.Id), "sys.repair", ButtonKind.Primary) { IconName = "upload" });
         if (BoardRules.CanTry(row))
         {
@@ -197,7 +216,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
     }
 
     // what the package list itself says: the first names, how many close a security hole, a new kernel
-    private static List<string>? Notes(Words w, HostUpdates host, BoardRow row)
+    private static List<string>? Contents(Words w, HostUpdates host, BoardRow row)
     {
         if (host.Packages.Count == 0) return null;
         var names = string.Join(", ", host.Packages.Take(3).Select(p => p.Name));

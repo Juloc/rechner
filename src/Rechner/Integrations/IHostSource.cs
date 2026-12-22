@@ -60,6 +60,7 @@ public sealed class RechnerBadges(IHostSource source, IUpdateSource updates, IHu
     {
         if (place.Path != "/updates") return MenuBadge.None;
         var person = people.Known(caller.UserId);
-        return MenuBadge.Of(counts.Get(person) ?? Math.Max(0, source.UpdatesOpen(person) + updates.Waiting(person) - counts.Skipped(person)));
+        // one count: amber while a security update waits, else the app's colour
+        return MenuBadge.Of(counts.Get(person) ?? Math.Max(0, source.UpdatesOpen(person) + updates.Waiting(person) - counts.Skipped(person)), counts.Security(person) ? MenuBadgeTone.Amber : MenuBadgeTone.Accent);
     }
 }

@@ -777,10 +777,10 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_badge_shows_the_number_the_head_says()
+    public async Task The_badge_shows_the_number_of_waiting_rows_amber_with_a_security_fix()
     {
-        var head = await Page("/updates");
-        Assert.Contains("5 updates", head);
-        Assert.Matches("class=\"nav-badge count\"[^>]*>(<[^>]+>)*5<", head);
+        var page = await Page("/updates");
+        Assert.Equal(5, Regex.Matches(page, "<li class=\"ur-row").Count);
+        Assert.Matches("class=\"nav-badge count nv-amber\"[^>]*>(<[^>]+>)*5<", page);
     }
 }

@@ -18,7 +18,16 @@ public sealed class HeadCard(BoardRow row) : IComponent
             Symbol = BoardView.Symbol(row.Kind), ImageHref = BoardView.Picture(row.Id), Security = row.Security, Restart = row.Restart,
             Percent = percent,
             RingState = row.Job?.Outcome switch { null or RunStates.Unknown => "", UpdateStates.Done => "ok", _ => "danger" },
-            RingText = w["updring." + BoardRules.RingWord(row)],
+            RingText = TimeLeft(w, h.Context.Now) ?? w["updring." + BoardRules.RingWord(row)],
         }.Write(ref h);
+        PillData.Write(ref h, row.State == UpdateStates.Running ? w.With("upd.running_pct", ("n", (percent ?? 0).ToString(CultureInfo.InvariantCulture))) : "");
+    }
+
+    // "0:18 left", only when the door says how long the update takes and that is not over
+    private string? TimeLeft(Words w, DateTimeOffset now)
+    {
+        if (row is not { State: UpdateStates.Running, Seconds: > 0 and var seconds, Job: { Outcome: null } job } || job.Steps.Count == 0 || job.Steps[0].StartedAt is not { } started) return null;
+        var left = seconds - (int)(now - started).TotalSeconds;
+        return left <= 0 ? null : w.With("upd.left", ("time", (left / 60).ToString(CultureInfo.InvariantCulture) + ":" + (left % 60).ToString("00", CultureInfo.InvariantCulture)));
     }
 }
