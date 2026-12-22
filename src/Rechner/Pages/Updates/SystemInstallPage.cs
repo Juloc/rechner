@@ -61,23 +61,27 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) 
             else page.Add(Notice.Info(new Say("err.sys." + (row.State == UpdateStates.Running ? "running" : (host is null ? null : SystemRunRules.Why(host)) ?? "nothing"))));
             return;
         }
-        var all = _detail.Counts!;
+        var goes = SystemRunRules.Goes(host).ToList();
+        var kept = host.Packages.Where(p => p.Kept).Select(p => p.Name).ToList();
+        var security = goes.Count(p => p.Kind == PackageKind.Security);
         static string N(int n) => n.ToString(CultureInfo.InvariantCulture);
         var question = new List<IComponent>
         {
-            new Muted(new Say(all.All == 1 ? "sys.q_count_one" : "sys.q_count", ("n", N(all.All)), ("name", host.Name))),
-            new Muted(new Say(all.Security == 0 ? "sys.q_security_none" : all.Security == 1 ? "sys.q_security_one" : "sys.q_security", ("n", N(all.Security)))),
+            new Muted(new Say(goes.Count == 1 ? "sys.q_count_one" : "sys.q_count", ("n", N(goes.Count)), ("name", host.Name))),
+            new Muted(new Say(security == 0 ? "sys.q_security_none" : security == 1 ? "sys.q_security_one" : "sys.q_security", ("n", N(security)))),
             new Muted("sys.q_together"),
-            new Muted(_detail.RebootExpected ? "sys.q_reboot" : "sys.q_noreboot"),
+            new Muted(_detail.RebootExpected ? "sys.q_reboot" : "sys.q_maybe_reboot"),
         };
-        var containers = SystemRunRules.TouchesContainers(host.Packages);
+        if (kept.Count > 0)
+            question.Insert(1, new Muted(new Say(kept.Count == 1 ? "sys.q_kept_one" : "sys.q_kept", ("n", N(kept.Count)), ("names", string.Join(", ", kept.Take(8)) + (kept.Count > 8 ? ", \u2026" : "")))));
+        var containers = SystemRunRules.TouchesContainers(goes);
         if (containers) question.Add(new Muted("sys.q_containers"));
         page.Title("sys.confirm_title").AddDialog(new ConfirmDialog("sys.confirm_title", [.. question], "sys.confirm_go", Address(_id), "/updates/" + _id, danger: false, icon: "upload", problem: Form.Problem ?? (_changed ? StartSystemUpdate.Refused("changed") : null))
         {
             // what the question showed travels with the answer
             Fields =
             [
-                new HiddenField("confirm", "1"), new HiddenField("shown", string.Join(",", host.Packages.Select(SystemRunRules.Seen))),
+                new HiddenField("confirm", "1"), new HiddenField("shown", string.Join(",", goes.Select(SystemRunRules.Seen))),
                 new HiddenField("restart", _detail.RebootExpected ? "1" : "0"), new HiddenField("containers", containers ? "1" : "0"),
             ],
         });

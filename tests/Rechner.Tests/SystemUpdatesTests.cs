@@ -378,6 +378,45 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_kernel_that_is_a_security_update_announces_the_restart_and_no_question_promises_there_is_none()
+    {
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson.Replace("\"to\":\"6.12.6-1\",\"security\":false", "\"to\":\"6.12.6-1\",\"security\":true"));
+        var question = await Page(Question);
+        Assert.Contains("will need a restart", question);
+        Assert.Contains("2 of them close a security hole", question);
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson.Replace("linux-image-amd64", "less"));
+        await Post("/updates", _token, await FormToken(), ("search", "1"));
+        var without = await Page(Question);
+        Assert.Contains("may need a restart", without);
+        Assert.DoesNotContain("No restart", without);
+    }
+
+    [Fact]
+    public async Task What_the_run_holds_back_is_named_and_not_counted_and_brings_no_restart()
+    {
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":3,"packages":[{"name":"curl","from":"8.14.1-2","to":"8.14.1-3"},{"name":"linux-image-amd64","from":"6.12.5-1","to":"6.12.6-1","security":true},{"name":"linux-image-6.12.6-amd64","from":null,"to":"6.12.6-1","security":true,"new":true}],"keptBack":["linux-image-amd64"]}""");
+        var question = await Page(Question);
+        Assert.Contains("1 package on Server", question);
+        Assert.Contains("2 stay back: linux-image-amd64, linux-image-6.12.6-amd64", question);
+        Assert.Contains("may need a restart", question);
+        await Confirm();
+        Assert.Equal(["1"], await _kit.ColumnAsync("select total from system_updates"));
+        Assert.DoesNotContain("linux-image", Assert.Single(await _kit.ColumnAsync("select packages::text from system_updates")));
+    }
+
+    [Theory]
+    [InlineData("\"proxmox\":false", true)]
+    [InlineData("\"proxmox\":true", false)]                                    // dist-upgrade takes it
+    [InlineData("\"proxmox\":true,\"held\":[\"curl\"]", true)]
+    public void Only_what_the_run_itself_holds_counts_as_kept(string flags, bool kept)
+    {
+        var body = System.Text.Json.JsonDocument.Parse("{\"packages\":[{\"name\":\"curl\",\"from\":\"1\",\"to\":\"2\"}],\"keptBack\":[\"curl\"]," + flags + "}").RootElement;
+        var host = AgentMap.Updates(new AgentMap.DoorHost("a", "a box", null, null), HostState.On, null, body);
+        Assert.Equal(kept, host.Packages[0].Kept);
+        Assert.Equal(kept ? "all_kept" : null, SystemRunRules.Why(host));
+    }
+
+    [Fact]
     public async Task Another_persons_machine_or_a_made_up_id_can_neither_be_refreshed_nor_installed()
     {
         var second = await _kit.AddPersonAsync("Second Person", "admin");

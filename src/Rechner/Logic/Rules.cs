@@ -118,7 +118,7 @@ public static class UpdateRules
     public static bool InFilter(PackageUpdate p, string filter) => filter switch
     {
         "security" => p.Kind == PackageKind.Security,
-        "kernel" => p.Kind == PackageKind.Kernel,
+        "kernel" => p.Kind == PackageKind.Kernel || p.Kernel,
         "normal" => p.Kind == PackageKind.Normal,
         _ => true,
     };
@@ -126,7 +126,7 @@ public static class UpdateRules
     public static UpdateCounts Count(IReadOnlyList<HostUpdates> hosts)
     {
         var all = hosts.SelectMany(h => h.Packages).ToList();
-        return new(all.Count, all.Count(p => p.Kind == PackageKind.Security), all.Count(p => p.Kind == PackageKind.Kernel), all.Count(p => p.Kind == PackageKind.Normal));
+        return new(all.Count, all.Count(p => p.Kind == PackageKind.Security), all.Count(p => InFilter(p, "kernel")), all.Count(p => p.Kind == PackageKind.Normal));
     }
 
     /// <summary>Every machine stays (one that has nothing to install says so), its packages are the ones that match; a machine keeps its head even when nothing of it matches the search.</summary>

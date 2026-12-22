@@ -31,12 +31,13 @@ public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, Npgs
             if ((await SystemUpdates.Latest(look, [id], c.Ct)).GetValueOrDefault(id) is { State: RunStates.Running }) return Refused("running");
         if (await hosts.ReadPackages(person, id) is not { } host) return Error.NotFound();
         if (SystemRunRules.Why(host) is { } why) return Refused(why);
+        var goes = SystemRunRules.Goes(host).ToList();
         var restart = host.Kernel || machine.NeedsReboot;
         // what goes in is what the person confirmed: else the question again, with what waits now
-        if (SystemRunRules.Changed(c.In, host.Packages, restart)) return Refused("changed");
+        if (SystemRunRules.Changed(c.In, goes, restart)) return Refused("changed");
         var now = time.GetUtcNow();
-        var run = new SystemRun(Guid.CreateVersion7(now), id, person ?? "", c.Caller.UserId, now, null, [.. host.Packages.Select(p => new RunPackage(p.Name, p.Installed, p.New, p.Kind == PackageKind.Security))],
-            0, host.Packages.Count, RunStates.Running, null, restart);
+        var run = new SystemRun(Guid.CreateVersion7(now), id, person ?? "", c.Caller.UserId, now, null, [.. goes.Select(p => new RunPackage(p.Name, p.Installed, p.New, p.Kind == PackageKind.Security))],
+            0, goes.Count, RunStates.Running, null, restart);
         await using (var tx = await SqlTx.BeginAsync(db, c.Ct))
         {
             if (!await SystemUpdates.Open(tx, run, c.Ct)) return Refused("running");

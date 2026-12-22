@@ -24,11 +24,14 @@ public static class SystemRunRules
     /// <summary>Why nothing can be installed on this machine now (a code with a text <c>err.sys.*</c>), or null.</summary>
     public static string? Why(HostUpdates h) => h.Problem switch
     {
-        HostProblem.None => h.Broken ? "broken" : h.ListsOld ? "lists_old" : h.Packages.Count == 0 ? "nothing" : h.Removals > 0 ? "removals" : null,
+        HostProblem.None => h.Broken ? "broken" : h.ListsOld ? "lists_old" : h.Packages.Count == 0 ? "nothing" : h.Removals > 0 ? "removals" : !Goes(h).Any() ? "all_kept" : null,
         HostProblem.Offline or HostProblem.NoAgent => "offline",
         HostProblem.NotPermitted => "not_permitted",
         _ => "away",
     };
+
+    /// <summary>What an install of all puts in: everything but what the run holds back.</summary>
+    public static IEnumerable<PackageUpdate> Goes(HostUpdates h) => h.Packages.Where(p => !p.Kept);
 
     /// <summary>A docker or containerd package among them: their services restart, so what runs in containers is away for a moment.</summary>
     public static bool TouchesContainers(IEnumerable<PackageUpdate> packages) =>

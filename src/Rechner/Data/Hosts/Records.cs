@@ -88,7 +88,9 @@ public sealed record MachineService(string Name, ServiceState State, bool? OnBoo
 
 public enum PackageKind { Normal, Security, Kernel }
 
-public sealed record PackageUpdate(string Name, string Installed, string New, PackageKind Kind, int SizeKb, string Source);
+/// <param name="Kernel">It is a kernel; a kernel that closes a security hole has <see cref="PackageKind.Security"/> and this.</param>
+/// <param name="Kept">The run holds it back: it does not go in.</param>
+public sealed record PackageUpdate(string Name, string Installed, string New, PackageKind Kind, int SizeKb, string Source, bool Kernel = false, bool Kept = false);
 
 /// <summary>How a copy before an update is made on a machine: a snapshot of the file system, none possible (the list of packages is saved instead), or not known (the machine is off).</summary>
 public enum CopyKind { Btrfs, Zfs, ListOnly, Unknown }
