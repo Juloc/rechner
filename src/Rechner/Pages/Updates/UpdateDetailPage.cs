@@ -85,8 +85,10 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
         else page.Add(new PanelRow((1, new Card("upd.news", new News(notes))), (1, safety)));
     }
 
+    // the page's button with "Check for updates" behind its "⋮"; a page with nothing to start has no pill at all (the line stays on the list)
     private void Actions(PageBody page, BoardRow row, List<IComponent> actions)
     {
+        if (actions.Count == 0) return;
         page.Add(new Form("/updates/" + row.Id, new HiddenField("search", "1")) { Id = "upd-search", Layout = "" });
         actions.Add(UpdatesPage.SearchButton("upd-search"));
         page.Add(new ActionBar(null, null, [.. actions]) { Pill = true });
