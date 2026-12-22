@@ -198,6 +198,8 @@ public static class AgentMap
     /// <summary>The copy a machine can make before an update, from the file system of its root: a snapshot on btrfs or zfs, else only the list of packages is saved; unknown without a reading.</summary>
     public static CopyKind CopyOf(AgentSys? sys) => sys?.Root?.Fs switch { null => CopyKind.Unknown, "btrfs" => CopyKind.Btrfs, "zfs" => CopyKind.Zfs, _ => CopyKind.ListOnly };
 
+    public static long? Free(AgentSys? sys, string mount) => sys?.Disks.FirstOrDefault(d => d.Mount == mount)?.FreeBytes;
+
     private static HashSet<string> Names(JsonElement body, string name) =>
         Items(body, name).Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToHashSet(StringComparer.Ordinal);
 
@@ -223,6 +225,7 @@ public static class AgentMap
         TimeSpan? listsAge = told && age.ValueKind == JsonValueKind.Number && age.TryGetInt64(out var seconds) ? TimeSpan.FromSeconds(Math.Clamp(seconds, 0, 3_000_000_000)) : null;
         var old = told && (listsAge is null || listsAge > HostUpdates.OldAfter);
         DateTimeOffset? checkedAt = Prop(body, "listsCheckedAt", out var at) && at.ValueKind == JsonValueKind.Number && at.TryGetInt64(out var unix) && unix is > 0 and < 253_402_000_000 ? DateTimeOffset.FromUnixTimeSeconds(unix) : null;
-        return new(host.Id, host.Name, state, CopyOf(sys), packages.Count, sec, packages.Any(p => p.Kernel && !p.Kept) || sys?.NewKernel is { Length: > 0 }, packages, ListsCheckedAt: checkedAt, ListsOld: old, ListsTold: told, ListsAge: listsAge, Broken: Items(body, "broken").Any(), Removals: (int)Math.Clamp(Num(body, "removals"), 0, 100_000));
+        return new(host.Id, host.Name, state, CopyOf(sys), packages.Count, sec, packages.Any(p => p.Kernel && !p.Kept) || sys?.NewKernel is { Length: > 0 }, packages, ListsCheckedAt: checkedAt, ListsOld: old, ListsTold: told, ListsAge: listsAge, Broken: Items(body, "broken").Any(), Removals: (int)Math.Clamp(Num(body, "removals"), 0, 100_000),
+            RootFree: Free(sys, "/"), BootFree: Free(sys, "/boot"));
     }
 }

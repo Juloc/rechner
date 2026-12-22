@@ -20,9 +20,12 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) 
 
     /// <summary>Why the button is missing on a machine that answered, as a warning; null when there is nothing to add.</summary>
     public static IComponent? Blocked(HostUpdates host) =>
-        SystemRunRules.Why(host) is "removals"
-            ? Notice.Warn(new Say(host.Removals == 1 ? "sys.removals_one" : "sys.removals", ("n", host.Removals.ToString(CultureInfo.InvariantCulture))))
-            : null;
+        SystemRunRules.Why(host) switch
+        {
+            "removals" => Notice.Warn(new Say(host.Removals == 1 ? "sys.removals_one" : "sys.removals", ("n", host.Removals.ToString(CultureInfo.InvariantCulture)))),
+            "all_kept" or "space" or "space_boot" => Notice.Warn("err.sys." + SystemRunRules.Why(host)),
+            _ => null,
+        };
 
     public override async ValueTask Load(PageContext c)
     {

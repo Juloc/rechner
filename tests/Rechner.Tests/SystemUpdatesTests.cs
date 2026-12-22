@@ -416,6 +416,30 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         Assert.Equal(kept ? "all_kept" : null, SystemRunRules.Why(host));
     }
 
+    [Theory]
+    [InlineData(999_000_000L, null, 0, false, "space")]
+    [InlineData(1_000_000_000L, null, 0, false, null)]
+    [InlineData(2_000_000_000L, null, 1_100_000, false, "space")]                       // twice the download
+    [InlineData(null, null, 1_100_000, true, null)]                                     // nothing known, nothing refused
+    [InlineData(5_000_000_000L, 149_000_000L, 0, true, "space_boot")]
+    [InlineData(5_000_000_000L, 149_000_000L, 0, false, null)]                          // no kernel goes in
+    public void Too_little_free_space_refuses_only_where_it_is_known(long? root, long? boot, int sizeKb, bool kernel, string? why)
+    {
+        var package = new PackageUpdate("p", "1", "2", PackageKind.Normal, sizeKb, "", kernel);
+        Assert.Equal(why, SystemRunRules.Why(new HostUpdates("a", "a box", HostState.On, CopyKind.Unknown, 1, 0, kernel, [package], RootFree: root, BootFree: boot)));
+    }
+
+    [Fact]
+    public async Task A_full_disk_of_the_reading_refuses_the_start_and_the_page_says_it()
+    {
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/sysinfo", 200, FakeJulos.SysinfoJson.Replace("\"freeBytes\":300000000000", "\"freeBytes\":500000000"));
+        var token = await FormToken();
+        Assert.Contains("Too little space is free on /", await Page(Question));
+        Assert.Contains("Too little space is free on /", await Page(Detail));
+        await Post(Question, _token, token, ("confirm", "1"));
+        Assert.Equal(0, Ordered(Install));
+    }
+
     [Fact]
     public async Task Another_persons_machine_or_a_made_up_id_can_neither_be_refreshed_nor_installed()
     {

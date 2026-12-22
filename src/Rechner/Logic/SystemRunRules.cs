@@ -24,11 +24,22 @@ public static class SystemRunRules
     /// <summary>Why nothing can be installed on this machine now (a code with a text <c>err.sys.*</c>), or null.</summary>
     public static string? Why(HostUpdates h) => h.Problem switch
     {
-        HostProblem.None => h.Broken ? "broken" : h.ListsOld ? "lists_old" : h.Packages.Count == 0 ? "nothing" : h.Removals > 0 ? "removals" : !Goes(h).Any() ? "all_kept" : null,
+        HostProblem.None => h.Broken ? "broken" : h.ListsOld ? "lists_old" : h.Packages.Count == 0 ? "nothing" : h.Removals > 0 ? "removals" : !Goes(h).Any() ? "all_kept" : Space(h),
         HostProblem.Offline or HostProblem.NoAgent => "offline",
         HostProblem.NotPermitted => "not_permitted",
         _ => "away",
     };
+
+    /// <summary>Free bytes an install needs on <c>/</c> at least (more when the download is large) and on <c>/boot</c> when a kernel goes in.</summary>
+    public const long RootNeeds = 1_000_000_000, BootNeeds = 150_000_000;
+
+    /// <summary>Too little free space, where a reading says how much there is; what is not known refuses nothing.</summary>
+    private static string? Space(HostUpdates h)
+    {
+        var download = Goes(h).Sum(p => (long)p.SizeKb) * 1024;
+        if (h.RootFree is { } root && root < Math.Max(RootNeeds, 2 * download)) return "space";
+        return h.BootFree is { } boot && boot < BootNeeds && Goes(h).Any(p => p.Kernel) ? "space_boot" : null;
+    }
 
     /// <summary>What an install of all puts in: everything but what the run holds back.</summary>
     public static IEnumerable<PackageUpdate> Goes(HostUpdates h) => h.Packages.Where(p => !p.Kept);

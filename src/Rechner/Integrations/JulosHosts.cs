@@ -431,7 +431,7 @@ internal sealed class JulosReader : IDisposable
         {
             if (m.Problem != HostProblem.None || door is null || sub is null) { result.Add(new(m.Door.Id, m.Door.Name, HostState.Down, CopyKind.Unknown, 0, 0, false, [], m.Problem)); continue; }
             if (Stale(m.Door.Id)) await RefreshUpdates(door, sub, m, default);
-            lock (_state) result.Add(_updates.TryGetValue(m.Door.Id, out var u) ? u.Updates with { State = m.Summary.State, Name = m.Door.Name } : new(m.Door.Id, m.Door.Name, m.Summary.State, CopyKind.Unknown, 0, 0, false, [], HostProblem.Unreadable));
+            lock (_state) result.Add(_updates.TryGetValue(m.Door.Id, out var u) ? u.Updates with { State = m.Summary.State, Name = m.Door.Name, RootFree = AgentMap.Free(m.Sys, "/"), BootFree = AgentMap.Free(m.Sys, "/boot") } : new(m.Door.Id, m.Door.Name, m.Summary.State, CopyKind.Unknown, 0, 0, false, [], HostProblem.Unreadable));
         }
         _updatesOpen = result.Count(u => u.Open > 0);
         return result;
