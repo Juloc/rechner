@@ -6,6 +6,7 @@ The owner's decisions for the look are in the project file `design/rechner-v2/en
 ## Scope of V1
 - Read only (the owner, 8 Dec: "erst Ansehen, Aktionen danach"). The action icons and menus are drawn (C3) but lead to a page that says the action comes in V1.1; nothing is executed.
 - Pages (menu order): Übersicht, Leistung, Prozesse, Dienste, Updates; Settings at the foot.
+- Updates (22 December 2026): the list and one page per update, data from JulOS (`IUpdateSource`); see STATE.md.
 - Machine bar on every page (like the Docker app): machine switch, system and kernel, cores, memory, free disk, uptime, Live, and the two icons restart and shut down (they come in V1.1).
 
 ## Where the data comes from

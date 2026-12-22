@@ -21,8 +21,13 @@
 /prozesse?host=heim&panel=000008a2-0000-7000-8000-000000000001
 /dienste?host=heim&f=failed
 /dienste?host=cubi
-/updates?f=security
-/updates?q=ssl
+# the updates (docs/DECISIONS.md): an app, one without a button, the agents of a machine and the system packages of one (made-up updates of FakeUpdates)
+/updates/app:todo
+/updates/app:docker
+/updates/agent:heim
+/updates/system:heim
+/updates/system:heim?f=security
+/updates/system:heim?q=ssl
 /soon/end
 /soon/install
 /account
