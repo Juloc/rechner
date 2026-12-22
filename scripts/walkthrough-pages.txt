@@ -9,7 +9,7 @@
 /notifications/toast?id={{select id from notifications order by id limit 1}}
 # the base's own pages (1.0 step 6a). Taken by hand, not here: /confirm (it leads on at once while the proof of the sign-in stands), the pages of an invitation (a link is a secret shown once, and a dead link counts against the address, so twelve visits would lock it).
 # the pages of Rechner: the places of the menu are walked by themselves; here every machine, the other tiles, the tree, a filter, a search, the panel of a process, a page that says "later" (the made-up machines of FakeHosts, so every list has rows)
-/leistung?host=cubi&tile=mem
+/leistung?host=werk&tile=mem
 /leistung?host=pve&tile=temp
 /leistung?host=heim&tile=disk1&range=24h
 /leistung?host=win
@@ -20,7 +20,7 @@
 /prozesse?host=win
 /prozesse?host=heim&panel=000008a2-0000-7000-8000-000000000001
 /dienste?host=heim&f=failed
-/dienste?host=cubi
+/dienste?host=werk
 # the updates (docs/DECISIONS.md): an app, one without a button, the agents of a machine and the system packages of one (made-up updates of FakeUpdates)
 /updates/app:todo
 /updates/app:docker
@@ -28,6 +28,7 @@
 /updates/system:heim
 /updates/system:heim?f=security
 /updates/system:heim?q=ssl
+/updates/system:heim/install
 /soon/end
 /soon/install
 /account

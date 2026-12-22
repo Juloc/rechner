@@ -79,7 +79,7 @@ select h.id, g.t, g.step,
   h.net * greatest(0.1, 0.55 + 0.35 * d.day + 0.2 * (random() * 2 - 1)) * 0.66,
   h.net * greatest(0.1, 0.55 + 0.35 * d.day + 0.2 * (random() * 2 - 1)) * 0.34,
   h.temp + 1.5 * (random() * 2 - 1) + 0.12 * h.cpu_swing * d.day
-from (values ('heim', 1, 23.0, 14.0, 28.4, 3.0, 16.0, 2.1, 54.0), ('cubi', 2, 6.0, 5.0, 85.0, 3.0, 3.0, 0.4, 47.0), ('pve', 3, 90.0, 7.0, 79.7, 4.0, 33.0, 6.3, 78.0)) as h(id, k, cpu, cpu_swing, mem, mem_swing, disk, net, temp)
+from (values ('heim', 1, 23.0, 14.0, 28.4, 3.0, 16.0, 2.1, 54.0), ('werk', 2, 6.0, 5.0, 85.0, 3.0, 3.0, 0.4, 47.0), ('pve', 3, 90.0, 7.0, 79.7, 4.0, 33.0, 6.3, 78.0)) as h(id, k, cpu, cpu_swing, mem, mem_swing, disk, net, temp)
 cross join (
   select t, 1 as step from generate_series(date_trunc('minute', now()) - interval '23 hours 59 minutes', date_trunc('minute', now()) - interval '1 minute', interval '1 minute') as t
   union all
@@ -87,3 +87,7 @@ cross join (
 ) g
 cross join lateral (select extract(epoch from g.t) / 60.0 as n, sin(2 * pi() * ((extract(epoch from g.t)::bigint / 60) % 1440 - 540) / 1440.0) as day) d
 on conflict (host_id, minute) do nothing;
+
+-- one finished install of system packages, so the page of the machine's packages shows its steps (Rechner.Updates.SystemRun)
+insert into system_updates (id, host_id, sub, started_by, started_at, ended_at, packages, done, total, state, code, restart)
+values ('00000000-0000-7000-8000-0000000000f1', 'heim', '', '00000000-0000-7000-8000-0000000000a1', now() - interval '2 hours', now() - interval '1 hour', '[]', 14, 14, 'done', 'ok', true);

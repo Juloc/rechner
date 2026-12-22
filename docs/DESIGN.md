@@ -11,7 +11,7 @@ The owner's decisions for the look are in the project file `design/rechner-v2/en
 
 ## Where the data comes from
 - `Integrations/IHostSource`: one interface for the list of machines and what each reports (sysinfo, per-core CPU, disks, network, temperatures, processes, services, updates).
-- `Integrations/FakeHosts`: made-up data for four machines (Heimserver, Cubi, Proxmox, Windows-PC aus), the same numbers as the mockup, moving a little each tick. Used in development, tests, walkthrough and until the JulOS link exists.
+- `Integrations/FakeHosts`: made-up data for four machines (Heimserver, Werkstatt, Proxmox, Windows-PC aus), the same numbers as the mockup, moving a little each tick. Used in development, tests, walkthrough and until the JulOS link exists.
 - `Integrations/JulosHosts` (slice 3): the hosts door (`GET /api/hosts/v1`, scope `hosts`) and the agent door (`POST /api/agent/v1/hosts/{id}/request`, scope `agent`), both through the base's hub connection (`BaseAppOptions.HubScopes`, decision 416). See JulOS `next/docs/HOSTS-DOOR.md` and `AGENT-DOOR.md`.
 - Agent paths used: `/v1/host/sysinfo`, `/v1/host/updates`, `/v1/host/services`, `/v1/host/units` exist today. Processes and per-core values need new agent paths (decision of the owner pending).
 
