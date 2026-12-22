@@ -14,5 +14,7 @@ data/
 !**/Data/
 secret.key
 install.json
+# but the store's install block of this app belongs in the repository
+!store/install.json
 shots/
 core.[0-9]*

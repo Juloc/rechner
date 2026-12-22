@@ -1,0 +1,67 @@
+# Publishes the image of a release: ghcr.io/juloc/rechner:<version>.
+# Runs only for a version tag (v0.3.0); the tag must equal <Version> in Directory.Build.props,
+# so an image never carries a version that is not the one in the code. Nothing is pushed from a developer's machine.
+name: release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-dev.[0-9]+"
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  APP_IMAGE: ghcr.io/juloc/rechner
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # PostgreSQL for the database tests (each test makes its own schema). A throwaway account for this run only.
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:18
+        env:
+          POSTGRES_DB: base
+          POSTGRES_USER: base
+          POSTGRES_PASSWORD: ci-throwaway
+        ports:
+          - 5432:5432
+        options: >-
+          --rechner-cmd "pg_isready -U base -d base"
+          --rechner-interval 5s
+          --rechner-timeout 3s
+          --rechner-retries 20
+    env:
+      BASE_TEST_DB: Host=127.0.0.1;Port=5432;Database=base;Username=base;Password=ci-throwaway
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: The tag is the version of the code
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          code=$(sed -n 's|.*<Version>\(.*\)</Version>.*|\1|p' Directory.Build.props | head -1)
+          [ "$version" = "$code" ] || { echo "tag $version, but Directory.Build.props says $code"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build and test the code
+        run: |
+          dotnet build Rechner.slnx
+          dotnet test --project tests/Rechner.Tests/Rechner.Tests.csproj --no-build
+
+      - name: Build the image
+        run: docker build -t "$APP_IMAGE:$VERSION" --build-arg COMMIT="$GITHUB_SHA" .
+
+      - name: Publish
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$APP_IMAGE:$VERSION"
+          # the digest is what the owner may pin in the stack file instead of the tag
+          echo "Image: \`$(docker inspect --format '{{index .RepoDigests 0}}' "$APP_IMAGE:$VERSION")\`" | tee -a "$GITHUB_STEP_SUMMARY"
