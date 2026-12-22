@@ -292,7 +292,7 @@ public static class BoardRules
     // the download before it starts: nothing of its size yet
     private static TimelineMeter Waiting(Words w, long bytes)
     {
-        var (size, unit) = bytes >= 1_000_000 ? (bytes / 1_000_000, "mb_wait") : (Math.Max(1, bytes / 1000), "kb_wait");
+        var (size, unit) = bytes >= 1_000_000 ? ((bytes + 500_000) / 1_000_000, "mb_wait") : (Math.Max(1, (bytes + 500) / 1000), "kb_wait");   // rounded as the size is written elsewhere
         return new TimelineMeter(0, size, Unit(w, unit));
     }
 
