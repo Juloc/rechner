@@ -2,7 +2,7 @@ using Base.Ui;
 
 namespace Base.Web.Catalogue;
 
-/// <summary>The three parts of an updates page (the owner's design of 22 December 2026): the head with the count, the list of updates with its rows, and the step timeline. All data is made up.</summary>
+/// <summary>The parts of an updates page (the owner's design of 22 December 2026): the head with the count, the head of one update, the list of updates with its rows, and the step timeline. All data is made up.</summary>
 internal static partial class CatalogueExamples
 {
     [Example("Updates", "Update hero", "The head of an updates page: one picture with the count as a badge, the state in words, one line of why and, only while something runs, the meter of the whole run (UpdateHero). The four states are Ready, Running, Done (all current, a green check instead of the count) and Failed (some were put back). The head keeps its size in every state. The picture is the family's image of the app (ImageHref, a path of this server); without it a symbol tile is drawn.", typeof(UpdateHero), typeof(UpdateHeroState))]
@@ -15,6 +15,20 @@ internal static partial class CatalogueExamples
             new UpdateHero(UpdateHeroState.Done, 0) { Why = "All apps and machines are up to date." },
             new UpdateHero(UpdateHeroState.Failed, 1) { Why = "The old version runs again. It is tried again tonight." }).Class("stack");
         // an app: new UpdateHero(state, count) { Why = ..., Percent = ..., Now = ..., ImageHref = "/img/rechner.svg" }; the app writes it again while an update runs (inside a LiveRegion, or the page refreshes with NoScriptRefresh)
+        // end
+    }
+
+    [Example("Updates", "Update head", "The head of the page of one update (UpdateHead): picture or symbol tile, the name large, \"from to\" and the machine, the tags (security, restart) and a ring with the percent and one small line. Not started shows a dash; running, done (ok) and failed (danger) have the same size. The name is no heading: the page's h1 stands elsewhere.", typeof(UpdateHead))]
+    private static IComponent UpdateHeads()
+    {
+        // show
+        static UpdateHead Head(int? percent, string ringText, string ringState = "") => new("Finance", "2.3.0") { From = "2.2.0", Where = "Home server", Security = true, Restart = true, Percent = percent, RingText = ringText, RingState = ringState };
+        return new El(Tag.Div,
+            Head(null, "ready"),
+            Head(7, "step 2/5"),
+            Head(100, "done", "ok"),
+            Head(64, "failed", "danger")).Class("stack");
+        // an app: new UpdateHead(app.Name, next) { From = now, Where = machine.Name, ImageHref = "/img/finance.svg", Percent = ..., RingText = ... }, written again while the update runs
         // end
     }
 

@@ -49,9 +49,10 @@ a.tg-block:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px
 a.tg-block.is-done:hover, a.tg-block.is-skipped:hover { background: color-mix(in oklab, var(--cat) 48%, var(--surface)); }
 .tg-block.is-skipped > b { text-decoration: line-through; }
 .tg-block.is-busy { background: repeating-linear-gradient(135deg, var(--surface-2) 0 6px, var(--surface) 6px 12px); color: var(--text-2); box-shadow: var(--hairline-2); }
-/* a block of 15 or 30 minutes is one or two rows high (12 or 24 px): one line. One row shows its title alone (a smaller size); two rows show the title and, after it on the same line, the time: when the time does not fit it wraps to a
+/* a block of 15 or 30 minutes is one or two rows high (12 or 24 px): one line. One row shows its title alone (a smaller size). It is at least 17 px high and so covers the first pixels of the next quarter; its title stands at
+   the top and ends where a block of the next quarter begins, which is drawn over it (same layer), so two quarters one after another both stay readable (decision 893); two rows show the title and, after it on the same line, the time: when the time does not fit it wraps to a
    second line that lies below the box and is cut (row-gap), so the time is hidden and never shrinks to a lone "…" */
-.tg-block.tg-s-1 { flex-direction: row; align-items: center; column-gap: var(--s2); padding-top: 0; padding-bottom: 0; font-size: 10px; line-height: 10px; }
+.tg-block.tg-s-1 { flex-direction: row; align-items: flex-start; column-gap: var(--s2); min-height: 17px; padding-top: 0; padding-bottom: 0; font-size: 10px; line-height: 12px; }
 .tg-block.tg-s-1 > span { display: none; }
 .tg-block.tg-s-2 { flex-direction: row; align-items: center; column-gap: var(--s2); padding-bottom: 0; flex-wrap: wrap; align-content: flex-start; row-gap: 24px; padding-top: 4px; }
 .tg-block.tg-s-1 > b, .tg-block.tg-s-2 > b { flex: 0 1 auto; min-width: 2ch; max-width: 100%; }

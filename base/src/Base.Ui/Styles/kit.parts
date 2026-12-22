@@ -50,6 +50,7 @@ Styles/legacy-late-6.css
 Components/ItemBar/ItemBar.css
 Components/JobPanel/JobPanel.css
 Components/StepTimeline/StepTimeline.css
+Components/UpdateHead/UpdateHead.css
 Components/UpdateHero/UpdateHero.css
 Components/UpdateRow/UpdateRow.css
 Components/Chips/Chips.css
@@ -94,3 +95,6 @@ Components/LineEditor/LineEditor.css
 Components/SuggestionCard/SuggestionCard.css
 Components/CheckList/CheckList.css
 Components/MediaPlayer/MediaPlayer.css
+Components/FileLines/FileLines.css
+Components/EmbeddedPage/EmbeddedPage.css
+Components/CalendarBar/CalendarBar.css

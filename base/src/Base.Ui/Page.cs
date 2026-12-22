@@ -509,6 +509,27 @@ public sealed class PageBody
         return this;
     }
 
+    /// <summary>
+    /// A page that shows no head but keeps its heading (decision 893): like <see cref="WithoutHead"/>, and the page's title (<see cref="Title"/> or <see cref="TitleOf"/>, set before or after) is written once as an unseen
+    /// <c>h1</c> at the start of the page, for a screen reader and for a page without style (PAGE-01). A page that writes its own heading uses <see cref="WithoutHead"/>.
+    /// </summary>
+    public PageBody HeadUnseen()
+    {
+        if (!Children.Exists(static c => c is UnseenHeading)) Children.Insert(0, new UnseenHeading(this));
+        return WithoutHead();
+    }
+
+    private sealed class UnseenHeading(PageBody page) : IComponent
+    {
+        public void Write(ref Html h)
+        {
+            if (page.TitleKey is null && page.TitleText is null) return;
+            h.Open(Tag.H1); h.Class("sr-only"u8);
+            if (page.TitleKey is { } key) h.T(key); else h.Text(page.TitleText!);
+            h.Close(Tag.H1);
+        }
+    }
+
     public PageBody Add(IComponent component)
     {
         Children.Add(component);

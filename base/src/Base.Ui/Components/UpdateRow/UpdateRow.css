@@ -1,18 +1,18 @@
 /* ---------- Update list and row (UpdateRow.cs): picture, name and version, tags, live area, state, the button, the menu; a fixed height of 64 px, nothing moves when it runs ---------- */
-.ur-arrow { color: var(--text-3); padding: 0 2px; }
+.ur-arrow { color: var(--text-3); padding: 0 4px; }
 /* a machine: its head, then its updates */
 .ur-gh { display: flex; align-items: center; gap: var(--s3); }
 .ur-gpic { flex: none; width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: color-mix(in oklab, var(--accent) 12%, var(--surface)); color: var(--accent-ink); box-shadow: var(--raised); }
 .ur-gpic .icon { width: 22px; height: 22px; }
-.ur-gt { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ur-gt { flex: 1; min-width: 0; display: grid; gap: 4px; }
 .ur-gt .ct { margin: 0; }
 .ur-gt .muted { font-size: var(--text-s); }
 .ur-gn { font-size: var(--text-s); color: var(--text-2); white-space: nowrap; }
 .ur-group > .ur-gh { padding-bottom: var(--s2); border-bottom: 1px solid color-mix(in oklab, var(--text) 8%, transparent); }
 /* one update */
-.ur-list { gap: 6px; }
+.ur-list { gap: 8px; }
 .ur-list > li > .row { flex: 1; min-width: 0; height: 64px; gap: var(--s3); align-items: center; padding: 8px 8px 8px 12px; overflow: hidden; }
-.ur-list .row > .g { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.ur-list .row > .g { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
 .ur-name { font-weight: 600; color: var(--text); text-decoration: none; justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ur-name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ur-name::after { content: ""; position: absolute; inset: 0; }          /* the whole row opens the detail; the buttons sit above it */
@@ -20,7 +20,7 @@
 .ur-row .row-end > *, .ur-row .menu-wrap { position: relative; z-index: 1; }
 .ur-list .row .ur-sub { display: block; font-size: var(--text-s); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ur-list .ur-sub b { color: var(--text); font-weight: 650; }
-.ur-tags { position: relative; z-index: 1; display: flex; gap: 6px; flex-wrap: nowrap; justify-content: flex-end; }
+.ur-tags { position: relative; z-index: 1; display: flex; gap: 8px; flex-wrap: nowrap; justify-content: flex-end; }
 .ur-tags:empty { display: none; }
 .ur-list .row-end { margin-left: 0; display: flex; align-items: center; gap: var(--s2); flex: none; }
 .ur-pic { flex: none; width: 40px; height: 40px; display: grid; place-items: center; }
@@ -38,7 +38,7 @@
 /* a row that runs: five short marks (the steps), the words of the step now */
 .ur-live { display: flex; align-items: center; gap: var(--s2); font-size: var(--text-s); color: var(--accent-ink); min-width: 0; }
 .ur-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ur-strip { flex: none; display: inline-flex; gap: 3px; }
+.ur-strip { flex: none; display: inline-flex; gap: 4px; }
 .ur-strip i { width: 18px; height: 7px; border-radius: 3px; background: var(--set-in-fill-deep); box-shadow: var(--set-in); }
 .ur-strip i.ok { --own: var(--tile-ok); background: var(--own); box-shadow: var(--raised-small); }
 .ur-strip i.run { --own: linear-gradient(90deg, var(--accent) var(--sp, 0%), color-mix(in oklab, var(--accent) 25%, transparent) 0); background: var(--own); box-shadow: var(--raised-small); }

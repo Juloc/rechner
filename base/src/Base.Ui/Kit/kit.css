@@ -476,6 +476,8 @@ b-speak { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(-
 /* a row of a settings card: its text wraps instead of being cut, and where the button leaves too little room it moves to a line of its own */
 .row.wrap:not(:has(> .row-end)) { flex-wrap: wrap; }     /* a row with an end (an amount) stays in one line: its text shrinks and wraps instead */
 .row.wrap:not(:has(> .row-end)) .g { flex-basis: 10rem; }
+.row.wrap:where(:has(> .row-end .btn)) { flex-wrap: wrap; }     /* buttons at the end are no amount: they go to a line of their own when the text would have less than 10rem */
+.row.wrap:where(:has(> .row-end .btn)) .g { flex-basis: 10rem; }
 .row.wrap .rn, .row.wrap .rm { white-space: normal; overflow-wrap: break-word; }
 .row.wrap > .btn { margin-left: auto; }
 .row.wrap > .row-end { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; margin-left: auto; }     /* its buttons wrap too when there are more than the row holds (0.5.1) */
@@ -1685,6 +1687,7 @@ a.day-row:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 
 /* dense on a wide screen (DayList.Dense): from 1100 px the days are ONE card, a day head is slim and a row is one line: mark, title, sub, the extra columns (fixed widths, so they line up), the amount at the end.
  * Below that the extra cells are not shown. The columns are fixed classes (dc-n, dc-m, dc-w), no style attribute. */
 .day-dense .day-col { display: none; }
+.day-sub.wraps { white-space: normal; overflow: visible; overflow-wrap: anywhere; }     /* DayList.SubWraps: a second line that is a sentence is read whole */
 @media (min-width: 1100px) {
   .day-dense .day-days { gap: 0; background: var(--surface); border-radius: var(--r-card); box-shadow: var(--sh); overflow: clip; }
   .day-dense .day { background: none; box-shadow: none; border-radius: 0; }
@@ -1698,6 +1701,7 @@ a.day-row:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 
   .day-dense .day-text { display: contents; }
   .day-dense .day-title { flex: 1.1 1 0; min-width: 0; }
   .day-dense .day-sub { flex: 1.6 1 0; min-width: 0; }
+  .day-dense .day-sub.wraps { white-space: nowrap; overflow: hidden; }
   .day-dense .day-sub-low { display: none; }
   .day-dense .day-col { display: flex; align-items: center; flex: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: var(--text-s); }
   .day-dense .day-col > .badge { display: block; min-width: 0; max-width: 100%; line-height: 24px; overflow: hidden; text-overflow: ellipsis; }     /* a long name ends in an ellipsis, the pill stays whole */
@@ -3453,6 +3457,7 @@ body:has(.sheet.as-page) .shell-main { padding-bottom: var(--s6); }
 .cat-demo .action-bar { position: static; inset: auto; margin: 0; width: auto; }
 @media (max-width: 599px) { .cat-demo .action-bar { flex-wrap: wrap; } .cat-demo .action-bar .action-bar-text { flex: 1 1 12rem; } }     /* in the small box of a phone the buttons go to a second row; the text keeps its line (it was squeezed to one letter per line) */
 .cat-demo .sheet.as-page .sheet-foot { position: static; }
+.cat-demo .embed-col { min-height: 14rem; }     /* in the catalogue the frame of an embedded page is a small box, not the whole screen */
 .cat-demo .sheet.as-page { min-height: 0; margin: 0 auto; border-radius: var(--r-xl); padding-bottom: 0; }
 .cat-demo .auth-card { margin: 0; width: 100%; }
 .cat-item { min-width: 0; }
@@ -5080,9 +5085,10 @@ a.tg-block:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px
 a.tg-block.is-done:hover, a.tg-block.is-skipped:hover { background: color-mix(in oklab, var(--cat) 48%, var(--surface)); }
 .tg-block.is-skipped > b { text-decoration: line-through; }
 .tg-block.is-busy { background: repeating-linear-gradient(135deg, var(--surface-2) 0 6px, var(--surface) 6px 12px); color: var(--text-2); box-shadow: var(--hairline-2); }
-/* a block of 15 or 30 minutes is one or two rows high (12 or 24 px): one line. One row shows its title alone (a smaller size); two rows show the title and, after it on the same line, the time: when the time does not fit it wraps to a
+/* a block of 15 or 30 minutes is one or two rows high (12 or 24 px): one line. One row shows its title alone (a smaller size). It is at least 17 px high and so covers the first pixels of the next quarter; its title stands at
+   the top and ends where a block of the next quarter begins, which is drawn over it (same layer), so two quarters one after another both stay readable (decision 893); two rows show the title and, after it on the same line, the time: when the time does not fit it wraps to a
    second line that lies below the box and is cut (row-gap), so the time is hidden and never shrinks to a lone "…" */
-.tg-block.tg-s-1 { flex-direction: row; align-items: center; column-gap: var(--s2); padding-top: 0; padding-bottom: 0; font-size: 10px; line-height: 10px; }
+.tg-block.tg-s-1 { flex-direction: row; align-items: flex-start; column-gap: var(--s2); min-height: 17px; padding-top: 0; padding-bottom: 0; font-size: 10px; line-height: 12px; }
 .tg-block.tg-s-1 > span { display: none; }
 .tg-block.tg-s-2 { flex-direction: row; align-items: center; column-gap: var(--s2); padding-bottom: 0; flex-wrap: wrap; align-content: flex-start; row-gap: 24px; padding-top: 4px; }
 .tg-block.tg-s-1 > b, .tg-block.tg-s-2 > b { flex: 0 1 auto; min-width: 2ch; max-width: 100%; }
@@ -5862,13 +5868,13 @@ b-wake { display: contents; }     /* the element takes no room of its own (WakeA
 /* ---- part: Components/StepTimeline/StepTimeline.css ---- */
 /* ---------- Step timeline (StepTimeline.cs): the five steps of an update, each its own set-in well; the running one rises out of it as a raised key ---------- */
 b-steptimeline { display: block; }
-.ud-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.ud-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .ud-step { position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: var(--s3); }
 /* the track between the marks: set in; what is done fills it green */
-.ud-step::before { content: ""; position: absolute; left: 17px; width: 6px; top: 46px; bottom: -14px; border-radius: 3px; background: var(--set-in-fill-deep); box-shadow: var(--set-in); }
+.ud-step::before { content: ""; position: absolute; left: 17px; width: 6px; top: 48px; bottom: -14px; border-radius: 3px; background: var(--set-in-fill-deep); box-shadow: var(--set-in); }
 .ud-step:last-child::before { display: none; }
 .ud-step.ok::before { --own: var(--tile-ok); background: var(--own); box-shadow: var(--raised-small); }
-.ud-mark { position: relative; z-index: 1; margin-top: 6px; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--set-in-fill-deep); box-shadow: var(--set-in); color: var(--text-3); }
+.ud-mark { position: relative; z-index: 1; margin-top: 8px; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--set-in-fill-deep); box-shadow: var(--set-in); color: var(--text-3); }
 .ud-mark > * { grid-area: 1 / 1; }
 .ud-mark .icon { width: 20px; height: 20px; display: none; }
 .ud-mark b { font: 650 var(--text-s)/1 var(--font); }
@@ -5879,7 +5885,7 @@ b-steptimeline { display: block; }
 .ud-step.ok .ud-mark .icon:first-of-type { display: block; }
 .ud-step.fail .ud-mark .icon:last-of-type { display: block; }
 /* the well: the same box in every state, only its surface changes, never its size */
-.ud-body { min-width: 0; padding: 12px 16px 14px; border-radius: var(--r-l); display: grid; gap: 4px; background: var(--set-in-fill); box-shadow: var(--set-in); transition: background var(--dur-m, .3s) var(--ease, ease); }
+.ud-body { min-width: 0; padding: 12px 16px; border-radius: var(--r-l); display: grid; gap: 4px; background: var(--set-in-fill); box-shadow: var(--set-in); transition: background var(--dur-m, .3s) var(--ease, ease); }
 .ud-step.ok .ud-body { --own: color-mix(in oklab, var(--tile-ok) 6%, var(--set-in-fill)); background: var(--own); }
 .ud-step.run .ud-body { --own: var(--key-fill); background: var(--own); box-shadow: var(--raised), inset 0 0 0 1.5px color-mix(in oklab, var(--accent) 45%, transparent); }
 .ud-step.fail .ud-body { --own: color-mix(in oklab, var(--danger) 9%, var(--surface)); background: var(--own); box-shadow: var(--raised), inset 0 0 0 1.5px color-mix(in oklab, var(--danger) 50%, transparent); }
@@ -5891,9 +5897,9 @@ b-steptimeline { display: block; }
 .ud-step.wait .ud-what { color: var(--text-3); }
 .ud-step.run .ud-title { color: var(--accent-ink); }
 /* the lines of a step: all there from the start, each a small mark that is set in until it is done */
-.ud-lines { list-style: none; margin: 2px 0 0; padding: 0; display: grid; gap: 3px; font-size: var(--text-s); }
+.ud-lines { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 8px; font-size: var(--text-s); }
 .ud-lines:empty { display: none; }
-.ud-lines li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.ud-lines li { display: flex; align-items: center; gap: 8px; }
 .ud-lm { flex: none; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; background: var(--set-in-fill-deep); box-shadow: var(--set-in); }
 .ud-lm .icon { grid-area: 1 / 1; width: 11px; height: 11px; stroke-width: 3; display: none; color: var(--on-accent); }
 .ud-lines li.wait { color: var(--text-3); }
@@ -5908,9 +5914,29 @@ b-steptimeline { display: block; }
 .ud-dl .mfill { --own: var(--accent); background: var(--own); box-shadow: var(--raised-small); }
 .ud-dl-t { font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 /* the result line: room for two lines in every state, so nothing below it moves */
-.ud-result { margin: var(--s3) 0 0; padding: 12px 14px; border-radius: var(--r-l); font-weight: 600; line-height: 1.35; min-height: calc(2 * 1.35em + 24px); display: flex; align-items: center; color: var(--text-2); background: var(--set-in-fill); box-shadow: var(--set-in); }
+.ud-result { margin: var(--s3) 0 0; padding: 12px 16px; border-radius: var(--r-l); font-weight: 600; line-height: 1.35; min-height: calc(2 * 1.35em + 24px); display: flex; align-items: center; color: var(--text-2); background: var(--set-in-fill); box-shadow: var(--set-in); }
 .ud-result.ok { --own: color-mix(in oklab, var(--tile-ok) 14%, var(--surface)); background: var(--own); color: var(--ok); box-shadow: var(--raised-small), inset 0 0 0 1.5px color-mix(in oklab, var(--tile-ok) 55%, transparent); }
 .ud-result.fail { --own: color-mix(in oklab, var(--danger) 10%, var(--surface)); background: var(--own); color: var(--danger); box-shadow: var(--raised-small), inset 0 0 0 1.5px color-mix(in oklab, var(--danger) 50%, transparent); }
+/* ---- part: Components/UpdateHead/UpdateHead.css ---- */
+/* ---------- Update head (UpdateHead.cs): the head of one update's page: picture, name and versions, tags, a raised ring with a set-in centre; fixed boxes, so no state changes its size ---------- */
+.ud-head { display: flex; align-items: center; gap: var(--s4); padding: var(--s4) var(--s5); }
+.ud-img { flex: none; width: 72px; height: 72px; display: block; }
+.ud-sym { flex: none; width: 72px; height: 72px; border-radius: 22px; display: grid; place-items: center; background: color-mix(in oklab, var(--accent) 12%, var(--surface)); color: var(--accent-ink); box-shadow: var(--raised); }
+.ud-sym .icon { width: 34px; height: 34px; }
+.ud-hl { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; overflow-wrap: anywhere; }
+.ud-name { font: 650 var(--text-xl)/1.15 var(--font-head, var(--font)); letter-spacing: -0.02em; }
+.ud-ver { color: var(--text-2); }
+.ud-ver b { color: var(--text); }
+.ud-tags { display: flex; gap: 8px; flex-wrap: wrap; }
+.ud-tags:empty { display: none; }
+/* the share is the class dial-p-N of Ring.css (--ring-p) */
+.ud-ring { --ring-c: var(--accent); flex: none; width: 96px; height: 96px; border-radius: 50%; display: grid; place-items: center; background: conic-gradient(var(--ring-c) calc(var(--ring-p) * 1%), color-mix(in oklab, var(--accent) 14%, transparent) 0); box-shadow: var(--raised); }
+.ud-ring.ok { --ring-c: var(--tile-ok); }
+.ud-ring.danger { --ring-c: var(--danger); }
+.ud-ring-in { width: 80px; height: 80px; border-radius: 50%; display: grid; grid-template-columns: minmax(0, 1fr); place-content: center; justify-items: center; gap: 4px; padding: 0 8px; background: linear-gradient(var(--set-in-fill), var(--set-in-fill)), var(--surface); box-shadow: var(--set-in); }   /* opaque: in dark the set-in fill lets the arc through */
+.ud-pct { font: 700 var(--text-l)/1 var(--font-head, var(--font)); font-variant-numeric: tabular-nums; }
+.ud-eta { max-width: 100%; min-height: 1.2em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); line-height: 1.2; }
+@media (max-width: 640px) { .ud-head { gap: var(--s3); padding: var(--s4); } .ud-img, .ud-sym { width: 56px; height: 56px; } .ud-name { font-size: var(--text-l); } .ud-ring { width: 76px; height: 76px; } .ud-ring-in { width: 62px; height: 62px; padding: 0 4px; } }
 /* ---- part: Components/UpdateHero/UpdateHero.css ---- */
 /* ---------- Update hero (UpdateHero.cs): one 3D picture with the count, the state in words, the whole run's meter while something runs ---------- */
 .ur-hero { display: flex; align-items: center; gap: var(--s4); padding: var(--s4) var(--s5); }
@@ -5918,13 +5944,13 @@ b-steptimeline { display: block; }
 .ur-hero-img { width: 64px; height: 64px; display: block; }
 .ur-hero-sym { width: 64px; height: 64px; border-radius: 20px; display: grid; place-items: center; background: color-mix(in oklab, var(--accent) 12%, var(--surface)); color: var(--accent-ink); box-shadow: var(--raised); }
 .ur-hero-sym .icon { width: 30px; height: 30px; }
-.ur-hero-n { position: absolute; top: -6px; right: -8px; min-width: 26px; height: 26px; padding: 0 7px; border-radius: var(--r-full); display: grid; place-items: center; background: var(--accent); color: var(--on-accent); font: 700 var(--text-s)/1 var(--font); box-shadow: var(--raised); }
+.ur-hero-n { position: absolute; top: -6px; right: -8px; min-width: 26px; height: 26px; padding: 0 8px; border-radius: var(--r-full); display: grid; place-items: center; background: var(--accent); color: var(--on-accent); font: 700 var(--text-s)/1 var(--font); box-shadow: var(--raised); }
 .ur-hero-n .icon { width: 14px; height: 14px; }
 .ur-hero.done .ur-hero-n { background: var(--tile-ok); }
 .ur-hero-text { min-width: 0; flex: 1; }
 .ur-hero-state { font: 650 var(--text-xl)/1.15 var(--font-head, var(--font)); letter-spacing: -0.02em; }
 .ur-hero-why { color: var(--text-2); font-size: var(--text-s); margin-top: 4px; min-height: 1.4em; }
-.ur-hero-meter { flex: 0 1 280px; display: grid; gap: 6px; }
+.ur-hero-meter { flex: 0 1 280px; display: grid; gap: 8px; }
 .ur-hero-meter .meter { margin: 0; height: 10px; background: var(--set-in-fill-deep); box-shadow: var(--set-in); }
 .ur-hero-meter .mfill { --own: var(--accent); background: var(--own); box-shadow: var(--raised-small); }
 .ur-hero-pct { font: 650 var(--text-l)/1 var(--font-head, var(--font)); font-variant-numeric: tabular-nums; }
@@ -5932,20 +5958,20 @@ b-steptimeline { display: block; }
 @media (max-width: 640px) { .ur-hero { flex-wrap: wrap; padding: var(--s4); } .ur-hero-state { font-size: var(--text-l); } .ur-hero-meter { flex-basis: 100%; } .ur-hero-ico, .ur-hero-img, .ur-hero-sym { width: 52px; height: 52px; } }
 /* ---- part: Components/UpdateRow/UpdateRow.css ---- */
 /* ---------- Update list and row (UpdateRow.cs): picture, name and version, tags, live area, state, the button, the menu; a fixed height of 64 px, nothing moves when it runs ---------- */
-.ur-arrow { color: var(--text-3); padding: 0 2px; }
+.ur-arrow { color: var(--text-3); padding: 0 4px; }
 /* a machine: its head, then its updates */
 .ur-gh { display: flex; align-items: center; gap: var(--s3); }
 .ur-gpic { flex: none; width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: color-mix(in oklab, var(--accent) 12%, var(--surface)); color: var(--accent-ink); box-shadow: var(--raised); }
 .ur-gpic .icon { width: 22px; height: 22px; }
-.ur-gt { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ur-gt { flex: 1; min-width: 0; display: grid; gap: 4px; }
 .ur-gt .ct { margin: 0; }
 .ur-gt .muted { font-size: var(--text-s); }
 .ur-gn { font-size: var(--text-s); color: var(--text-2); white-space: nowrap; }
 .ur-group > .ur-gh { padding-bottom: var(--s2); border-bottom: 1px solid color-mix(in oklab, var(--text) 8%, transparent); }
 /* one update */
-.ur-list { gap: 6px; }
+.ur-list { gap: 8px; }
 .ur-list > li > .row { flex: 1; min-width: 0; height: 64px; gap: var(--s3); align-items: center; padding: 8px 8px 8px 12px; overflow: hidden; }
-.ur-list .row > .g { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.ur-list .row > .g { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
 .ur-name { font-weight: 600; color: var(--text); text-decoration: none; justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ur-name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ur-name::after { content: ""; position: absolute; inset: 0; }          /* the whole row opens the detail; the buttons sit above it */
@@ -5953,7 +5979,7 @@ b-steptimeline { display: block; }
 .ur-row .row-end > *, .ur-row .menu-wrap { position: relative; z-index: 1; }
 .ur-list .row .ur-sub { display: block; font-size: var(--text-s); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ur-list .ur-sub b { color: var(--text); font-weight: 650; }
-.ur-tags { position: relative; z-index: 1; display: flex; gap: 6px; flex-wrap: nowrap; justify-content: flex-end; }
+.ur-tags { position: relative; z-index: 1; display: flex; gap: 8px; flex-wrap: nowrap; justify-content: flex-end; }
 .ur-tags:empty { display: none; }
 .ur-list .row-end { margin-left: 0; display: flex; align-items: center; gap: var(--s2); flex: none; }
 .ur-pic { flex: none; width: 40px; height: 40px; display: grid; place-items: center; }
@@ -5971,7 +5997,7 @@ b-steptimeline { display: block; }
 /* a row that runs: five short marks (the steps), the words of the step now */
 .ur-live { display: flex; align-items: center; gap: var(--s2); font-size: var(--text-s); color: var(--accent-ink); min-width: 0; }
 .ur-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ur-strip { flex: none; display: inline-flex; gap: 3px; }
+.ur-strip { flex: none; display: inline-flex; gap: 4px; }
 .ur-strip i { width: 18px; height: 7px; border-radius: 3px; background: var(--set-in-fill-deep); box-shadow: var(--set-in); }
 .ur-strip i.ok { --own: var(--tile-ok); background: var(--own); box-shadow: var(--raised-small); }
 .ur-strip i.run { --own: linear-gradient(90deg, var(--accent) var(--sp, 0%), color-mix(in oklab, var(--accent) 25%, transparent) 0); background: var(--own); box-shadow: var(--raised-small); }
@@ -6739,3 +6765,44 @@ b-lines.armed .line-tick { display: none; }
 /* MediaPlayer (decision 884): the browser's own video and sound player. The video sits on the dark stage of a screen (the terminal's token), in both themes; the sound is the browser's bar at the width of its box. */
 .media-video { display: block; max-width: 100%; height: auto; background: var(--screen-bg); border-radius: var(--r-s); }
 .media-audio { display: block; width: 100%; max-width: 100%; }
+/* ---- part: Components/FileLines/FileLines.css ---- */
+/* FileLines: a line is one row at every width, its text shrinks and wraps; the picture is the file tile's (ft-pic) at the size of a row */
+.file-lines .row.wrap { flex-wrap: nowrap; }
+.file-lines .row .g { flex: 1 1 0; min-width: 0; }
+.file-lines .ft-pic { flex: none; width: 38px; border-radius: 10px; }
+.file-lines .ft-pic .icon { width: 20px; height: 20px; }
+.file-lines .ft-pic > b { font-size: 10px; }
+/* ---- part: Components/EmbeddedPage/EmbeddedPage.css ---- */
+/* EmbeddedPage: the inner part of another app's dialog: the door's card page gives up its padding and centring, body and foot fill the frame */
+.auth:has(> .embed-page) { min-height: 0; padding: 0; place-items: stretch; }
+.embed-page { width: 100%; }
+.embed-col { display: flex; flex-direction: column; min-height: 100dvh; }
+.embed-body { flex: 1 1 auto; padding: var(--s3) var(--s4); }
+.embed-foot { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: var(--s2); padding: var(--s3) var(--s4); border-top: 1px solid var(--hair); background: var(--surface); }
+.embed-foot .btn { flex: 0 1 auto; min-width: 0; }
+/* ---- part: Components/CalendarBar/CalendarBar.css ---- */
+/* The one-line bar of a calendar (CalendarBar, decision 893; mockup plan-kalender): Today, back and forward, the date, the menu of views. Everything on one line at 360 px: the date alone shrinks and is cut (below 900 px the arrows are 32 px wide and nothing stands between the parts,
+   so the longest short wording of the mockup stands whole). Tap
+   areas are 40 px high. Long wording from 900 px, short below. */
+.calbar { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.calbar > .calbar-today, .calbar summary.btn { flex: none; gap: 4px; height: 40px; min-height: 40px; }
+.calbar-step { display: inline-flex; flex: none; }
+.calbar-step .btn.icon-only, .calbar-extra .btn.icon-only { width: 40px; height: 40px; min-width: 0; }
+.calbar-date { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; min-height: 40px; padding: 4px 8px; border-radius: var(--r-full); color: var(--text); text-decoration: none; font: 500 var(--text-l)/1.2 var(--font-head); letter-spacing: -0.02em; white-space: nowrap; }
+.calbar-date:hover { background: var(--surface-2); }
+.calbar-date:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.calbar-date > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.calbar-date > .calbar-short { display: none; }
+.calbar-date .icon { flex: none; width: 16px; height: 16px; color: var(--text-2); }
+.calbar-end { display: inline-flex; align-items: center; gap: var(--s2); flex: none; margin-left: auto; }
+.calbar-extra { display: inline-flex; flex: none; }
+.calbar summary.btn .icon { width: 14px; height: 14px; }
+@media (max-width: 899px) {
+  .calbar { gap: 0; }
+  .calbar > .calbar-today, .calbar summary.btn { padding: 0 8px; }
+  .calbar-step .btn.icon-only { width: 32px; height: 40px; }
+  .calbar-date { font-size: var(--text-m); padding-inline: 4px; }
+  .calbar-date > .calbar-long { display: none; }
+  .calbar-date > .calbar-short { display: inline; }
+  .calbar-extra { display: none; }
+}
