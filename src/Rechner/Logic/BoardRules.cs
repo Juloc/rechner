@@ -67,7 +67,7 @@ public static class BoardRules
             _ => UpdateStates.Ready,
         };
         var running = state == UpdateStates.Running;
-        return new(SystemId(h.HostId), BoardRow.System, "", h.Name, null, null, h.Packages.Sum(p => (long)p.SizeKb) is var kb and > 0 ? kb * 1024 : null, h.Security > 0, run is null ? h.Kernel : run.Restart, state,
+        return new(SystemId(h.HostId), BoardRow.System, "", h.Name, null, null, h.Packages.Sum(p => (long)p.SizeKb) is var kb and > 0 ? kb * 1024 : null, h.Security > 0 || (running || state == UpdateStates.Done) && run!.Packages.Any(p => p.Security), run is null ? h.Kernel : run.Restart, state,
             !running && SystemRunRules.Why(h) is null, running || state == UpdateStates.Done ? run!.Total : h.Packages.Count, run is null ? null : JobOf(run, now), broken);
     }
 
@@ -86,10 +86,10 @@ public static class BoardRules
             var half = state is UpdateStates.Running or UpdateStates.Failed;
             // the restart of the machine is the person's to do: its line stays open, also when the install is done
             var read = lines[i].Select((key, n) => new JobLine(key, key, key == "sys_reboot" ? UpdateStates.Wait : half ? n == 0 ? state : UpdateStates.Wait : state)).ToList();
-            var counted = i == 2 && state != UpdateStates.Wait && run.Total > 0;
+            var counted = i == 2 && run.Total > 0;      // from the start, so the step never changes its size
             // no step's time is measured; the running one shows how long the install has run
             DateTimeOffset? from = state == UpdateStates.Running ? run.StartedAt : null;
-            steps.Add(new JobStep(StepKeys[i], state, read, counted ? Math.Min(run.Done, run.Total) : null, counted ? run.Total : null, counted ? "packages" : null, from, null));
+            steps.Add(new JobStep(StepKeys[i], state, read, counted ? state == UpdateStates.Wait ? 0 : Math.Min(run.Done, run.Total) : null, counted ? run.Total : null, counted ? "packages" : null, from, null));
         }
         var fraction = done ? 1 : run.Total > 0 ? Math.Round(0.1 + 0.7 * Math.Min(run.Done, run.Total) / run.Total, 2) : 0.1;
         var outcome = run.State == RunStates.Running ? null : run.State;
@@ -214,7 +214,8 @@ public static class BoardRules
                 ? [.. DefaultLines(row)[i].Select(l => new TimelineLine(w["updline." + l]))]
                 : s.Lines.Select(l => new TimelineLine(w.Or("updline." + l.Key, l.Text), l.State is UpdateStates.Done or UpdateStates.Failed ? l.State : UpdateStates.Wait)).ToArray();
             var seconds = s?.StartedAt is { } from ? (int)Math.Clamp(((s.EndedAt ?? now) - from).TotalSeconds, 0, 86_400) : 0;
-            TimelineMeter? meter = s is { Done: { } done, Total: > 0 } ? new TimelineMeter(done, s.Total.Value, Unit(w, s.Unit)) : null;
+            TimelineMeter? meter = s is { Done: { } done, Total: > 0 } ? new TimelineMeter(done, s.Total.Value, Unit(w, s.Unit))
+                : s is null && row.Kind == BoardRow.System && i == 2 && row.Packages > 0 ? new TimelineMeter(0, row.Packages, Unit(w, "packages")) : null;
             steps.Add(new TimelineStep(key, s?.State ?? UpdateStates.Wait, what, lines, seconds, meter));
         }
         var state = job is null ? row.State == UpdateStates.Running ? "running" : "ready" : job.Outcome is null ? "running" : job.Outcome == UpdateStates.Done ? "done" : "failed";

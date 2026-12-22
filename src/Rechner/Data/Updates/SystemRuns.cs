@@ -1,7 +1,8 @@
 namespace Rechner.Updates;
 
 /// <summary>A package of an install as it was before the order: the version that was installed and the one it was to become.</summary>
-public sealed record RunPackage(string Name, string From, string To);
+/// <param name="Security">It closed a security hole: the tag of the page stays when the install is done.</param>
+public sealed record RunPackage(string Name, string From, string To, bool Security = false);
 
 /// <summary>The words of the state of an install. <see cref="Unknown"/>: how it ended cannot be told (never taken for done).</summary>
 public static class RunStates

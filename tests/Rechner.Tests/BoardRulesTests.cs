@@ -99,4 +99,18 @@ public sealed class BoardRulesTests
         Assert.Equal("done", items.Single(i => i.Id == "app:todo").State);
         Assert.Equal("put_back", items.Single(i => i.Id == FakeUpdates.PutBackId).State);
     }
+
+    [Fact]
+    public void The_steps_of_an_install_have_the_count_from_the_start_and_the_security_tag_stays_to_the_end()
+    {
+        var at = new DateTimeOffset(2026, 1, 5, 10, 0, 0, TimeSpan.Zero);
+        SystemRun Run(string state, int done) => new(Guid.NewGuid(), "heim", "", Guid.NewGuid(), at, state == RunStates.Running ? null : at, [new("openssl", "1", "2", true), new("tar", "1", "2")], done, 2, state, null, false);
+        foreach (var (run, done) in new[] { (Run(RunStates.Running, 0), 0L), (Run(RunStates.Running, 1), 1L), (Run(RunStates.Done, 2), 2L) })
+        {
+            var step = BoardRules.JobOf(run, at).Steps[2];
+            Assert.Equal((done, 2L), (step.Done!.Value, step.Total!.Value));
+        }
+        var row = BoardRules.SystemRow(new HostUpdates("heim", "Heimserver", HostState.On, CopyKind.Unknown, 0, 0, false, [], ListsCheckedAt: at), Run(RunStates.Done, 2), at);
+        Assert.Equal((UpdateStates.Done, true, 2), (row.State, row.Security, row.Packages));
+    }
 }

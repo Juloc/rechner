@@ -35,7 +35,7 @@ public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, Npgs
         // what goes in is what the person confirmed: else the question again, with what waits now
         if (SystemRunRules.Changed(c.In, host.Packages, restart)) return Refused("changed");
         var now = time.GetUtcNow();
-        var run = new SystemRun(Guid.CreateVersion7(now), id, person ?? "", c.Caller.UserId, now, null, [.. host.Packages.Select(p => new RunPackage(p.Name, p.Installed, p.New))],
+        var run = new SystemRun(Guid.CreateVersion7(now), id, person ?? "", c.Caller.UserId, now, null, [.. host.Packages.Select(p => new RunPackage(p.Name, p.Installed, p.New, p.Kind == PackageKind.Security))],
             0, host.Packages.Count, RunStates.Running, null, restart);
         await using (var tx = await SqlTx.BeginAsync(db, c.Ct))
         {

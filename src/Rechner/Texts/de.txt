@@ -253,7 +253,7 @@ svc.desc.pvedaemon = Proxmox: Befehle der Verwaltung
 svc.desc.pveproxy = Proxmox: Weboberfläche
 # ---- updates
 upd.title = Updates
-upd.sub = Alles, was ein Update wartet: Apps, Agenten und Systempakete, nach Rechnern geordnet.
+upd.sub = Alles, was auf ein Update wartet: Apps, Agenten und Systempakete, nach Rechnern geordnet.
 upd.apps = Apps und JulOS
 upd.apps_sub = Aus dem Store und JulOS selbst
 upd.system = Systempakete
