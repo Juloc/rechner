@@ -107,6 +107,9 @@ body:has(.action-bar:not(.sel-only, .actions-dock), .selection-bar) .shell-main 
 .nav-item .nav-badge { margin-left: auto; }
 .nav-badge.glyph { padding: 0; background: var(--accent); color: var(--on-accent); }
 .nav-badge.glyph .icon { width: 12px; height: 12px; }
+.nav-badge.count.nv-accent, .nav-badge.count.nv-amber { min-width: 20px; height: 20px; border-radius: calc(10px * var(--r-k)); font-size: var(--text-xs); }     /* the tones an app asks for (MenuBadgeTone) */
+.nav-badge.count.nv-accent { background: var(--accent); color: var(--on-accent); }
+.nav-badge.count.nv-amber { background: var(--tile-sec); color: var(--on-tile); }
 .btile .icon { width: 18px; height: 18px; stroke-width: 2; }
 /* the mark of the shell is the app's own icon (/icon.svg: the app's file when it has one, else the one the base draws), so tab, home screen and menu look the same */
 .btile:has(> img) { background: none; overflow: hidden; }
