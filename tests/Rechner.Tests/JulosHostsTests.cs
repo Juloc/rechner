@@ -380,14 +380,14 @@ public sealed class JulosHostsTests : IAsyncLifetime
     [Fact]
     public async Task The_address_of_the_hub_is_checked_before_the_key_goes_there()
     {
-        Assert.True(JulosHosts.UrlOk(new("https://julos.example.com")));
-        Assert.True(JulosHosts.UrlOk(new("http://127.0.0.1:8080")));
-        Assert.True(JulosHosts.UrlOk(new("http://192.168.1.5")));
-        Assert.True(JulosHosts.UrlOk(new("http://julos:8080")));
-        Assert.False(JulosHosts.UrlOk(new("http://julos.example.com")));
-        Assert.False(JulosHosts.UrlOk(new("http://8.8.8.8")));
-        Assert.False(JulosHosts.UrlOk(new("ftp://julos.example.com")));
-        Assert.False(JulosHosts.UrlOk(new("https://user:pw@julos.example.com")));
+        Assert.True(HubHttp.UrlOk(new("https://julos.example.com")));
+        Assert.True(HubHttp.UrlOk(new("http://127.0.0.1:8080")));
+        Assert.True(HubHttp.UrlOk(new("http://192.168.1.5")));
+        Assert.True(HubHttp.UrlOk(new("http://julos:8080")));
+        Assert.False(HubHttp.UrlOk(new("http://julos.example.com")));
+        Assert.False(HubHttp.UrlOk(new("http://8.8.8.8")));
+        Assert.False(HubHttp.UrlOk(new("ftp://julos.example.com")));
+        Assert.False(HubHttp.UrlOk(new("https://user:pw@julos.example.com")));
         _link.BaseUrl = "http://julos.example.com";                                              // a public name over plain http: nothing is sent
         using var source = Source();
         Assert.Equal(HostProblem.Away, (await source.Hosts(FakeJulos.Sub)).Problem);

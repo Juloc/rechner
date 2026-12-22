@@ -1,8 +1,5 @@
 using System.Collections.Concurrent;
 using System.Globalization;
-using System.Net;
-using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Rechner.Hosts;
@@ -38,9 +35,7 @@ public sealed class JulosHosts : IHostSource, IDisposable
         _link = link;
         _time = time;
         _log = log;
-        // stopgap: belongs in base (CODE-07). The base has no public client for a door of the hub: its guarded connection (HubDirectory.GuardedConnectAsync) is internal. The address is checked before every call (UrlOk); the check of what a
-        // name resolves to at the moment of connecting is the base's to give.
-        _http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false, ConnectTimeout = TimeSpan.FromSeconds(5) }) { Timeout = Timeout.InfiniteTimeSpan };
+        _http = HubHttp.Client(handler);
     }
 
     public void Dispose()
@@ -51,20 +46,6 @@ public sealed class JulosHosts : IHostSource, IDisposable
 
     /// <summary>The reader of one person (no person: the reader that says NoPerson). Keyed by the JulOS sub, which comes from the accounts, never from a request.</summary>
     private JulosReader Reader(string? person) => _readers.GetOrAdd(person ?? "", _ => new JulosReader(_link, person, _time, _log, _http));
-
-    /// <summary>http only to this machine or an address inside a private network, https anywhere (the same rule as the base's for a hub address). The key never goes to anything else.</summary>
-    public static bool UrlOk(Uri uri)
-    {
-        if (uri.UserInfo.Length > 0 || uri.Fragment.Length > 0) return false;
-        if (uri.Scheme == Uri.UriSchemeHttps) return true;
-        if (uri.Scheme != Uri.UriSchemeHttp) return false;
-        var host = uri.Host.Trim('[', ']');
-        if (host == "localhost" || !host.Contains('.') && !host.Contains(':')) return true;
-        if (!IPAddress.TryParse(host, out var ip)) return false;
-        if (IPAddress.IsLoopback(ip)) return true;
-        var b = ip.GetAddressBytes();
-        return ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && (b[0] == 10 || b[0] == 192 && b[1] == 168 || b[0] == 172 && b[1] is >= 16 and <= 31);
-    }
 
     public int UpdatesOpen(string? person) => person is null ? 0 : Reader(person).UpdatesOpen;
     public ValueTask<HostReading<HostSummary>> Hosts(string? person) => Reader(person).Hosts();
@@ -79,7 +60,7 @@ public sealed class JulosHosts : IHostSource, IDisposable
 /// <summary>What one person reads: their machines, their readings kept in memory, their curves. One per JulOS person (<see cref="JulosHosts"/> makes them), so no cache is shared between two people.</summary>
 internal sealed class JulosReader : IDisposable
 {
-    private const int Points = 60, MaxBody = 700_000, MaxTracked = 4000;
+    private const int Points = 60, MaxTracked = 4000;
     private static TimeSpan SnapshotKeep => JulosHosts.SnapshotKeep;
     private static TimeSpan ProcessKeep => JulosHosts.ProcessKeep;
     private static TimeSpan ServiceKeep => JulosHosts.ServiceKeep;
@@ -123,48 +104,10 @@ internal sealed class JulosReader : IDisposable
 
     // ---- the calls to JulOS ----------------------------------------------------------------------------------------------------------------------
 
-    /// <summary>What JulOS said: its HTTP status and the JSON (the JSON is null when there was none or it was no JSON); <see cref="Reached"/> is false when nothing came back at all.</summary>
-    private readonly record struct Reply(bool Reached, int Status, JsonElement Body)
-    {
-        public string Code => Body.ValueKind == JsonValueKind.Object && Body.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.Object && e.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() ?? "" : "";
-    }
-
-    private async Task<Reply> Send(HubDoor door, string sub, HttpMethod method, string path, object? body, TimeSpan limit, CancellationToken ct)
-    {
-        if (!Uri.TryCreate(door.Base.TrimEnd('/') + path, UriKind.Absolute, out var uri) || !JulosHosts.UrlOk(uri)) return default;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(limit);
-        try
-        {
-            using var request = new HttpRequestMessage(method, uri);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", door.Key);
-            request.Headers.TryAddWithoutValidation("X-JulOS-Person", sub);
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-            if (body is not null) request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
-            using var buffer = new MemoryStream();
-            var chunk = new byte[16 * 1024];
-            int n;
-            while ((n = await stream.ReadAsync(chunk, timeout.Token)) > 0)
-            {
-                buffer.Write(chunk, 0, n);
-                if (buffer.Length > MaxBody) return new(true, (int)response.StatusCode, default);
-            }
-            JsonElement json = default;
-            if (buffer.Length > 0)
-                try { json = JsonDocument.Parse(buffer.ToArray()).RootElement.Clone(); } catch (JsonException) { }
-            return new(true, (int)response.StatusCode, json);
-        }
-        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException or InvalidOperationException)
-        {
-            if (ct.IsCancellationRequested) throw;
-            return default;
-        }
-    }
+    private Task<HubHttp.Reply> Send(HubDoor door, string sub, HttpMethod method, string path, object? body, TimeSpan limit, CancellationToken ct) => HubHttp.Send(_http, door, sub, method, path, body, limit, ct);
 
     /// <summary>The problem a JulOS answer (not the agent's own) stands for; None for 200.</summary>
-    private static HostProblem OfReply(Reply r) => !r.Reached ? HostProblem.Away : r.Status switch
+    private static HostProblem OfReply(HubHttp.Reply r) => !r.Reached ? HostProblem.Away : r.Status switch
     {
         200 => HostProblem.None,
         401 or 403 => HostProblem.NotPermitted,
