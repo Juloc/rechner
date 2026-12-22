@@ -25,6 +25,8 @@ public sealed class RepairSystemPackages(IHostSource hosts, IHubPerson people, N
         using var mine = await locks.TryEnter(id, TimeSpan.FromSeconds(3), c.Ct);
         if (mine is null) return StartSystemUpdate.Refused("busy");
         if (await StartSystemUpdate.Held(db, id, c.Ct) is { } held) return StartSystemUpdate.Refused(held);
+        // half set up is also what a package program at work looks like
+        if (await PackagePrograms.See(hosts, person, id) == ProgramSight.Running) return StartSystemUpdate.Refused("wait");
         if (await hosts.ReadPackages(person, id) is not { } host) return Error.NotFound();
         SystemRun? last;
         await using (var look = await SqlTx.BeginAsync(db, c.Ct)) last = (await SystemUpdates.Latest(look, [id], c.Ct)).GetValueOrDefault(id);

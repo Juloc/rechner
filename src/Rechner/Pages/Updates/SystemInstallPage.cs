@@ -79,6 +79,7 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) 
         };
         if (kept.Count > 0)
             question.Insert(1, new Muted(new Say(kept.Count == 1 ? "sys.q_kept_one" : "sys.q_kept", ("n", N(kept.Count)), ("names", string.Join(", ", kept.Take(8)) + (kept.Count > 8 ? ", \u2026" : "")))));
+        if (_detail.Blind) question.Add(new Muted("sys.blind"));
         var containers = SystemRunRules.TouchesContainers(goes);
         if (containers) question.Add(new Muted("sys.q_containers"));
         page.Title("sys.confirm_title").AddDialog(new ConfirmDialog("sys.confirm_title", [.. question], "sys.confirm_go", Address(_id), "/updates/" + _id, danger: false, icon: "upload", problem: Form.Problem ?? (_changed ? StartSystemUpdate.Refused("changed") : null))
@@ -140,6 +141,7 @@ public sealed class SystemRepairPage(ReadUpdate read, RepairSystemPackages repai
         if (names.Count > 0) question.Add(new Muted(new Say("sys.r_names", ("name", host.Name), ("names", string.Join(", ", names.Take(8)) + (names.Count > 8 ? ", \u2026" : "")))));
         question.Add(new Muted("sys.r_what"));
         question.Add(new Muted("sys.r_apt"));
+        if (_detail.Blind) question.Add(new Muted("sys.blind"));
         if (SystemRunRules.TouchesContainers(names.Select(n => new PackageUpdate(n, "", "", PackageKind.Normal, 0, "")))) question.Add(new Muted("sys.q_containers"));
         page.Title("sys.r_title").AddDialog(new ConfirmDialog("sys.r_title", [.. question], "sys.repair", Address(_id), "/updates/" + _id, danger: false, icon: "upload", problem: Form.Problem)
         {

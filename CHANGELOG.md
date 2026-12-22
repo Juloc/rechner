@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Agent 0.18.1: half set up packages are reported also when `dpkg --audit` ends with 1, and the update list says whether it knows (`brokenKnown`).
 - The updates pages look like the agreed design: the family's pictures, apps and JulOS under the machine they run on, a card for a machine that is up to date, what was updated lately, what is new and the safety net beside each other, and "Check for updates" behind the dots.
 - System packages of a machine can be installed from the app: one button, a question that says what happens, and the five steps while it runs. Rechner never restarts a machine; "Update all" leaves system packages out.
 - The system package question counts only what goes in, names what stays back, and refuses when apt would remove packages or space is short. Half set up packages can be repaired from the page. An outcome nobody knows is called unknown, not failed, and turns into done when a later reading shows it.

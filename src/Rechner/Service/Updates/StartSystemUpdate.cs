@@ -28,6 +28,7 @@ public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, Npgs
         using var mine = await locks.TryEnter(id, TimeSpan.FromSeconds(3), c.Ct);
         if (mine is null) return Refused("busy");
         if (await Held(db, id, c.Ct) is { } held) return Refused(held);
+        if (await StillWorks(db, hosts, person, id, c.Ct)) return Refused("wait");
         if (await hosts.ReadPackages(person, id) is not { } host) return Error.NotFound();
         // half set up for a moment only is not said to need a repair
         if (SystemRunRules.Why(watch.Apply(host, null, time.GetUtcNow())) is { } why) return Refused(why);
@@ -49,6 +50,14 @@ public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, Npgs
         var code = await Settle(db, run, await hosts.InstallAll(person, id, run.Job, CancellationToken.None), time);
         if (code is null) return default(None);
         return Refused(code);
+    }
+
+    /// <summary>After a run whose end was open: a package program in the process list now.</summary>
+    internal static async Task<bool> StillWorks(NpgsqlDataSource db, IHostSource hosts, string? person, string host, CancellationToken ct)
+    {
+        SystemRun? last;
+        await using (var look = await SqlTx.BeginAsync(db, ct)) last = (await SystemUpdates.Latest(look, [host], ct)).GetValueOrDefault(host);
+        return SystemRunRules.WasOpen(last) && await PackagePrograms.See(hosts, person, host) == ProgramSight.Running;
     }
 
     /// <summary>Why the newest run of this machine allows no new order, or null.</summary>

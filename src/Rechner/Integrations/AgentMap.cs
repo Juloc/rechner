@@ -118,6 +118,9 @@ public static class AgentMap
 
     private sealed record Row(int Pid, int Ppid, string Name, string User, string State, double Cpu, long Rss, int Threads, long Start, int Nice, string Cmd);
 
+    /// <summary>Whether the agent says that its process list leaves nothing out (it cuts a long one).</summary>
+    public static bool WholeList(JsonElement body) => Prop(body, "truncated", out var t) && t.ValueKind == JsonValueKind.False;
+
     /// <summary>
     /// <c>GET /v1/host/processes</c> as the tree in depth-first order (a parent before its children, brothers by pid; a process whose parent is not in the list is a root). <paramref name="track"/> is told each process (host-independent: pid, start, cpu)
     /// and gives back the last values of its load, so the panel can draw a line. The origin is derived from the chain of parents: the first process under init is a service, a container's shim makes its descendants of that container, cron's
@@ -229,6 +232,6 @@ public static class AgentMap
         DateTimeOffset? checkedAt = Prop(body, "listsCheckedAt", out var at) && at.ValueKind == JsonValueKind.Number && at.TryGetInt64(out var unix) && unix is > 0 and < 253_402_000_000 ? DateTimeOffset.FromUnixTimeSeconds(unix) : null;
         return new(host.Id, host.Name, state, CopyOf(sys), packages.Count, sec, packages.Any(p => p.Kernel && !p.Kept) || sys?.NewKernel is { Length: > 0 }, packages, ListsCheckedAt: checkedAt, ListsOld: old, ListsTold: told, ListsAge: listsAge, Broken: Items(body, "broken").Any(), Removals: plain ? 0 : (int)Math.Clamp(Num(body, "removals"), 0, 100_000),
             RootFree: Free(sys, "/"), BootFree: Free(sys, "/boot"),
-            BrokenNames: Items(body, "broken").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList(), Truncated: Bool(body, "truncated"));
+            BrokenNames: Items(body, "broken").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList(), Truncated: Bool(body, "truncated"), AuditUnknown: !Bool(body, "brokenKnown"));
     }
 }

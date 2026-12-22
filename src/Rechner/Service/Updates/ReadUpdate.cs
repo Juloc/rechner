@@ -50,10 +50,14 @@ public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPer
         var run = (await SystemUpdates.Latest(c.Sql, [id], c.Ct)).GetValueOrDefault(id);
         if (run is { State: RunStates.Running }) ticker.Watch(c.Caller.UserId);
         host = watch.Apply(host, run, time.GetUtcNow());
-        var row = BoardRules.SystemRow(host with { Name = machine.Name }, run, time.GetUtcNow(), machine.Os);
-        var skipped = SkipRules.IsSkipped(row, SkipRules.Merge(await Skips.Of(c.Sql, c.Caller.UserId, c.Ct), null));
+        var sight = SystemRunRules.WasOpen(run) || host.Broken ? await PackagePrograms.See(hosts, person, id) : ProgramSight.None;
+        var works = sight == ProgramSight.Running;
+        if (works && host.Broken) host = host with { Unsettled = true };
         var filtered = UpdateRules.Filtered([host], UpdateRules.FilterKey(q.Filter), (q.Search ?? "").Trim())[0];
-        return new UpdateDetail(row, UpdateProblem.None, host.Problem, filtered, UpdateRules.Count([host]), refresher.Denied(id), host.Kernel || machine.NeedsReboot,
-            SystemRunRules.MayStillRun(run), skipped);
+        var shown = BoardRules.SystemRow(host with { Name = machine.Name }, run, time.GetUtcNow(), machine.Os);
+        if (works) shown = shown with { Startable = false, Broken = false };
+        var skipped = SkipRules.IsSkipped(shown, SkipRules.Merge(await Skips.Of(c.Sql, c.Caller.UserId, c.Ct), null));
+        return new UpdateDetail(shown, UpdateProblem.None, host.Problem, filtered, UpdateRules.Count([host]), refresher.Denied(id), host.Kernel || machine.NeedsReboot,
+            works || SystemRunRules.MayStillRun(run), sight == ProgramSight.Unknown, skipped);
     }
 }

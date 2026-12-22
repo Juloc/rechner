@@ -204,7 +204,7 @@ class RefusalTests(AgentActionBase):
 
     def test_no_permission_by_default(self):
         with mock.patch.object(agent, "read_permissions", lambda *a, **k: set()), mock.patch.object(agent, "permissions", ORIGINAL_PERMISSIONS):
-            self.assertEqual(agent.permissions(agent.argparse.Namespace(allow_updates=False, allow_reboot=False)), set())
+            self.assertEqual(agent.permissions(), set())
         self.assertEqual(agent.parse_permissions("# updates\n  # reboot\n"), set())
 
     def test_only_get_for_reads_and_only_post_for_actions(self):
@@ -321,8 +321,8 @@ class BusyAndWayBackTests(AgentActionBase):
 
 
 class ServiceAndDockerRuleTests(AgentActionBase):
-    def test_the_agent_and_its_helper_cannot_be_stopped_or_restarted_but_their_logs_can_be_read(self):
-        for op in ("stop", "restart"):
+    def test_the_agent_and_its_helper_cannot_be_started_stopped_or_restarted_but_their_logs_can_be_read(self):
+        for op in ("start", "stop", "restart"):
             self.assertEqual(self.post("/v1/host/service/" + op, {"unit": "rechner-agent.service"}, job=os.urandom(16).hex())[1]["error"], "protected_unit")
         self.nothing_ran()
         self.assertEqual(self.post("/v1/host/logs/unit", {"unit": "rechner-agent.service"}, job="9" * 32)[0], 200)
@@ -447,7 +447,7 @@ class HelperTests(unittest.TestCase):
                         on_line(l)
                     return rc, lines
             return 0, ["ok"]
-        return helper.Helper(run=run, sleep=self.slept.append, permissions=lambda: set(rights))
+        return helper.Helper(run=run, sleep=self.slept.append, permissions=lambda: set(rights), agent_uid=os.getuid())
 
     def handle(self, h, req):
         return h.handle(req, self.sent.append)
@@ -609,7 +609,7 @@ class AgentToHelperTests(unittest.TestCase):
                 return 0, []
             on_line("Setting up libc6 ...")
             return 0, ["Setting up libc6 ..."]
-        path = self.serve(helper.Helper(run=run, sleep=lambda s: None, permissions=lambda: {"updates"}))
+        path = self.serve(helper.Helper(run=run, sleep=lambda s: None, permissions=lambda: {"updates"}, agent_uid=os.getuid()))
         seen = []
         r = agent.helper_call({"verb": "apt.upgrade", "packages": ["libc6"]}, seen.append, 10, path)
         self.assertEqual((r["ok"], seen), (True, ["Setting up libc6 ..."]))
@@ -621,7 +621,7 @@ class AgentToHelperTests(unittest.TestCase):
     def test_accepted_comes_back_before_the_delay_runs_out(self):
         gate = threading.Event()
         ran = []
-        h = helper.Helper(run=lambda a, o, t: (ran.append(a), (0, []))[1], sleep=lambda s: gate.wait(5), permissions=lambda: {"reboot"})
+        h = helper.Helper(run=lambda a, o, t: (ran.append(a), (0, []))[1], sleep=lambda s: gate.wait(5), permissions=lambda: {"reboot"}, agent_uid=os.getuid())
         path = self.serve(h)
         r = agent.helper_call({"verb": "power", "op": "reboot", "delay": 5}, None, 10, path)
         self.assertEqual(r, {"ok": True, "accepted": True})

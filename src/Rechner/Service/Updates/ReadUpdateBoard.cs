@@ -27,6 +27,10 @@ public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IH
         await batch.RunAsync(c.Ct);
         IReadOnlyDictionary<string, SystemRun> runs = latest.Items.ToDictionary(r => r.HostId, StringComparer.Ordinal);
         packages = [.. packages.Select(p => watch.Apply(p, runs.GetValueOrDefault(p.HostId), time.GetUtcNow()))];
+        // no word of a repair while a package program is in the process list
+        for (var i = 0; i < packages.Count; i++)
+            if (packages[i].Broken && await PackagePrograms.See(hosts, person, packages[i].HostId) == ProgramSight.Running)
+                packages = [.. packages.Select((p, n) => n == i ? p with { Unsettled = true } : p)];
         var denied = ids.Where(refresher.Denied).ToHashSet(StringComparer.Ordinal);
         var (groups, quiet) = BoardRules.Group(read.Rows, packages, list.Items, jobs, runs, denied, time.GetUtcNow());
         var (shown, skipped) = SkipRules.Apply(groups, SkipRules.Merge(own.Items, list.Skipped));

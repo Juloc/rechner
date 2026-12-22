@@ -467,7 +467,7 @@ internal sealed class JulosReader : IDisposable
         var (door, sub, problem) = await Connection(default);
         if (door is null || sub is null) return HostReading<ProcessInfo>.Failed(problem);
         var (p, body) = await Ask(door, sub, hostId, "/v1/host/processes", 20, default);
-        var reading = p != HostProblem.None ? HostReading<ProcessInfo>.Failed(p) : HostReading<ProcessInfo>.Of(AgentMap.Processes(body, _time.GetUtcNow(), (pid, start, cpu) => TrackPid(hostId, pid, start, cpu)));
+        var reading = p != HostProblem.None ? HostReading<ProcessInfo>.Failed(p) : HostReading<ProcessInfo>.Of(AgentMap.Processes(body, _time.GetUtcNow(), (pid, start, cpu) => TrackPid(hostId, pid, start, cpu)), AgentMap.WholeList(body));
         lock (_state) _procs[hostId] = (_time.GetUtcNow(), reading);
         return reading;
     }
