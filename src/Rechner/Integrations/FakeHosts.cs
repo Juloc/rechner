@@ -81,7 +81,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
         double Used(string id, double total) => Math.Round(total * SampleAt(id, Minute)!.Mem / 100, 1);
         return
         [
-            new(Heim, "Heimserver", HostState.On, "Debian 13", "6.12.5", 8, 32, Used(Heim, 32), 480, 268, 41, Cpu(Heim), 14, 2, true, Last(Heim, s => s.Cpu), Last(Heim, s => s.Mem)),
+            new(Heim, "Heimserver", HostState.On, "Debian 13", "6.12.5", 8, 32, Used(Heim, 32), 480, 268, 41, Cpu(Heim), Installed(Heim) ? 0 : 14, Installed(Heim) ? 0 : 2, true, Last(Heim, s => s.Cpu), Last(Heim, s => s.Mem)),
             new(Werk, "Werkstatt", HostState.On, "Debian 12", "6.1.115", 4, 4, Used(Werk, 4), 240, 94, 12, Cpu(Werk), 0, 0, false, Last(Werk, s => s.Cpu), Last(Werk, s => s.Mem)),
             new(Pve, "Proxmox", HostState.Warn, "Proxmox VE", "6.8.12", 16, 64, Used(Pve, 64), 2000, 1260, 88, Cpu(Pve), 0, 0, false, Last(Pve, s => s.Cpu), Last(Pve, s => s.Mem)),
             new(Win, "Windows-PC", HostState.Down, "Windows 11", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, false, [], []),

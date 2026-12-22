@@ -6022,7 +6022,8 @@ b-steptimeline { display: block; }
 .ur-pct { min-width: 3.2em; text-align: right; font: 650 var(--text-s)/1 var(--font); font-variant-numeric: tabular-nums; color: var(--accent-ink); }
 .ur-one { display: inline-flex; }
 .ur-one .btn { min-width: 9.5em; justify-content: center; }
-@media (max-width: 899px) { .ur-one { display: none; } .ur-tags { display: none; } }
+/* on a phone the reason needs the room of the badge: the red row, the marks and the words say that it failed */
+@media (max-width: 899px) { .ur-one { display: none; } .ur-tags { display: none; } .ur-row.is-fail .ur-state { display: none; } }
 .ur-menu-go { display: contents; }
 @media (min-width: 900px) { .ur-menu-go { display: none; } }
 .ur-row.is-run > .row { background: var(--accent-soft); }

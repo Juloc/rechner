@@ -39,8 +39,8 @@ public sealed class FakeUpdates(TimeProvider time) : IUpdateSource
         var elapsed = Elapsed(job);
         if (!Ended(item.Id, elapsed)) return item with { State = UpdateStates.Running, JobId = job.Job };
         if (PutsBack(item.Id)) return item with { State = UpdateStates.PutBack, JobId = job.Job };
-        // a done one stays for an hour, then it is current and waits no more
-        return elapsed < 3600 ? item with { State = UpdateStates.Done, JobId = job.Job } : null;
+        // a done one stays for an hour, then the made-up update waits again, so a preview can be played more than once
+        return elapsed < 3600 ? item with { State = UpdateStates.Done, JobId = job.Job } : item;
     }
 
     private List<UpdateItem> Items(string person)
