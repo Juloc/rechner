@@ -1001,12 +1001,33 @@ write_user_file() {
   rm -f "$t"
 }
 
-stop_old_agent() {
-  as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$RUN_HOME" "$PYTHON" "$APP_DIR/rechner-agent.py" stop >/dev/null 2>&1 || true
-  for name in rechner-agent rechner-clip; do      # older installations without a pid file, and the clipboard helper, by the exact path of this installation
-    for p in $(ps -eo pid,user,args | awk -v u="$RUN_USER" -v n="python3 $APP_DIR/$name.py" '$2 == u && index($0, n) { print $1 }'); do kill "$p" 2>/dev/null || true; done
+# agent_pids FILE...: the processes of the agent's user that run one of these files
+agent_pids() {
+  for file in "$@"; do
+    { ps -eo pid,user:32,args 2>/dev/null || ps -eo pid,user,args; } | awk -v u="$RUN_USER" -v n="python3 $file" '$2 == u && index($0, n) { print $1 }'
   done
 }
+stop_old_agent() {
+  as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$RUN_HOME" "$PYTHON" "$APP_DIR/rechner-agent.py" stop >/dev/null 2>&1 || true
+  # older installations without a pid file, and the clipboard helper, by the exact path of this installation
+  for p in $(agent_pids "$APP_DIR/rechner-agent.py" "$APP_DIR/rechner-clip.py"); do kill "$p" 2>/dev/null || true; done
+}
+# can_start_desktop: a desktop agent can be started in this run (a display, or a user service whose manager is reachable)
+can_start_desktop() {
+  [ "$NO_START" = 0 ] || return 1
+  if display_for_start >/dev/null; then return 0; fi
+  [ "$SYSTEMD" = 1 ] && { [ "$WANT_SYSTEMD" = 1 ] || [ -f "$DESK_CONFIG_DIR/systemd/user/rechner-agent.service" ]; } && [ -S "/run/user/$(id -u "$DESK_USER")/bus" ]
+}
+# new_agent_runs: after install_desktop_start, the new desktop agent is really running
+new_agent_runs() {
+  [ "$DRY" = 0 ] || return 0
+  if [ "$use_unit" = 1 ]; then user_systemctl is-active --quiet rechner-agent.service; return; fi
+  [ -n "$(agent_pids "$APP_DIR/rechner-agent.py")" ]
+}
+# ends_old_julos: the old julos-agent answers the host requests itself while the new system service does too: it is ended even when the new session agent cannot start now
+ends_old_julos() { [ -n "$(single_entry julos-agent)" ] && [ "$(session_role)" = desktop ]; }
+# julos_waits: otherwise the old julos-agent only goes once the new one runs. When it cannot be started from here, nothing of the desktop agent is changed.
+julos_waits() { [ "$LEGACY_DESK" = 1 ] && ! ends_old_julos && ! can_start_desktop; }
 
 install_desktop_start() {
   use_unit=$WANT_SYSTEMD
@@ -1017,6 +1038,8 @@ install_desktop_start() {
     if [ "$DRY" = 1 ]; then warn "--systemd: no systemd on this machine, an autostart entry would be used"; else warn "--systemd: no systemd on this machine, using an autostart entry"; fi
     use_unit=0
   fi
+  was_single=0
+  if [ -n "$(single_entry rechner-agent)" ] && [ "$SESSION_ROLE" = desktop ]; then was_single=1; fi
   if [ "$DRY" = 1 ]; then
     plan "write $auto_path/rechner-clip.desktop (starts the clipboard helper at login)"
     if [ "$use_unit" = 1 ]; then
@@ -1031,6 +1054,11 @@ install_desktop_start() {
   if [ "$NO_START" = 0 ] && { [ "$use_unit" = 1 ] || display_for_start >/dev/null; }; then
     doing "stop a running old agent of $RUN_USER (it is replaced)"
     stop_old_agent
+  elif [ "$was_single" = 1 ]; then
+    doing "end the running agent of $RUN_USER: the system service answers the host requests now"
+    [ "$use_unit" = 0 ] || user_systemctl stop rechner-agent.service 2>/dev/null || true
+    stop_old_agent
+    say "  $RUN_USER has no window bar and clipboard until the next login"
   else
     say "  a running agent of $RUN_USER is not stopped (it cannot be started again from here): the new one starts at the next login"
   fi
@@ -1054,6 +1082,15 @@ install_desktop_start() {
   start_clip_helper
   sleep 2
   as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$RUN_HOME" "$PYTHON" "$APP_DIR/rechner-agent.py" status || true
+}
+
+# remove_new_desktop_start: take back the start entries of a new agent that did not run, so that only the old one starts at the next login
+remove_new_desktop_start() {
+  if [ -f "$DESK_CONFIG_DIR/systemd/user/rechner-agent.service" ]; then
+    user_systemctl disable --now rechner-agent.service 2>/dev/null || true
+  fi
+  as_user rm -f "$DESK_CONFIG_DIR/systemd/user/rechner-agent.service" "$DESK_CONFIG_DIR/autostart/rechner-agent.desktop" "$DESK_CONFIG_DIR/autostart/rechner-clip.desktop"
+  user_systemctl daemon-reload 2>/dev/null || true
 }
 
 # The agent has to start inside the graphical session: it needs DISPLAY. sudo usually keeps DISPLAY and XAUTHORITY; without them it starts at the next login.
@@ -1130,8 +1167,8 @@ migrate_wol_targets() {
   if [ -e "$MOVED_MARK" ]; then src=""; fi                  # the old files give nothing any more once the move is done
   if [ ! -f "$src" ] && [ -n "$DESK_HOME" ]; then
     owner=$DESK_USER
-    src=$DESK_HOME/.local/state/julos/wol-targets.json
-    if [ -e "$MOVED_MARK" ] || [ ! -f "$src" ]; then src=$DESK_HOME/.local/state/rechner/wol-targets.json; fi
+    src=$DESK_HOME/.local/state/rechner/wol-targets.json    # what a single agent holds now comes before what the old one left
+    if [ ! -f "$src" ] && [ ! -e "$MOVED_MARK" ]; then src=$DESK_HOME/.local/state/julos/wol-targets.json; fi
   fi
   [ -f "$src" ] || return 0
   act "copy the wake targets $src to $dest (mode 0600, owner $RUN_USER)" migrate_token "$src" "$dest" "$owner"
@@ -1183,13 +1220,20 @@ retire_legacy_desktop() {
   if [ "$DRY" = 0 ] && [ ! -f "$CONFIG_FILE" ]; then
     warn "the new desktop agent is not enrolled: the old julos-agent stays as it is. Run this again with a code."; return 0
   fi
-  old_py=$DESK_HOME/.local/share/julos/julos-agent.py
-  if [ "$NO_START" = 1 ] || ! display_for_start >/dev/null; then
-    say "  the new agent is not started here: a running julos-agent is left running until the next login"
-  elif [ -f "$old_py" ]; then act "stop the old agent ($old_py stop)" as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$DESK_HOME" "$PYTHON" "$old_py" stop || true; fi
-  if [ "$DRY" = 0 ] && [ "$NO_START" = 0 ] && display_for_start >/dev/null; then
-    for p in $(ps -eo pid,user,args | awk -v u="$RUN_USER" '$2 == u && (index($0, "julos-agent.py") || index($0, "julos-clip.py")) { print $1 }'); do kill "$p" 2>/dev/null || true; done
+  old_py=""
+  for f in $(desk_entries julos-agent); do
+    [ -n "$old_py" ] || old_py=$(grep -o '/[^" ]*julos-agent\.py' "$f" | head -n 1 || true)
+  done
+  [ -n "$old_py" ] || old_py=$DESK_HOME/.local/share/julos/julos-agent.py
+  # the wake targets an app set on the old agent move with it (a system service added later takes them from here)
+  old_wol=$DESK_HOME/.local/state/julos/wol-targets.json
+  new_wol=$DESK_HOME/.local/state/rechner/wol-targets.json
+  if [ -f "$old_wol" ] && [ ! -e "$new_wol" ]; then act "copy the wake targets $old_wol to $new_wol (mode 0600)" migrate_token "$old_wol" "$new_wol" "$RUN_USER"; fi
+  if [ -f "$old_py" ]; then act "stop the old agent ($old_py stop)" as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$DESK_HOME" "$PYTHON" "$old_py" stop || true; fi
+  if [ "$DRY" = 0 ]; then
+    for p in $(agent_pids "$old_py" "${old_py%/*}/julos-clip.py"); do kill "$p" 2>/dev/null || true; done
   fi
+  if ! can_start_desktop; then say "  $RUN_USER has no window bar and clipboard until the next login"; fi
   if [ -f "$DESK_CONFIG_DIR/systemd/user/julos-agent.service" ]; then
     if [ "$DRY" = 1 ]; then plan "disable the old user service julos-agent.service and remove its unit"
     else user_systemctl disable --now julos-agent.service 2>/dev/null || true; as_user rm -f "$DESK_CONFIG_DIR/systemd/user/julos-agent.service"; user_systemctl daemon-reload 2>/dev/null || true; fi
@@ -1216,6 +1260,11 @@ for role in host desktop; do
   if [ "$role" = desktop ] && keep_old_desktop; then
     DESK_KEPT=1
     say "The julos-agent of $DESK_USER stays exactly as it is: it can do things a new single agent could not. To move it, run this again with sudo and --code-host CODE."
+    continue
+  fi
+  if [ "$role" = desktop ] && julos_waits; then
+    DESK_KEPT=1
+    say "The new desktop agent cannot be started from here (no display): the julos-agent of $DESK_USER stays as it is, running and enabled. Run this again in a terminal of the desktop session to move it."
     continue
   fi
   use_role "$role"
@@ -1264,7 +1313,17 @@ for role in host desktop; do
     fi
     enrol
     if [ -z "$SESSION_ROLE" ] && { [ "$IS_ROOT" = 1 ] || [ "$DRY" = 1 ]; }; then install_helper; fi
-    if [ "$LEGACY_DESK" = 1 ] && [ "$DRY" = 0 ] && [ ! -f "$CONFIG_FILE" ]; then retire_legacy_desktop; else
+    if [ "$LEGACY_DESK" = 1 ] && [ "$DRY" = 0 ] && [ ! -f "$CONFIG_FILE" ]; then retire_legacy_desktop
+    elif [ "$LEGACY_DESK" = 1 ] && ! ends_old_julos; then
+      install_desktop_start
+      if new_agent_runs; then retire_legacy_desktop
+      else
+        remove_new_desktop_start
+        DESK_KEPT=1
+        warn "the new desktop agent does not run: the julos-agent of $DESK_USER stays as it is, running and enabled. Run this again to move it."
+        [ -z "$ROLE_CODE" ] || warn "the one-time code was used already: if the old agent is signed out, create a new code in the app"
+      fi
+    else
       install_desktop_start
       retire_legacy_desktop
     fi

@@ -32,8 +32,8 @@ if [ "$1" = -c ] && [ "$2" = %u ]; then echo 0; else exec /usr/bin/stat "$@"; fi
     "userdel": '#!/bin/sh\nrm -f "$SANDBOX/state/user-rechner-agent"\n',
     "runuser": '#!/bin/sh\nshift 3\nexec "$@"\n',
     "chown": "#!/bin/sh\nexit 0\n",
-    "sleep": "#!/bin/sh\nexit 0\n",
-    "ps": "#!/bin/sh\nexit 0\n",
+    "sleep": "#!/bin/sh\nexec /bin/sleep 0.3\n",
+    "ps": '#!/bin/sh\ncat "$SANDBOX/state/ps" 2>/dev/null\nexit 0\n',
     "loginctl": "#!/bin/sh\nexit 0\n",
     "getent": r'''#!/bin/sh
 [ "$1" = passwd ] && printf '%s:x:1:1::%s:/bin/sh\n' "$2" "$SANDBOX/home/$2"
@@ -41,7 +41,14 @@ exit 0
 ''',
     "systemctl": r'''#!/bin/sh
 echo "$*" >> "$SANDBOX/state/systemctl.log"
-[ "$1" != --user ] || exit 0
+if [ "$1" = --user ]; then
+  shift
+  case "$1" in
+    enable) case "$*" in *--now*) : > "$SANDBOX/state/user-active" ;; esac ;;
+    is-active) [ -f "$SANDBOX/state/user-active" ] || exit 3 ;;
+  esac
+  exit 0
+fi
 cmd=$1; shift
 for a in "$@"; do unit=$a; done
 case "$cmd" in
@@ -80,6 +87,8 @@ for a in "$@"; do
           read -r code
           [ -z "${FAIL_ENROL:-}" ] || exit 1
           mkdir -p "$HOME/.config/rechner" && echo '{"token":"new"}' > "$HOME/.config/rechner/agent.json" ;;
+        *" --desktop"*)          # the session agent is started: it shows up in the process table
+          [ -n "${FAIL_AGENT:-}" ] || echo "999999999 $(/usr/bin/id -un) python3 $*" >> "$SANDBOX/state/ps" ;;
       esac
       exit 0 ;;
   esac
@@ -157,6 +166,26 @@ class Machine:
         self.put("etc/%s/permissions" % name, words)
         os.chmod(self.p("etc/" + name), 0o755)
         self.helper(name, ME)
+
+    def process(self, t, path):
+        """A real, harmless process that stands in the made-up process table as the agent of that file."""
+        p = subprocess.Popen(["/bin/sleep", "60"])
+        t.addCleanup(p.wait)
+        t.addCleanup(p.kill)
+        with open(self.p("state/ps"), "a") as f:
+            f.write("%d %s python3 %s\n" % (p.pid, ME, path))
+        return p
+
+    def agent_file(self, name="rechner-agent", short="rechner"):
+        return self.p("home/%s/.local/share/%s/%s.py" % (ME, short, name))
+
+    def julos_without_words(self):
+        """A single julos desktop agent that loses nothing by becoming a single agent: no words, no root helper; it has wake targets an app set."""
+        self.single_agent("julos-agent", "julos", words="")
+        for rel in ("etc/systemd/system/julos-agent-helper.socket", "etc/systemd/system/julos-agent-helper@.service", "state/active/julos-agent-helper.socket"):
+            os.remove(self.p(rel))
+        shutil.rmtree(self.p("usr/local/libexec/julos-agent"))
+        self.put("home/%s/.local/state/julos/wol-targets.json" % ME, '{"nas":{"mac":"00:00:5e:00:53:01"}}', 0o600)
 
     def old_service_runs(self, t):
         for rel in ("etc/systemd/system/julos-agent.service", "state/active/julos-agent.service", "state/enabled/julos-agent.service",
@@ -304,6 +333,78 @@ class MoveOrderTests(unittest.TestCase):
         words = m.read("etc/rechner-agent/permissions")
         self.assertNotRegex(words, r"(?m)^updates$")
         self.assertNotIn("wol nas", words)
+
+    def old_julos_stays(self, m, before, old):
+        self.assertEqual(m.read(m.entry), before)
+        self.assertIsNone(old.poll(), "the old agent was stopped")
+        self.assertFalse(m.has("home/%s/.config/autostart/rechner-agent.desktop" % ME))
+        self.assertFalse(m.has("home/%s/.config/autostart/rechner-clip.desktop" % ME))
+
+    def julos_moved(self, m, old):
+        self.assertIsNotNone(old.wait(timeout=10))
+        self.assertFalse(m.has(m.entry))
+        self.assertTrue(m.has("home/%s/.config/autostart/rechner-agent.desktop" % ME))
+
+    def test_without_a_display_the_old_julos_agent_stays_running_and_enabled_until_a_run_in_the_session(self):
+        m = Machine(self)
+        m.julos_without_words()
+        unit = "home/%s/.config/systemd/user/julos-agent.service" % ME
+        m.put(unit, "[Service]\nExecStart=/usr/bin/python3 %s --desktop\n" % m.agent_file("julos-agent", "julos"))
+        old = m.process(self, m.agent_file("julos-agent", "julos") + " --desktop")
+        before = m.read(m.entry)
+        rc, out = m.run("--desktop", desktop=True)
+        self.assertEqual(rc, 0, out)
+        self.old_julos_stays(m, before, old)
+        self.assertTrue(m.has(unit))
+        self.assertNotIn("--user disable", m.read("state/systemctl.log") if m.has("state/systemctl.log") else "")
+        self.assertIn("Run this again in a terminal of the desktop session", out)
+        rc, out = m.run("--desktop", desktop=True, DISPLAY=":0")
+        self.assertEqual(rc, 0, out)
+        self.julos_moved(m, old)
+        self.assertFalse(m.has(unit))
+
+    def test_a_new_desktop_agent_that_does_not_run_leaves_the_old_julos_agent(self):
+        m = Machine(self)
+        m.julos_without_words()
+        old = m.process(self, m.agent_file("julos-agent", "julos") + " --desktop")
+        before = m.read(m.entry)
+        rc, out = m.run("--desktop", desktop=True, DISPLAY=":0", FAIL_AGENT="1")
+        self.assertEqual(rc, 0, out)
+        self.old_julos_stays(m, before, old)
+
+    def test_without_a_display_the_service_ends_the_single_agent_and_only_that_one(self):
+        for name, short in (("rechner-agent", "rechner"), ("julos-agent", "julos")):
+            m = Machine(self)
+            m.single_agent(name, short)
+            old = m.process(self, m.agent_file(name, short) + " --desktop")
+            other = m.process(self, m.p("elsewhere/%s.py" % name) + " --desktop")
+            rc, out = m.run("--code-host", CODE, desktop=True)
+            self.assertEqual(rc, 0, out)
+            self.assertIsNotNone(old.wait(timeout=10), name)
+            self.assertIsNone(other.poll(), name)
+            self.assertIn("until the next login", out)
+            self.assertIn("--desktop --role desktop", m.read("home/%s/.config/autostart/rechner-agent.desktop" % ME))
+
+    def test_a_service_that_does_not_run_ends_no_desktop_agent(self):
+        m = Machine(self)
+        m.single_agent()
+        old = m.process(self, m.agent_file() + " --desktop")
+        rc, out = m.run("--code-host", CODE, desktop=True, FAIL_START="1")
+        self.assertEqual(rc, 0, out)
+        self.assertIsNone(old.poll())
+
+    def test_a_single_julos_agent_takes_its_wake_targets_along_and_a_service_added_later_gets_them(self):
+        m = Machine(self)
+        m.julos_without_words()
+        rc, out = m.run("--desktop", desktop=True, DISPLAY=":0")
+        self.assertEqual(rc, 0, out)
+        mine = "home/%s/.local/state/rechner/wol-targets.json" % ME
+        self.assertIn("00:00:5e:00:53:01", m.read(mine))
+        self.assertEqual(os.stat(m.p(mine)).st_mode & 0o777, 0o600)
+        self.assertTrue(m.has("etc/julos-agent/.moved-to-rechner"))
+        rc, out = m.run("--code-host", CODE, desktop=True, DISPLAY=":0")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("00:00:5e:00:53:01", m.read("var/lib/rechner-agent/.local/state/rechner/wol-targets.json"))
 
 
 if __name__ == "__main__":

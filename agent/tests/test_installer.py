@@ -369,7 +369,7 @@ class MigrationTests(unittest.TestCase):
 
     def test_an_old_desktop_agent_is_switched_off(self):
         rc, out, err = run("--dry-run", "--desktop", "--server", SERVER, "--code", CODE,
-                           extra_env={"RECHNER_INSTALL_FAKE_DESKTOP": "1", "RECHNER_INSTALL_FAKE_LEGACY_DESK": "1", "SUDO_USER": os.environ.get("USER", "nobody") or "nobody"})
+                           extra_env={"RECHNER_INSTALL_FAKE_DESKTOP": "1", "RECHNER_INSTALL_FAKE_LEGACY_DESK": "1", "DISPLAY": ":0", "SUDO_USER": os.environ.get("USER", "nobody") or "nobody"})
         if rc != 0 and "no user" in err:
             self.skipTest("no user for a desktop agent here")
         self.assertEqual(rc, 0, err)
@@ -403,7 +403,8 @@ class MigrationTests(unittest.TestCase):
             put("julos-agent.service", "[Service]\nUser=julos-agent\n")
             put("home/.config/autostart/julos-agent.desktop", "Exec=/usr/bin/python3 julos-agent.py --desktop --role desktop\n")
         env = {"RECHNER_INSTALL_FAKE_DESKTOP": "1", "RECHNER_INSTALL_FAKE_VARLIB": os.path.join(d, "var"), "RECHNER_INSTALL_FAKE_ETC": os.path.join(d, "etc"),
-               "RECHNER_INSTALL_FAKE_LEGACY_ETC": os.path.join(d, "legacy"), "RECHNER_INSTALL_FAKE_LEGACY_UNIT_FILE": unit, "SUDO_USER": ""}
+               "RECHNER_INSTALL_FAKE_LEGACY_ETC": os.path.join(d, "legacy"), "RECHNER_INSTALL_FAKE_LEGACY_UNIT_FILE": unit, "SUDO_USER": "",
+               "DISPLAY": ":0"}
         with tempfile.TemporaryDirectory() as cwd:
             e = dict(os.environ, **env)
             e["RECHNER_INSTALL_FAKE_HOME"] = os.path.join(d, "home")
