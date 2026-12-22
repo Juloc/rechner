@@ -2,12 +2,15 @@
 // each date (picked or cleared), the yes-or-no box, a box of the "several choices" list when its list closes; the search submits when typing pauses (400 ms) and on Enter, and the caret comes back to the search
 // after the page has loaded again. The Apply button is hidden (data-auto on the form); without script it stays. The phone's sheet holds the same controls in a form of its own and applies the same way (the
 // page loads again, so the sheet is closed afterwards).
+import { onPage } from './dom.js';
+
 const PAUSE = 400;
 const KEY = 'fb-search-focus';
 
 const send = (form) => { if (form.isConnected) form.requestSubmit(); };
 
 function watch(form) {
+  if ('auto' in form.dataset) return;       // a form that stayed over a soft page change is watched already
   form.dataset.auto = '';
   const search = form.querySelector('.list-bar-search input');
   let timer = 0;
@@ -33,10 +36,11 @@ function watch(form) {
   });
 }
 
-for (const form of document.querySelectorAll('.fb-form, .fb-stack')) watch(form);
-
-if (sessionStorage.getItem(KEY)) {
+onPage(() => {
+  for (const form of document.querySelectorAll('.fb-form, .fb-stack')) watch(form);
+  if (!sessionStorage.getItem(KEY)) return;
   sessionStorage.removeItem(KEY);
   const search = document.querySelector('.fb-form .list-bar-search input');
-  if (search) { search.focus(); const n = search.value.length; search.setSelectionRange(n, n); }
-}
+  // autofocus: after a soft page change the browser resets the focus, and takes the element that asks for it
+  if (search) { search.autofocus = true; search.focus(); const n = search.value.length; search.setSelectionRange(n, n); }
+});

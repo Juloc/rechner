@@ -35,6 +35,7 @@ public sealed class UpdateHero(UpdateHeroState state, int count) : IComponent
     {
         var n = Math.Max(0, count);
         var running = state == UpdateHeroState.Running;
+        h.Use("c/UpdateHero.css");
         h.Open(Tag.Section); h.Class("card"u8); h.Class("ur-hero"u8); if (state == UpdateHeroState.Done) h.Class("done"u8);
         h.Open(Tag.Span); h.Class("ur-hero-ico"u8);
         if (_image is not null)

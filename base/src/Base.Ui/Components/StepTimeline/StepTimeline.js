@@ -14,7 +14,7 @@ const local = (p) => {
   return u.origin === location.origin ? u.pathname + u.search : null;
 };
 
-const time = (state, s) => (state === 'wait' ? '\u2013' : `${Math.floor(Math.max(0, s) / 60)}:${String(Math.max(0, s) % 60).padStart(2, '0')}`);
+const time = (state, s, untimed) => (untimed || state === 'wait' ? '\u2013' : `${Math.floor(Math.max(0, s) / 60)}:${String(Math.max(0, s) % 60).padStart(2, '0')}`);
 
 class BStepTimeline extends HTMLElement {
   #stopped = false;
@@ -60,7 +60,7 @@ class BStepTimeline extends HTMLElement {
       li.className = 'ud-step ' + cls;
       if (cls === 'run') li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
       const t = li.querySelector('.ud-time');
-      if (t) t.textContent = time(s.state, Number(s.seconds) || 0);
+      if (t) t.textContent = time(s.state, Number(s.seconds) || 0, s.untimed === true);
       const what = li.querySelector('.ud-what');
       if (what) what.textContent = String(s.what ?? '');
       [...li.querySelectorAll('.ud-lines > li')].forEach((row, k) => {

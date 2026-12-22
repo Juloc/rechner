@@ -42,6 +42,8 @@ public sealed class UpdateHead(string name, string to) : IComponent
     public void Write(ref Html h)
     {
         if (RingState is not ("" or "ok" or "danger")) throw new ArgumentException("A ring has no state '" + RingState + "' (empty, ok or danger).", nameof(RingState));
+        h.Use("c/UpdateHead.css");
+        h.Use("c/UpdateRow.css");       // the arrow between the versions
         h.Open(Tag.Section); h.Class("card"u8); h.Class("ud-head"u8);
         if (_image is not null)
         {

@@ -1,5 +1,18 @@
 namespace Base.Ui;
 
+/// <summary>
+/// What a table's <see cref="Table{TRow}.Head"/> can say about itself so the table keeps it when a search or filter finds nothing: whether a search or filter is on and the address of the list without them
+/// ("Reset filters"). The <see cref="Toolbar"/> and the <see cref="FilterBar"/> have it; an app part that wraps them can pass it on.
+/// </summary>
+public interface IFilterHead
+{
+    /// <summary>True when a search or a filter is on.</summary>
+    bool Filtered { get; }
+
+    /// <summary>The address of the list with no search and no filter (what is kept, a sort for example, stays).</summary>
+    string ResetHref { get; }
+}
+
 /// <summary>The cell of a column: writes the content of one cell straight into the writer. Make it <c>static</c>, so a row costs no object.</summary>
 public delegate void Cell<in TRow>(ref Html h, TRow row);
 
@@ -369,7 +382,10 @@ public sealed class Table<TRow> : IComponent
     /// </summary>
     public IComponent? Head { get; init; }
 
-    /// <summary>True when the table is empty because of a search or filter (A01): the bar (the search and the chips) stays above the empty state, so the search can be changed or cleared. False (the default): an empty table shows only its empty state.</summary>
+    /// <summary>
+    /// True when the table is empty because of a search or filter: the bar and the header of the table stay and the body says "No matches" with the button "Reset filters". A <see cref="Head"/> that is a <see cref="Toolbar"/> or a
+    /// <see cref="FilterBar"/> (or any <see cref="IFilterHead"/>) says so itself, so the page passes only its rows; set this for a head the table cannot ask. False: an empty table without a filter shows only its empty state.
+    /// </summary>
     public bool KeepHeadWhenEmpty { get; init; }
 
     /// <summary>A status with one action at the right end of the bar (<see cref="TableStatus"/>), for example "26 changes" and "Review"; null: none.</summary>
@@ -401,17 +417,11 @@ public sealed class Table<TRow> : IComponent
 
     public void Write(ref Html h)
     {
-        if (_groups is null ? _rows.Count == 0 : _groups.Count == 0)
+        var none = _groups is null ? _rows.Count == 0 : _groups.Count == 0;
+        // a search or filter that finds nothing keeps the bar and the header and says so in the body; a table that is empty without one shows only the empty state
+        var noMatches = none && Explorer && Head is not null && (KeepHeadWhenEmpty || Head is IFilterHead { Filtered: true });
+        if (none && !noMatches)
         {
-            // a search or filter that finds nothing keeps its bar (the search and the chips), so it can be changed or cleared (A01, round 2b); a table that is empty without a bar shows only the empty state
-            if (Explorer && Head is not null && KeepHeadWhenEmpty)
-            {
-                h.Open(Tag.Div); h.Class("panel"u8); h.Class("table-panel"u8); h.Class("t-explorer"u8);
-                h.Open(Tag.Div); h.Class("table-bar"u8); Head.Write(ref h); h.Close(Tag.Div);
-                (Empty ?? new EmptyState(Ic.Inbox, emptyKey)).Write(ref h);
-                h.Close(Tag.Div);
-                return;
-            }
             (Empty ?? new EmptyState(Ic.Inbox, emptyKey)).Write(ref h);
             return;
         }
@@ -468,7 +478,7 @@ public sealed class Table<TRow> : IComponent
         {
             // the button that starts choosing exists only with script (Table.css shows it only then), and holds its room from the first paint
             h.Open(Tag.Div); h.Class("bulk-tools"u8);
-            h.Open(Tag.Button); h.Class("btn"u8); h.Class("sm"u8); h.Set(Attr.Type, "button"); h.Set(Attr.AriaPressed, "false"); h.Flag(DataSelect); h.T("table.select"); h.Close(Tag.Button);
+            h.Open(Tag.Button); h.Class("btn"u8); h.Class("cmp"u8); h.Class("ghost"u8); h.Set(Attr.Type, "button"); h.Set(Attr.AriaPressed, "false"); h.Flag(DataSelect); h.T("table.select"); h.Close(Tag.Button);
             h.Close(Tag.Div);
         }
         if (Live is not null)
@@ -538,7 +548,15 @@ public sealed class Table<TRow> : IComponent
         }
         h.Close(Tag.Tr); h.Close(Tag.Thead);
         var previous = 0;
-        if (_groups is null)
+        if (noMatches)
+        {
+            h.Open(Tag.Tbody); h.Class("t-none"u8);
+            h.Open(Tag.Tr); h.Open(Tag.Td); h.Set(Attr.Colspan, cells.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            new NoMatches((Head as IFilterHead)?.ResetHref).Write(ref h);
+            h.Close(Tag.Td); h.Close(Tag.Tr);
+            h.Close(Tag.Tbody);
+        }
+        else if (_groups is null)
         {
             h.Open(Tag.Tbody);
             WriteRows(ref h, _rows, 0, false, false, ref previous, 0, cells);
@@ -561,7 +579,7 @@ public sealed class Table<TRow> : IComponent
         {
             // one menu for every row: the script copies it into each row and fills in the id (Table.js); a template is inert, so nothing of it is shown or focused until then
             h.Open(Tag.Template); h.Class("t-menu"u8);
-            new Menu("table.row_menu", rowMenu.Items).Write(ref h);
+            new Menu("table.row_menu", rowMenu.Items) { KeyClasses = "tbl" }.Write(ref h);
             h.Close(Tag.Template);
         }
         if (Selection is { } bulk)
@@ -587,7 +605,7 @@ public sealed class Table<TRow> : IComponent
         if (Selection is not null)
         {
             // exists only with script (kit.css shows it only then, and only where the rows are two lines); it stands in the bar so it never floats alone (on a phone a small icon button at the end of the search row, its word only for a reader)
-            h.Open(Tag.Button); h.Class("btn"u8); h.Class("sm"u8); h.Class("quiet"u8); h.Class("t-select"u8); h.Set(Attr.Type, "button"); h.Set(Attr.AriaPressed, "false"); h.Flag(DataSelect); h.AttrT(Attr.Title, "table.select"); Icon.Write(ref h, Ic.CheckCircle); h.Open(Tag.Span); h.Class("t-select-label"u8); h.T("table.select"); h.Close(Tag.Span); h.Close(Tag.Button);
+            h.Open(Tag.Button); h.Class("btn"u8); h.Class("field-h"u8); h.Class("icon-only"u8); h.Class("quiet"u8); h.Class("t-select"u8); h.Set(Attr.Type, "button"); h.Set(Attr.AriaPressed, "false"); h.Flag(DataSelect); h.AttrT(Attr.Title, "table.select"); Icon.Write(ref h, Ic.CheckCircle); h.Open(Tag.Span); h.Class("t-select-label"u8); h.T("table.select"); h.Close(Tag.Span); h.Close(Tag.Button);
         }
         if (Status is { } status)
         {
@@ -595,7 +613,7 @@ public sealed class Table<TRow> : IComponent
             if (!TableStatus.IsCh(status.TextCh)) throw new ArgumentOutOfRangeException(nameof(status), "A reserved width is a multiple of 4 characters from 4 to 60.");
             h.Open(Tag.Span); h.Class("table-status-text"u8); if (status.TextCh > 0) h.Class("tsw-" + status.TextCh); status.Text.Write(ref h); h.Close(Tag.Span);
             if (status.ActionHref is not null && status.ActionKey is not null)
-            { h.Open(Tag.A); h.Class("btn"u8); h.Class("sm"u8); h.Set(Attr.Href, status.ActionHref); h.T(status.ActionKey); h.Close(Tag.A); }
+            { h.Open(Tag.A); h.Class("btn"u8); h.Class("cmp"u8); h.Set(Attr.Href, status.ActionHref); h.T(status.ActionKey); h.Close(Tag.A); }
             h.Close(Tag.Div);
         }
         h.Close(Tag.Div);
@@ -910,21 +928,23 @@ public enum RowKind { Main, Quiet, Danger, Done }
 /// </summary>
 public static class RowAction
 {
+    /// <summary>A tick (the main action that is a check mark) and the button of a done row are not buttons to the eye: the round tick of a row, a part of its own (<c>row-tick</c>).</summary>
+    private static bool IsTick(RowKind kind, string icon) => kind == RowKind.Done || (kind == RowKind.Main && icon == Ic.Check);
+
     private static void Look(ref Html h, RowKind kind, string icon)
     {
-        h.Class("btn"u8); h.Class("sm"u8);
+        if (IsTick(kind, icon)) { h.Use("c/RowTick.css"); h.Class("row-tick"u8); if (kind == RowKind.Done) h.Class("done"u8); return; }
+        h.Class("btn"u8); h.Class("tbl"u8);
         if (kind != RowKind.Main) { h.Class("quiet"u8); h.Class("icon-only"u8); }
         if (kind == RowKind.Danger) h.Class("danger-ink"u8);
-        if (kind == RowKind.Done) h.Class("done"u8);
-        else if (kind == RowKind.Main && icon == Ic.Check) h.Class("tick"u8);     // a tick as the main action is drawn as a tick box on a phone (base.css)
     }
 
     private static void Inside(ref Html h, RowKind kind, string labelKey, string icon)
     {
-        if (kind != RowKind.Main) { h.AttrT(Attr.AriaLabel, labelKey); h.AttrT(Attr.Title, labelKey); }
+        if (kind != RowKind.Main || IsTick(kind, icon)) { h.AttrT(Attr.AriaLabel, labelKey); h.AttrT(Attr.Title, labelKey); }
         else h.AttrT(Attr.Title, labelKey);                    // on a phone the main action is its icon (the text is for a screen reader there): a long press tells what it is
         Icon.Write(ref h, icon);
-        if (kind == RowKind.Main) { h.Open(Tag.Span); h.Class("btn-text"u8); h.T(labelKey); h.Close(Tag.Span); }
+        if (kind == RowKind.Main && !IsTick(kind, icon)) { h.Open(Tag.Span); h.Class("btn-text"u8); h.T(labelKey); h.Close(Tag.Span); }
     }
 
     /// <summary>The empty place of an action that a row lacks: as wide and as high as one small icon button, so the other icons of the row keep their places and nothing shifts. Hidden on a phone, where the quiet buttons are hidden too. A group head writes it for the actions of the rows that come before its own.</summary>
