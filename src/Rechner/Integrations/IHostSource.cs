@@ -41,6 +41,9 @@ public interface IHostSource
     /// <summary>Orders "install all system updates" as job <paramref name="jobId"/> (32 lower hex; the agent runs a job once). Only a machine of the person's own list; the kept packages of it are dropped.</summary>
     ValueTask<OrderResult> InstallAll(string? person, string hostId, string jobId, CancellationToken ct);
 
+    /// <summary>Orders the repair of half set up packages as job <paramref name="jobId"/>, under the same rules as <see cref="InstallAll"/>.</summary>
+    ValueTask<OrderResult> Repair(string? person, string hostId, string jobId, CancellationToken ct);
+
     /// <summary>The agent's last jobs of one machine; a problem when they cannot be read.</summary>
     ValueTask<HostReading<AgentJob>> Jobs(string? person, string hostId, CancellationToken ct);
 

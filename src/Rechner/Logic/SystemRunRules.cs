@@ -25,12 +25,21 @@ public static class SystemRunRules
     public static readonly TimeSpan Wait = TimeSpan.FromMinutes(10);
 
     /// <summary>A package program may still run on the machine, so nothing new is ordered.</summary>
-    public static bool MayStillRun(SystemRun? run, DateTimeOffset now) => run is { State: RunStates.Unknown, EndedAt: { } ended } && now - ended < Wait;
+    public static bool MayStillRun(SystemRun? run, DateTimeOffset now) => run is { EndedAt: { } ended } && (run.State == RunStates.Unknown || run.Code == "apt_locked") && now - ended < Wait;
 
     /// <summary>Why nothing can be installed on this machine now (a code with a text <c>err.sys.*</c>), or null.</summary>
     public static string? Why(HostUpdates h) => h.Problem switch
     {
         HostProblem.None => h.Broken ? "broken" : h.ListsOld ? "lists_old" : h.Packages.Count == 0 ? "nothing" : h.Removals > 0 ? "removals" : !Goes(h).Any() ? "all_kept" : Space(h),
+        HostProblem.Offline or HostProblem.NoAgent => "offline",
+        HostProblem.NotPermitted => "not_permitted",
+        _ => "away",
+    };
+
+    /// <summary>Why nothing can be repaired on this machine now, or null when packages are half set up.</summary>
+    public static string? WhyNotRepair(HostUpdates h) => h.Problem switch
+    {
+        HostProblem.None => h.Broken ? null : "not_broken",
         HostProblem.Offline or HostProblem.NoAgent => "offline",
         HostProblem.NotPermitted => "not_permitted",
         _ => "away",
@@ -80,6 +89,8 @@ public static class SystemRunRules
             "failed" when job.Error is "timeout" or "helper_closed" => new(RunStep.End, RunStates.Unknown, "interrupted", done, total),
             "running" => age > Longest ? tooLong : new(RunStep.Progress, Done: done, Total: total),
             "done" => new(RunStep.ReadAgain, Done: total, Total: total, Restart: job.RebootRequired),
+            // the lock was held before anything was set up: nothing was changed, and another package program runs
+            "failed" when job.Error == "apt_locked" && done == 0 => new(RunStep.End, RunStates.Failed, "apt_locked", done, total),
             "failed" => new(RunStep.End, RunStates.Failed, job.NeedsRepair ? "repair" : job.Error == "not_permitted" ? "not_permitted" : "failed", done, total, job.RebootRequired),
             "interrupted" => new(RunStep.End, RunStates.Unknown, "interrupted", done, total),
             _ => age > Longest ? tooLong : new(RunStep.Wait),

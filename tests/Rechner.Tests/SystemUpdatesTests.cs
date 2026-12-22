@@ -471,6 +471,50 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_locked_package_system_has_its_own_words_and_no_press_right_away()
+    {
+        await Confirm();
+        var job = Assert.Single(await JobIds());
+        _julos.SetAgent(FakeJulos.Heim, Jobs, 200, FakeJulos.JobsJson(job, "failed", 0, 3, """{"error":"apt_locked","needsRepair":true}"""));
+        await Follower().TickAsync(default);
+        Assert.Equal(["failed apt_locked"], await States());
+        var page = await Page(Detail);
+        Assert.Contains("Another package program is running, nothing was changed", page);
+        Assert.DoesNotContain("href=\"" + Question, page);
+    }
+
+    [Fact]
+    public async Task Half_set_up_packages_are_repaired_once_after_a_question()
+    {
+        const string Repair = "/v1/host/updates/repair", Page_ = Detail + "/repair";
+        _julos.SetAgent(FakeJulos.Heim, Repair, 200, """{"ok":true}""");
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":0,"packages":[],"broken":["docker-ce","openssl"]}""");
+        var token = await FormToken();
+        Assert.Contains("href=\"" + Page_, await Page(Detail));
+        var question = await Page(Page_);
+        foreach (var words in new[] { "docker-ce, openssl", "apt may fetch packages, or remove", "away for some minutes", "without a restart policy" }) Assert.Contains(words, question);
+        await Post(Page_, _token, token);
+        Assert.Equal(0, Ordered(Repair));
+        var viewer = await _kit.AddPersonAsync("Viewer", "viewer");
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post(Page_, viewer.Token, await FormToken(viewer.Token), ("confirm", "1"))).StatusCode);
+        await Post(Page_, _token, token, ("confirm", "1"));
+        var job = Assert.Single(_julos.Orders, o => o.Path == Repair).Body.GetProperty("job").GetString()!;
+        Assert.Equal([job], await JobIds());
+        var again = await Post(Page_, _token, token, ("confirm", "1"));
+        Assert.Contains("running already", await again.Content.ReadAsStringAsync());
+        Assert.Equal(1, Ordered(Repair));
+        Assert.Contains("Set the packages up to the end", await Page(Detail));
+
+        _julos.SetAgent(FakeJulos.Heim, Jobs, 200, FakeJulos.JobsJson(job, "done", 0, 0, """{"ok":true,"rebootRequired":false}"""));
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":0,"packages":[],"broken":[]}""");
+        await Follower().TickAsync(default);
+        Assert.Equal(["done ok"], await States());
+        await Post("/updates", _token, await FormToken(), ("search", "1"));          // the app's own reading is older than the follower's
+        Assert.Contains("repaired and read again", await Page(Detail));
+        Assert.DoesNotContain("href=\"" + Page_, await Page(Detail));
+    }
+
+    [Fact]
     public async Task Another_persons_machine_or_a_made_up_id_can_neither_be_refreshed_nor_installed()
     {
         var second = await _kit.AddPersonAsync("Second Person", "admin");

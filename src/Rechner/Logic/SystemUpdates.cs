@@ -26,7 +26,7 @@ public static class SystemUpdates
 
     /// <summary>The installs of these machines that worked, newest first.</summary>
     public static async ValueTask<IReadOnlyList<SystemRun>> Done(ISqlRead sql, string[] hosts, int max, CancellationToken ct) =>
-        await sql.QueryAsync($"select {Columns} from system_updates where host_id = any($1) and state = 'done' and ended_at is not null order by ended_at desc limit $2", Map, ct, hosts, max);
+        await sql.QueryAsync($"select {Columns} from system_updates where host_id = any($1) and state = 'done' and total > 0 and ended_at is not null order by ended_at desc limit $2", Map, ct, hosts, max);
 
     public static async ValueTask<IReadOnlyList<SystemRun>> OpenRuns(ISqlRead sql, CancellationToken ct) =>
         await sql.QueryAsync($"select {Columns} from system_updates where state = 'running' order by started_at", Map, ct);

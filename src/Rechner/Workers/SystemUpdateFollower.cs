@@ -30,7 +30,7 @@ public sealed class SystemUpdateFollower(IHostSource source, NpgsqlDataSource db
         if (judged.Step == RunStep.ReadAgain)
         {
             var host = await source.ReadPackages(person, run.HostId);
-            held = host is { Problem: HostProblem.None } ? host.Packages.Count : 0;
+            held = host is { Problem: HostProblem.None } && !run.IsRepair ? host.Packages.Count : 0;
             if (host is { Problem: HostProblem.None })
                 judged = host.Broken ? judged with { Step = RunStep.End, State = RunStates.Failed, Code = "repair" } : judged with { Step = RunStep.End, State = RunStates.Done, Code = "ok" };
             else if (time.GetUtcNow() - run.StartedAt > SystemRunRules.Longest) judged = judged with { Step = RunStep.End, State = RunStates.Unknown, Code = "timeout" };

@@ -27,12 +27,7 @@ public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, Npgs
         if (read.Rows.FirstOrDefault(h => h.Id == id) is not { } machine) return Error.NotFound();
         using var mine = await locks.TryEnter(id, TimeSpan.FromSeconds(3), c.Ct);
         if (mine is null) return Refused("busy");
-        await using (var look = await SqlTx.BeginAsync(db, c.Ct))
-        {
-            var last = (await SystemUpdates.Latest(look, [id], c.Ct)).GetValueOrDefault(id);
-            if (last is { State: RunStates.Running }) return Refused("running");
-            if (SystemRunRules.MayStillRun(last, time.GetUtcNow())) return Refused("wait");
-        }
+        if (await Held(db, id, time, c.Ct) is { } held) return Refused(held);
         if (await hosts.ReadPackages(person, id) is not { } host) return Error.NotFound();
         if (SystemRunRules.Why(host) is { } why) return Refused(why);
         var goes = SystemRunRules.Goes(host).ToList();
@@ -50,7 +45,23 @@ public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, Npgs
         ticker.Watch(c.Caller.UserId);
         counts.Clear();
         // the order goes out whether the caller still waits or not
-        var result = await hosts.InstallAll(person, id, run.Job, CancellationToken.None);
+        var code = await Settle(db, run, await hosts.InstallAll(person, id, run.Job, CancellationToken.None), time);
+        if (code is null) return default(None);
+        return Refused(code);
+    }
+
+    /// <summary>Why the newest run of this machine allows no new order, or null.</summary>
+    internal static async Task<string?> Held(NpgsqlDataSource db, string host, TimeProvider time, CancellationToken ct)
+    {
+        await using var look = await SqlTx.BeginAsync(db, ct);
+        var last = (await SystemUpdates.Latest(look, [host], ct)).GetValueOrDefault(host);
+        if (last is { State: RunStates.Running }) return "running";
+        return SystemRunRules.MayStillRun(last, time.GetUtcNow()) ? "wait" : null;
+    }
+
+    /// <summary>Writes what the answer to an order says about the row; the refusal's code, or null when the order may run.</summary>
+    internal static async Task<string?> Settle(NpgsqlDataSource db, SystemRun run, OrderResult result, TimeProvider time)
+    {
         // only an answer that proves nothing started ends the row here; without an answer the follower reads how it ends
         var code = result switch
         {
@@ -60,15 +71,12 @@ public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, Npgs
             OrderResult.Refused => "refused",
             _ => null,
         };
-        await using (var tx = await SqlTx.BeginAsync(db, CancellationToken.None))
-        {
-            if (result == OrderResult.Taken) await SystemUpdates.Confirm(tx, run.Id, CancellationToken.None);
-            // busy: another job runs, this one is as if never asked for
-            else if (result == OrderResult.Busy) await SystemUpdates.Remove(tx, run.Id, CancellationToken.None);
-            else if (code is not null) await SystemUpdates.Finish(tx, run.Id, RunStates.Failed, code, run.Restart, 0, time.GetUtcNow(), CancellationToken.None);
-            await tx.CommitAsync(CancellationToken.None);
-        }
-        if (code is null) return default(None);
-        return Refused(code);
+        await using var tx = await SqlTx.BeginAsync(db, CancellationToken.None);
+        if (result == OrderResult.Taken) await SystemUpdates.Confirm(tx, run.Id, CancellationToken.None);
+        // busy: another job runs, this one is as if never asked for
+        else if (result == OrderResult.Busy) await SystemUpdates.Remove(tx, run.Id, CancellationToken.None);
+        else if (code is not null) await SystemUpdates.Finish(tx, run.Id, RunStates.Failed, code, run.Restart, 0, time.GetUtcNow(), CancellationToken.None);
+        await tx.CommitAsync(CancellationToken.None);
+        return code;
     }
 }

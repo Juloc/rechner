@@ -71,10 +71,16 @@ public sealed class JulosHosts : IHostSource, IDisposable
         return result;
     }
 
-    public async ValueTask<OrderResult> InstallAll(string? person, string hostId, string jobId, CancellationToken ct)
+    public ValueTask<OrderResult> InstallAll(string? person, string hostId, string jobId, CancellationToken ct) =>
+        Writing(person, hostId, "/v1/host/updates/install", new { job = jobId, all = true }, ct);
+
+    public ValueTask<OrderResult> Repair(string? person, string hostId, string jobId, CancellationToken ct) =>
+        Writing(person, hostId, "/v1/host/updates/repair", new { job = jobId }, ct);
+
+    private async ValueTask<OrderResult> Writing(string? person, string hostId, string path, object body, CancellationToken ct)
     {
         // a short wait: the agent goes on by itself, and a quick refusal (not allowed, busy) still comes back
-        var result = await Reader(person).Order(hostId, "/v1/host/updates/install", new { job = jobId, all = true }, InstallSeconds, ct);
+        var result = await Reader(person).Order(hostId, path, body, InstallSeconds, ct);
         if (result is OrderResult.Taken or OrderResult.Pending) Forget(hostId);
         return result;
     }

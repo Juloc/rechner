@@ -92,3 +92,58 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) 
         });
     }
 }
+
+/// <summary>
+/// The question before the half set up packages of a machine are repaired: which ones, that apt may fetch or remove packages for it, and, with docker or containerd among them, that the apps are away. Only the post of this form starts anything.
+/// </summary>
+[Page("/updates/{id}/repair", RechnerPermissions.Update)]
+public sealed class SystemRepairPage(ReadUpdate read, RepairSystemPackages repair) : Page
+{
+    private UpdateDetail _detail = null!;
+    private string _id = "";
+
+    public static string Address(string id) => "/updates/" + id + "/repair";
+
+    public override async ValueTask Load(PageContext c)
+    {
+        _id = c.Route("id") ?? "";
+        if (!_id.StartsWith("system:", StringComparison.Ordinal)) { c.Fail(Error.NotFound()); return; }
+        var result = await c.Run(read, new UpdateDetailQuery(_id));
+        if (!result.Ok) { c.Fail(result.Error!); return; }
+        _detail = result.Value;
+    }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var id = c.Route("id") ?? "";
+        if (!id.StartsWith("system:", StringComparison.Ordinal)) return PageResult.Fail(Error.NotFound());
+        if (form.Get("confirm") != "1") return PageResult.Redirect(Address(id));
+        var one = await c.Run(repair, id["system:".Length..]);
+        return one.Ok ? PageResult.Redirect("/updates/" + id) : UpdatesPage.Answer(one.Error!);
+    }
+
+    public override void Define(PageBody page)
+    {
+        var row = _detail.Row;
+        var host = _detail.Host;
+        if (row is null || host is null || row.State == UpdateStates.Running || _detail.Wait || SystemRunRules.WhyNotRepair(host) is not null)
+        {
+            page.Back("/updates");
+            page.Title("upd.system");
+            if (Form.Problem is { } problem) page.Add(Notice.Danger(new ProblemText(problem)));
+            else if (row is null || host is null) page.Add(_detail.Problem != HostProblem.None ? ProblemView.For(_detail.Problem, false) : BoardView.SourceNotice(_detail.Source));
+            else page.Add(Notice.Info(new Say("err.sys." + (row.State == UpdateStates.Running ? "running" : _detail.Wait ? "wait" : SystemRunRules.WhyNotRepair(host)!))));
+            return;
+        }
+        var names = host.BrokenNames ?? [];
+        var question = new List<IComponent>();
+        if (names.Count > 0) question.Add(new Muted(new Say("sys.r_names", ("name", host.Name), ("names", string.Join(", ", names.Take(8)) + (names.Count > 8 ? ", \u2026" : "")))));
+        question.Add(new Muted("sys.r_what"));
+        question.Add(new Muted("sys.r_apt"));
+        if (SystemRunRules.TouchesContainers(names.Select(n => new PackageUpdate(n, "", "", PackageKind.Normal, 0, "")))) question.Add(new Muted("sys.q_containers"));
+        page.Title("sys.r_title").AddDialog(new ConfirmDialog("sys.r_title", [.. question], "sys.repair", Address(_id), "/updates/" + _id, danger: false, icon: "upload", problem: Form.Problem)
+        {
+            Fields = [new HiddenField("confirm", "1")],
+        });
+    }
+}

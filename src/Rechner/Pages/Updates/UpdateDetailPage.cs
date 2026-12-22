@@ -191,6 +191,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
         });
         if (!_canUpdate) return;
         var actions = new List<IComponent>();
+        if (row.Broken && !_detail.Wait) actions.Add(new LinkButton(SystemRepairPage.Address(row.Id), "sys.repair", ButtonKind.Primary) { IconName = "upload" });
         if (BoardRules.CanTry(row))
         {
             var go = row.State == UpdateStates.Failed ? "upd.again" : "upd.button_one";

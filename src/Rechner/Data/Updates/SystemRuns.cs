@@ -19,6 +19,9 @@ public sealed record SystemRun(
     Guid Id, string HostId, string Sub, Guid StartedBy, DateTimeOffset StartedAt, DateTimeOffset? EndedAt, IReadOnlyList<RunPackage> Packages, int Done, int Total, string State, string? Code, bool Restart, bool Confirmed = false, int Held = 0)
 {
     public string Job => Id.ToString("N");
+
+    /// <summary>A repair of half set up packages: it has no packages of its own (an install always has some).</summary>
+    public bool IsRepair => Total == 0 && Packages.Count == 0;
 }
 
 /// <summary>What the question about an install showed and the person confirmed: the packages (<see cref="SystemRunRules.Seen"/> of each) and whether it said a restart and docker.</summary>

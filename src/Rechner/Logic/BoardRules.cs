@@ -120,7 +120,7 @@ public static class BoardRules
         };
         var running = state == UpdateStates.Running;
         return new(SystemId(h.HostId), BoardRow.System, OsName(os), h.Name, null, null, h.Packages.Sum(p => (long)p.SizeKb) is var kb and > 0 ? kb * 1024 : null, h.Security > 0 || (running || state == UpdateStates.Done) && run!.Packages.Any(p => p.Security), run is null ? h.Kernel : run.Restart, state,
-            !running && !SystemRunRules.MayStillRun(run, now) && SystemRunRules.Why(h) is null, running || state == UpdateStates.Done ? run!.Total : h.Packages.Count, run is null ? null : JobOf(run, now), broken);
+            !running && !SystemRunRules.MayStillRun(run, now) && SystemRunRules.Why(h) is null, (running || state == UpdateStates.Done) && !run!.IsRepair ? run.Total : h.Packages.Count, run is null ? null : JobOf(run, now), broken);
     }
 
     /// <summary>An install as the five steps of a job, so the timeline and the list show it like every other update.</summary>
@@ -128,9 +128,9 @@ public static class BoardRules
     {
         var done = run.State == RunStates.Done;
         // the agent counts the packages it sets up: none yet is the download, all of them is the services after it
-        var at = done ? 5 : run.Done <= 0 ? 1 : run.Done < run.Total ? 2 : run.State == RunStates.Running ? 3 : 4;
+        var at = done ? 5 : run.IsRepair ? 2 : run.Done <= 0 ? 1 : run.Done < run.Total ? 2 : run.State == RunStates.Running ? 3 : 4;
         var here = run.State == RunStates.Running ? UpdateStates.Running : UpdateStates.Failed;
-        var lines = SystemLines(run.Restart);
+        var lines = run.IsRepair ? RepairLines(run.Restart) : SystemLines(run.Restart);
         var steps = new List<JobStep>(5);
         for (var i = 0; i < 5; i++)
         {
@@ -259,7 +259,7 @@ public static class BoardRules
     public static StepTimelineView Timeline(BoardRow row, UpdateJob? job, Words w, DateTimeOffset now)
     {
         var agent = row.Kind == UpdateStates.Agent;
-        var kind = agent ? "agent" : row.Kind == BoardRow.System ? "system" : "app";
+        var kind = agent ? "agent" : row.Kind != BoardRow.System ? "app" : IsRepair(job) ? "repair" : "system";
         var steps = new List<TimelineStep>();
         for (var i = 0; i < StepKeys.Length; i++)
         {
@@ -305,7 +305,7 @@ public static class BoardRules
     private static string Result(Words w, BoardRow row, UpdateJob? job, string state) => state switch
     {
         "ready" => Ready(w, row),
-        "done" => row.Kind == BoardRow.System ? SystemDone(w, row.Restart, job?.Held ?? 0) : w.With("updres.done", ("to", row.To ?? "")),
+        "done" => IsRepair(job) ? w[row.Restart ? "updres.rep_done_restart" : "updres.rep_done"] : row.Kind == BoardRow.System ? SystemDone(w, row.Restart, job?.Held ?? 0) : w.With("updres.done", ("to", row.To ?? "")),
         "failed" => w.With(job!.Outcome == UpdateStates.PutBack ? "upd.put_back" : job.Outcome == RunStates.Unknown ? "upd.unknown" : "upd.failed", ("reason", Code(w, job.Code))),
         _ => job is null ? w["updres.unseen"] : w.With("updres.running", ("n", (ProgressOf(job).Step + 1).ToString(System.Globalization.CultureInfo.InvariantCulture))),
     };
@@ -325,6 +325,10 @@ public static class BoardRules
         BoardRow.System => SystemLines(row.Restart),
         _ => [["keep", "data"], ["catalog", "image"], ["save", "check"], ["start", "healthy"], ["address", "version"]],
     };
+
+    private static bool IsRepair(UpdateJob? job) => job?.Steps[0].Lines is [{ Key: "rep_order" }, ..];
+
+    private static string[][] RepairLines(bool restart) => [["rep_order"], ["rep_fetch"], ["rep_setup"], ["sys_services", restart ? "sys_reboot" : "sys_noreboot"], ["sys_end", "sys_read"]];
 
     private static string[][] SystemLines(bool restart) => [["sys_versions"], ["sys_fetch"], ["sys_setup"], ["sys_services", restart ? "sys_reboot" : "sys_noreboot"], ["sys_end", "sys_read"]];
 }
