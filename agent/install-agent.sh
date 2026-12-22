@@ -188,6 +188,9 @@ LEGACY_WORDS=$(words_in_file "$LEGACY_ETC/permissions" "$LEGACY_ETC" "$LEGACY_TR
 INSTALLED_WORDS=$(words_in_file "$ETC_DIR/permissions" "$ETC_DIR" "$ETC_TRUST" "set the words again with --allow")
 # The words move over once: when this agent has its own permission file already, the old file is not read again (a re-run would otherwise bring back a word the owner removed)
 if [ -f "$ETC_DIR/permissions" ]; then LEGACY_WORDS=""; fi
+# MOVED_MARK: written (by root, beside the old file, so an uninstall of this agent keeps it) once the old agent is gone. From then on the old files give nothing any more.
+MOVED_MARK=$LEGACY_ETC/.moved-to-rechner
+if [ -e "$MOVED_MARK" ]; then LEGACY_WORDS=""; fi
 # The lines "wol NAME MAC [BROADCAST]" of the old file are the targets root set: they move with the word wol (only well-formed ones; the same trust check as the words)
 LEGACY_WOL=""
 case " $LEGACY_WORDS " in *" wol "*) LEGACY_WOL=$(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$LEGACY_ETC/permissions" | tr 'A-Z' 'a-z' | grep -E '^wol[[:space:]]+[a-z0-9][a-z0-9_-]{0,31}[[:space:]]+([0-9a-f]{2}:){5}[0-9a-f]{2}([[:space:]]+[0-9]{1,3}(\.[0-9]{1,3}){3})?$' || true) ;; *) ;; esac
@@ -319,6 +322,56 @@ one_role() { [ "$ROLES" = host ] || [ "$ROLES" = desktop ]; }
 # The service account: with --host the --user of this run, else the account of the installed unit, else rechner-agent (--user otherwise names the person of the session agent)
 service_user() { if [ "$FORCE_MODE" = host ]; then host_user; else (USER_OPT=""; host_user); fi; }
 
+SYSTEMD=0
+if have systemctl && [ -d /run/systemd/system ]; then SYSTEMD=1; fi
+SVC_CONFIG=$VARLIB/$(service_user)/.config/rechner/agent.json
+
+# desk_entries AGENT: the start entries (autostart, user service) of that agent (rechner-agent or julos-agent) of the session user that exist
+desk_entries() {
+  [ -n "$DESK_CONFIG_DIR" ] || return 0
+  for f in "$DESK_CONFIG_DIR/autostart/$1.desktop" "$DESK_CONFIG_DIR/systemd/user/$1.service"; do
+    [ ! -f "$f" ] || printf '%s\n' "$f"
+  done
+}
+# A single agent: a start entry without "--role desktop", so it answers the host requests itself. A session agent: one with it.
+single_entry() { desk_entries "$1" | while read -r f; do grep -q -- '--role desktop' "$f" || printf '%s\n' "$f"; done; }
+session_entry() { { desk_entries rechner-agent; desk_entries julos-agent; } | while read -r f; do ! grep -q -- '--role desktop' "$f" || printf '%s\n' "$f"; done; }
+SINGLE_EXISTS=0
+if [ -n "$(single_entry rechner-agent)$(single_entry julos-agent)" ]; then SINGLE_EXISTS=1; fi
+
+# Will the system service of this run have a token? A code for it, one that it has, or the one of the old service that moves over.
+HOST_TOKEN=0
+if [ -n "$CODE_HOST" ] || { [ -n "$CODE" ] && [ "$FORCE_MODE" = host ]; } || [ -f "$SVC_CONFIG" ] || [ -f "$LEGACY_HOME/.config/julos/agent.json" ] ||
+  { [ "$DRY" = 1 ] && { [ "${RECHNER_INSTALL_FAKE_HOST:-}" = 1 ] || [ "${RECHNER_INSTALL_FAKE_LEGACY_HOST:-}" = 1 ]; }; } ||
+  { [ "$IS_ROOT" = 0 ] && [ "$SYSTEMD" = 1 ] && systemctl is-active --quiet "$UNIT_NAME"; }; then HOST_TOKEN=1; fi
+# Without a token the service cannot take over, so the desktop agent stays the only agent and keeps its host functions. (A first installation with a plain --code still
+# asks for both codes.)
+if [ "$UNINSTALL" = 0 ] && [ -z "$FORCE_MODE" ] && has_role host && has_role desktop && [ "$HOST_TOKEN" = 0 ] && { [ -z "$CODE" ] || [ "$SINGLE_EXISTS" = 1 ]; }; then
+  ROLES=desktop
+  say "note: no code for the system service: only the desktop agent is set up or updated, and it keeps doing the host functions itself. To add the system service later, run this again with sudo and --code-host CODE (the app makes the code)."
+fi
+
+# service_ready: the system service has its token and runs, so it can take over from an older agent (a dry run: it would)
+service_ready() {
+  if [ "$DRY" = 1 ]; then
+    if has_role host; then [ "$HOST_TOKEN" = 1 ] && [ "$NO_START" = 0 ]; else [ "$HOST_TOKEN" = 1 ]; fi
+    return
+  fi
+  [ "$SYSTEMD" = 1 ] && systemctl is-active --quiet "$UNIT_NAME" && { [ "$IS_ROOT" = 0 ] || [ -f "$SVC_CONFIG" ]; }
+}
+# session_role: "desktop" when a system service answers the host requests, else nothing (one agent for both). A start line that has the role keeps it while a service
+# with a token is there (or, without root, when that cannot be read).
+session_role() {
+  if service_ready; then printf 'desktop'
+  elif [ -n "$(session_entry)" ] && { [ "$IS_ROOT" = 0 ] || [ -f "$SVC_CONFIG" ] || [ -e "$LEGACY_UNIT_FILE" ]; }; then printf 'desktop'
+  fi
+}
+SESSION_ROLE=""
+# keep_old_desktop: a single julos-agent with words or a root helper is left exactly as it is until a system service can take over (the new single agent would have less)
+keep_old_desktop() {
+  [ -n "$(single_entry julos-agent)" ] && [ -z "$(session_role)" ] && { [ -n "$LEGACY_WORDS" ] || [ -e "$LEGACY_HELPER_SOCKET_FILE" ]; }
+}
+
 
 # an old service that could read the Docker socket keeps that, and so does the installed unit (the same state as before, nothing more)
 if [ "$UNINSTALL" = 0 ] && [ -f "$LEGACY_UNIT_FILE" ] && grep -Eq '^SupplementaryGroups=docker' "$LEGACY_UNIT_FILE"; then DOCKER_GROUP=1; fi
@@ -355,7 +408,7 @@ check_root_needs() {
   [ "$DRY" = 0 ] && [ "$IS_ROOT" = 0 ] && [ "$UNINSTALL" = 0 ] || return 0
   if [ "$ROLES" != desktop ]; then
     if [ "$FORCE_MODE" = host ] || [ "$ROLES" = host ]; then die "needs root: run it with sudo (or add --dry-run to only look)"; fi
-    warn "not root: only the session agent is set up, without the host functions. Run it with sudo to add or update the system service as well."
+    warn "not root: only the desktop agent is set up. Run it with sudo to add or update the system service as well."
     ROLES=desktop
   fi
   case "$NAMED_WORDS" in
@@ -392,11 +445,17 @@ NOLOGIN=/usr/sbin/nologin
 for n in /usr/sbin/nologin /sbin/nologin /usr/bin/nologin /bin/false; do
   if [ -x "$n" ]; then NOLOGIN=$n; break; fi
 done
-SYSTEMD=0
-if have systemctl && [ -d /run/systemd/system ]; then SYSTEMD=1; fi
+# write_moved_mark: once nothing of the old agent is left that could still use its words, and they stand in the new file
+write_moved_mark() {
+  [ "$DRY" = 0 ] && [ "$IS_ROOT" = 1 ] || return 0
+  [ -f "$LEGACY_ETC/permissions" ] && [ -f "$ETC_DIR/permissions" ] && [ ! -e "$MOVED_MARK" ] || return 0
+  [ ! -e "$LEGACY_UNIT_FILE" ] && [ ! -e "$LEGACY_HELPER_SOCKET_FILE" ] && [ -z "$(desk_entries julos-agent)" ] || return 0
+  : > "$MOVED_MARK"
+}
 
 # ----------------------------------------------------------------------------------------------- uninstall
 uninstall_root_parts() {   # the root helper, its units and the permission file: shared by both kinds
+  write_moved_mark
   if have systemctl && [ -d /run/systemd/system ] && [ -e "$HELPER_SOCKET_FILE" ]; then
     act "stop and disable $HELPER_SOCKET_UNIT" systemctl disable --now "$HELPER_SOCKET_UNIT" || true
   fi
@@ -504,7 +563,7 @@ done
 if [ -n "$CODE" ] && ! one_role; then die "this run installs two agents (system service and session agent): give --code-host and --code-desktop (the command of the app has both), or add --host or --desktop to install only one"; fi
 if [ -n "$CODE_HOST" ] && ! has_role host; then say "note: --code-host is not used (no system service in this run)"; fi
 if [ -n "$CODE_DESKTOP" ] && ! has_role desktop; then say "note: --code-desktop is not used (no session agent in this run)"; fi
-if [ -n "$WORDS" ] && ! has_role host; then warn "--allow is not used: the permission words belong to the system service only (run without --desktop, or with --host)"; fi
+if [ -n "$WORDS" ] && ! has_role host && [ -n "$(session_role)" ]; then warn "--allow is not used: the permission words belong to the system service only (run without --desktop, or with --host)"; fi
 
 if [ -z "$PYTHON" ]; then
   if [ "$DRY" = 1 ]; then warn "python3 is missing (install it first: apt install python3)"; else die "python3 is missing: apt install python3 (3.9 or newer)"; fi
@@ -522,6 +581,9 @@ if has_role desktop && ! desktop_stack; then
   if [ "$DRY" = 1 ]; then warn "$msg"; else die "$msg"; fi
 fi
 
+if has_role host && [ "$DOCKER_GROUP" = 1 ] && [ "$SYSTEMD" = 1 ] && ! getent group docker >/dev/null 2>&1; then
+  if [ "$DRY" = 1 ]; then warn "--docker-group: no group \"docker\" on this machine"; else die "--docker-group: no group \"docker\" on this machine"; fi
+fi
 if [ "$ROLES" = host ] && [ -z "$FORCE_MODE" ] && [ -n "$USER_OPT" ]; then say "note: --user names the person of the session agent; to name the account of the system service add --host"; fi
 if has_role host && has_role desktop; then say "Two agents (${WHY:-both given}): the system service (role host) and the session agent of $DESK_USER (role desktop)."; fi
 if [ -n "$WORDS" ] && has_role host; then say "Actions you allow on this machine (each one still needs your confirmation in the app): $WORDS"; elif has_role host; then say "No action words: the agent can only read (add --allow to change that, see --help)."; fi
@@ -697,7 +759,7 @@ add_wol_lines() {
 # Who may talk to the root helper: the system service's account and nobody else (its own group, mode 0660). The session agent has no part in it; a socket that an older
 # installation made for the desktop user is made the service's again here.
 helper_socket_unit_text() {
-  s_user=root s_mode=0660
+  if [ "${MODE:-host}" = desktop ]; then s_user=$RUN_USER s_mode=0600; else s_user=root s_mode=0660; fi      # desktop: a single agent without a system service
   cat <<UNIT
 [Unit]
 Description=Rechner agent helper (root side of confirmed actions)
@@ -740,14 +802,35 @@ UNIT
   if ! has_word files-root; then printf 'ProtectHome=yes\nPrivateTmp=yes\n'; fi
 }
 
-# The root helper for actions that need root. Only installed when such a word was named with --allow, or when it is there already (re-running this script updates it and
-# gives its socket to the system service). Only the run of the host role does it.
-install_helper() {
-  [ "$NEED_HELPER" = 1 ] || [ -e "$HELPER_SOCKET_FILE" ] || return 0
-  if [ "$SYSTEMD" = 0 ]; then
+# The root helper for actions that need root: installed when such a word was named with --allow, or when it is there already (a re-run updates it). It belongs to the
+# system service; without one, to the single desktop agent. prepare_helper downloads and checks it (so a failure happens before anything is changed), install_helper
+# puts it in place.
+helper_of_the_service() { [ -e "$HELPER_SOCKET_FILE" ] && grep -q '^SocketUser=root$' "$HELPER_SOCKET_FILE"; }
+helper_of_a_person() { [ -e "$HELPER_SOCKET_FILE" ] && ! grep -q '^SocketUser=root$' "$HELPER_SOCKET_FILE"; }
+wants_helper() {
+  [ "$NEED_HELPER" = 1 ] || [ -e "$HELPER_SOCKET_FILE" ] || return 1
+  [ "$SYSTEMD" = 1 ] || return 1
+  [ "$MODE" = host ] || ! helper_of_the_service
+}
+HELPER_TMP=""
+prepare_helper() {
+  HELPER_TMP=""
+  if [ "$NEED_HELPER" = 1 ] && [ "$SYSTEMD" = 0 ]; then
     warn "no systemd on this machine: the root helper is not installed, so actions that need root (updates, reboot, services, logs, disks, files-root, processes) will not work"
-    return 0
   fi
+  wants_helper && [ "$DRY" = 0 ] || return 0
+  [ -x "$HELPER_PYTHON" ] || die "$HELPER_PYTHON is missing: the root helper runs with the system's python3 only (apt install python3)"
+  HELPER_TMP=$(mktemp -d); TMPDIRS="$TMPDIRS $HELPER_TMP"
+  if [ -n "$LOCAL_SRC" ]; then
+    [ -f "$LOCAL_SRC/rechner-agent-helper.py" ] || die "rechner-agent-helper.py is not next to this script"
+    cp "$LOCAL_SRC/rechner-agent-helper.py" "$HELPER_TMP/rechner-agent-helper.py"
+  else
+    doing "download rechner-agent-helper.py and SHA256SUMS from $SERVER"
+    fetch_checked rechner-agent-helper.py "$HELPER_TMP"
+  fi
+}
+install_helper() {
+  wants_helper || return 0
   if [ "$DRY" = 1 ]; then
     if [ -n "$LOCAL_SRC" ]; then plan "copy rechner-agent-helper.py from $LOCAL_SRC, install as $HELPER_FILE (root-owned, the agent cannot change it)"
     else plan "download $SERVER/agent-files/rechner-agent-helper.py, compare the SHA-256 with SHA256SUMS, install as $HELPER_FILE (root-owned, the agent cannot change it)"; fi
@@ -758,20 +841,11 @@ install_helper() {
     return 0
   fi
   case "$(agent_uid)" in ''|0|*[!0-9]*) die "cannot find the user id of $RUN_USER (the root helper only answers that user)" ;; *) ;; esac
-  [ -x "$HELPER_PYTHON" ] || die "$HELPER_PYTHON is missing: the root helper runs with the system's python3 only (apt install python3)"
-  tmp=$(mktemp -d); TMPDIRS="$TMPDIRS $tmp"
-  if [ -n "$LOCAL_SRC" ]; then
-    [ -f "$LOCAL_SRC/rechner-agent-helper.py" ] || die "rechner-agent-helper.py is not next to this script"
-    cp "$LOCAL_SRC/rechner-agent-helper.py" "$tmp/rechner-agent-helper.py"
-  else
-    doing "download rechner-agent-helper.py and SHA256SUMS from $SERVER"
-    fetch_checked rechner-agent-helper.py "$tmp"
-  fi
   doing "install the helper as $HELPER_FILE (root-owned)"
   mkdir -p "$HELPER_DIR"
   chown root:root "$HELPER_DIR" 2>/dev/null || true
   chmod 0755 "$HELPER_DIR"
-  install -m 0755 "$tmp/rechner-agent-helper.py" "$HELPER_FILE"
+  install -m 0755 "$HELPER_TMP/rechner-agent-helper.py" "$HELPER_FILE"
   chown root:root "$HELPER_FILE" 2>/dev/null || true
   helper_socket_unit_text | grep -v '^$' > "$HELPER_SOCKET_FILE"; chmod 0644 "$HELPER_SOCKET_FILE"
   helper_service_unit_text | grep -v '^$' > "$HELPER_SERVICE_FILE"; chmod 0644 "$HELPER_SERVICE_FILE"
@@ -791,7 +865,7 @@ enrol() {
   fi
   if [ "$DRY" = 1 ]; then plan "enrol this machine with the one-time code (as $RUN_USER)"; return 0; fi
   doing "enrol with the one-time code"
-  if [ "$MODE" = desktop ]; then flag="--desktop --role desktop"; else flag="--role host"; fi
+  if [ "$MODE" = desktop ]; then flag="--desktop${SESSION_ROLE:+ --role $SESSION_ROLE}"; else flag="--role host"; fi
   http=""
   if [ "$ALLOW_HTTP" = 1 ]; then http=--allow-http; fi
   # shellcheck disable=SC2086  # $flag and $http are fixed words
@@ -848,9 +922,6 @@ install_service() {
     say "    su -s /bin/sh $RUN_USER -c 'HOME=$RUN_HOME $PYTHON $APP_DIR/rechner-agent.py --role host'"
     return 0
   fi
-  if [ "$DOCKER_GROUP" = 1 ] && ! getent group docker >/dev/null 2>&1; then
-    if [ "$DRY" = 1 ]; then warn "--docker-group: no group \"docker\" on this machine"; else die "--docker-group: no group \"docker\" on this machine"; fi
-  fi
   if [ "$DRY" = 1 ]; then
     plan "write $UNIT_FILE:"
     unit_text | grep -v '^$' | sed 's/^/        | /'
@@ -874,7 +945,7 @@ install_service() {
   fi
   doing "enable and (re)start $UNIT_NAME"
   systemctl enable "$UNIT_NAME" >/dev/null 2>&1 || true
-  systemctl restart "$UNIT_NAME"
+  systemctl restart "$UNIT_NAME" || warn "the service did not start (journalctl -u $UNIT_NAME)"
   sleep 2
   systemctl --no-pager --lines=0 status "$UNIT_NAME" || true
 }
@@ -882,7 +953,7 @@ install_service() {
 # ----------------------------------------------------------------------------------------------- desktop: autostart or user service, start in the session
 autostart_text() {   # name (rechner-agent or rechner-clip)
   extra=""
-  [ "$1" != rechner-agent ] || extra=" --desktop --role desktop"
+  [ "$1" != rechner-agent ] || extra=" --desktop${SESSION_ROLE:+ --role $SESSION_ROLE}"
   cat <<DESKTOP
 [Desktop Entry]
 Type=Application
@@ -902,7 +973,7 @@ After=graphical-session.target
 
 [Service]
 # Without a graphical session (DISPLAY missing) the agent ends with a clear message in the log and is tried again later
-ExecStart=$PYTHON "$escaped" --desktop --role desktop
+ExecStart=$PYTHON "$escaped" --desktop${SESSION_ROLE:+ --role $SESSION_ROLE}
 Restart=on-failure
 RestartSec=30
 
@@ -952,13 +1023,17 @@ install_desktop_start() {
       plan "write $unit_path (systemd user service), remove the autostart entry of the agent; enable and start it:"
       user_unit_text | grep -v '^$' | sed 's/^/        | /'
     else
-      plan "write $auto_path/rechner-agent.desktop (starts the agent in the session at login: python3 $APP_DIR/rechner-agent.py --desktop --role desktop)"
+      plan "write $auto_path/rechner-agent.desktop (starts the agent in the session at login: python3 $APP_DIR/rechner-agent.py --desktop${SESSION_ROLE:+ --role $SESSION_ROLE})"
     fi
     [ "$NO_START" = 1 ] || plan "stop an old agent of $RUN_USER, then start the new one in the current session (it also starts at the next login)"
     return 0
   fi
-  doing "stop a running old agent of $RUN_USER (it is replaced)"
-  stop_old_agent
+  if [ "$NO_START" = 0 ] && { [ "$use_unit" = 1 ] || display_for_start >/dev/null; }; then
+    doing "stop a running old agent of $RUN_USER (it is replaced)"
+    stop_old_agent
+  else
+    say "  a running agent of $RUN_USER is not stopped (it cannot be started again from here): the new one starts at the next login"
+  fi
   doing "write the autostart entries / user service of $RUN_USER"
   autostart_text rechner-clip | write_user_file "$auto_path/rechner-clip.desktop"
   if [ "$use_unit" = 1 ]; then
@@ -973,7 +1048,7 @@ install_desktop_start() {
       user_systemctl disable --now rechner-agent.service 2>/dev/null || true; as_user rm -f "$unit_path"; user_systemctl daemon-reload 2>/dev/null || true
     fi
   fi
-  if [ "$NO_START" = 1 ]; then say "  set up, nothing started (--no-start). Start: python3 $APP_DIR/rechner-agent.py --desktop --role desktop"; return 0; fi
+  if [ "$NO_START" = 1 ]; then say "  set up, nothing started (--no-start). Start: python3 $APP_DIR/rechner-agent.py --desktop${SESSION_ROLE:+ --role $SESSION_ROLE}"; return 0; fi
   sleep 1
   [ "$use_unit" = 1 ] || start_in_session
   start_clip_helper
@@ -994,7 +1069,7 @@ start_in_session() {
   doing "start the agent in the session $disp"
   xa=${XAUTHORITY:-$RUN_HOME/.Xauthority}
   # shellcheck disable=SC2016  # the single-quoted script is run by the user's own sh: $HOME and "$@" are meant to expand there
-  as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$RUN_HOME" DISPLAY="$disp" XAUTHORITY="$xa" sh -c 'cd "$HOME" && (setsid nohup "$@" >/dev/null 2>&1 </dev/null &)' sh "$PYTHON" "$APP_DIR/rechner-agent.py" --desktop --role desktop
+  as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$RUN_HOME" DISPLAY="$disp" XAUTHORITY="$xa" sh -c 'cd "$HOME" && (setsid nohup "$@" >/dev/null 2>&1 </dev/null &)' sh "$PYTHON" "$APP_DIR/rechner-agent.py" --desktop ${SESSION_ROLE:+--role "$SESSION_ROLE"}
 }
 start_clip_helper() {
   [ -f "$APP_DIR/rechner-clip.py" ] || return 0
@@ -1005,40 +1080,58 @@ start_clip_helper() {
 
 # ----------------------------------------------------------------------------------------------- move over from julos-agent
 migrate_legacy_host() {
-  remove_legacy_helper
   [ "$LEGACY_HOST" = 1 ] || return 0
   # moved over already (the old unit is gone, this agent has its token): nothing to do
   if [ -f "$CONFIG_FILE" ] && [ ! -e "$LEGACY_UNIT_FILE" ]; then return 0; fi
-  say "An earlier installation (julos-agent) was found: its token and words move to $RUN_USER, the old service is switched off."
+  say "An earlier installation (julos-agent) was found: its token and words move to $RUN_USER. It keeps running until the new service runs."
   if [ -n "$LEGACY_WORDS" ]; then say "  words carried over from $LEGACY_ETC/permissions: $LEGACY_WORDS"; fi
   old_token=$LEGACY_HOME/.config/julos/agent.json
   if [ -f "$CONFIG_FILE" ]; then say "  $CONFIG_FILE exists already: the token there is kept"
   elif [ -f "$old_token" ]; then
     act "copy the token $old_token to $CONFIG_FILE (mode 0600, owner $RUN_USER)" migrate_token "$old_token" "$CONFIG_FILE"
   else say "  no token of the old agent found: enrol with a new code"; fi
-  if [ "$SYSTEMD" = 1 ]; then act "stop and disable $LEGACY_UNIT" systemctl disable --now "$LEGACY_UNIT" || true; fi
-  [ ! -e "$LEGACY_UNIT_FILE" ] || act "remove $LEGACY_UNIT_FILE" rm -f "$LEGACY_UNIT_FILE"
-  if [ "$SYSTEMD" = 1 ]; then act "systemctl daemon-reload" systemctl daemon-reload; fi
+}
+# retire_legacy_host: only after the new service runs with its token
+retire_legacy_host() {
+  [ "$LEGACY_HOST" = 1 ] || return 0
+  if [ -e "$LEGACY_UNIT_FILE" ]; then
+    if [ "$SYSTEMD" = 1 ]; then act "stop and disable $LEGACY_UNIT" systemctl disable --now "$LEGACY_UNIT" || true; fi
+    act "remove $LEGACY_UNIT_FILE" rm -f "$LEGACY_UNIT_FILE"
+    if [ "$SYSTEMD" = 1 ]; then act "systemctl daemon-reload" systemctl daemon-reload; fi
+  elif [ -e "$MOVED_MARK" ]; then return 0
+  fi
   add_note "Left behind, delete when you are happy: $LEGACY_ETC $LEGACY_APP $LEGACY_HOME and the user $LEGACY_USER (userdel $LEGACY_USER)."
 }
-# The old root helper goes with the run that sets up the system service, also when the old agent was a desktop one (its socket belongs to that user)
+# The old root helper goes once the system service runs and no single julos-agent is left that uses it
 remove_legacy_helper() {
   [ -e "$LEGACY_HELPER_SOCKET_FILE" ] || [ -e "$LEGACY_HELPER_SERVICE_FILE" ] || [ -d "$LEGACY_HELPER_DIR" ] || return 0
+  if [ "$DRY" = 0 ] && [ -n "$(single_entry julos-agent)" ]; then return 0; fi
+  if [ -z "$DESK_USER" ] && [ -e "$LEGACY_HELPER_SOCKET_FILE" ] && ! grep -q '^SocketUser=root$' "$LEGACY_HELPER_SOCKET_FILE"; then
+    warn "the old root helper belongs to a person's desktop agent and stays: run this again with sudo from that account"; return 0
+  fi
   if [ "$SYSTEMD" = 1 ]; then act "stop and disable julos-agent-helper.socket" systemctl disable --now julos-agent-helper.socket || true; fi
   [ ! -e "$LEGACY_HELPER_SOCKET_FILE" ] || act "remove $LEGACY_HELPER_SOCKET_FILE" rm -f "$LEGACY_HELPER_SOCKET_FILE"
   [ ! -e "$LEGACY_HELPER_SERVICE_FILE" ] || act "remove $LEGACY_HELPER_SERVICE_FILE" rm -f "$LEGACY_HELPER_SERVICE_FILE"
-  [ ! -d "$LEGACY_HELPER_DIR" ] || act "remove $LEGACY_HELPER_DIR (the old root helper; the new one is installed below when a word needs it)" rm -rf "$LEGACY_HELPER_DIR"
+  [ ! -d "$LEGACY_HELPER_DIR" ] || act "remove $LEGACY_HELPER_DIR (the old root helper)" rm -rf "$LEGACY_HELPER_DIR"
   if [ "$SYSTEMD" = 1 ]; then act "systemctl daemon-reload" systemctl daemon-reload; fi
+}
+# warn_single_agents HOMES: without a session user (plain root) a single desktop agent cannot be switched; say which one
+warn_single_agents() {
+  for f in "$1"/*/.config/autostart/rechner-agent.desktop "$1"/*/.config/autostart/julos-agent.desktop "$1"/*/.config/systemd/user/rechner-agent.service "$1"/*/.config/systemd/user/julos-agent.service; do
+    [ -f "$f" ] || continue
+    grep -q -- '--role desktop' "$f" || warn "a desktop agent that still answers the host requests is set up in $f: two agents would answer. Run this installer again with sudo from that person's account."
+  done
 }
 # The wake targets an app set (wol-targets.json) belong to the system service: they move from the old service, or from a single desktop agent of the session user, once
 migrate_wol_targets() {
   dest=$RUN_HOME/.local/state/rechner/wol-targets.json
   [ ! -e "$dest" ] || return 0
   src="$LEGACY_HOME/.local/state/julos/wol-targets.json"; owner=$LEGACY_USER
+  if [ -e "$MOVED_MARK" ]; then src=""; fi                  # the old files give nothing any more once the move is done
   if [ ! -f "$src" ] && [ -n "$DESK_HOME" ]; then
     owner=$DESK_USER
     src=$DESK_HOME/.local/state/julos/wol-targets.json
-    [ -f "$src" ] || src=$DESK_HOME/.local/state/rechner/wol-targets.json
+    if [ -e "$MOVED_MARK" ] || [ ! -f "$src" ]; then src=$DESK_HOME/.local/state/rechner/wol-targets.json; fi
   fi
   [ -f "$src" ] || return 0
   act "copy the wake targets $src to $dest (mode 0600, owner $RUN_USER)" migrate_token "$src" "$dest" "$owner"
@@ -1078,14 +1171,23 @@ migrate_token() {
 }
 migrate_legacy_desktop() {
   [ "$LEGACY_DESK" = 1 ] || return 0
-  say "An earlier desktop agent (julos-agent) of $RUN_USER was found: its token moves over, the old autostart entry and user service are switched off."
+  say "An earlier desktop agent (julos-agent) of $RUN_USER was found: its token moves over; the old autostart entry and user service are switched off once the new agent is set up."
   old_token=$DESK_HOME/.config/julos/agent.json
   if [ -f "$CONFIG_FILE" ]; then say "  $CONFIG_FILE exists already: the token there is kept"
   elif [ -f "$old_token" ]; then act "copy the token $old_token to $CONFIG_FILE (mode 0600)" desk_migrate_token "$old_token" "$CONFIG_FILE"
   else say "  no token of the old agent found: enrol with a new code"; fi
+}
+# retire_legacy_desktop: only after the new agent has a token and its start entry. A running old agent is stopped only when the new one is started now.
+retire_legacy_desktop() {
+  [ "$LEGACY_DESK" = 1 ] || return 0
+  if [ "$DRY" = 0 ] && [ ! -f "$CONFIG_FILE" ]; then
+    warn "the new desktop agent is not enrolled: the old julos-agent stays as it is. Run this again with a code."; return 0
+  fi
   old_py=$DESK_HOME/.local/share/julos/julos-agent.py
-  if [ -f "$old_py" ]; then act "stop the old agent ($old_py stop)" as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$DESK_HOME" "$PYTHON" "$old_py" stop || true; fi
-  if [ "$DRY" = 0 ]; then
+  if [ "$NO_START" = 1 ] || ! display_for_start >/dev/null; then
+    say "  the new agent is not started here: a running julos-agent is left running until the next login"
+  elif [ -f "$old_py" ]; then act "stop the old agent ($old_py stop)" as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME HOME="$DESK_HOME" "$PYTHON" "$old_py" stop || true; fi
+  if [ "$DRY" = 0 ] && [ "$NO_START" = 0 ] && display_for_start >/dev/null; then
     for p in $(ps -eo pid,user,args | awk -v u="$RUN_USER" '$2 == u && (index($0, "julos-agent.py") || index($0, "julos-clip.py")) { print $1 }'); do kill "$p" 2>/dev/null || true; done
   fi
   if [ -f "$DESK_CONFIG_DIR/systemd/user/julos-agent.service" ]; then
@@ -1107,36 +1209,76 @@ MIGRATED_NOTE=""
 add_note() { MIGRATED_NOTE="$MIGRATED_NOTE${MIGRATED_NOTE:+ }$1"; }
 
 # ----------------------------------------------------------------------------------------------- go
-# The system service first (it owns the permission file and the root helper), then the session agent
+# The system service first, then the session agent. Nothing of an older agent is stopped or removed before the new one is enrolled and runs.
+DESK_KEPT=0
 for role in host desktop; do
   has_role "$role" || continue
+  if [ "$role" = desktop ] && keep_old_desktop; then
+    DESK_KEPT=1
+    say "The julos-agent of $DESK_USER stays exactly as it is: it can do things a new single agent could not. To move it, run this again with sudo and --code-host CODE."
+    continue
+  fi
   use_role "$role"
-  if [ "$MODE" = desktop ]; then
-    say "Rechner session agent (role desktop) for $DESK_USER: server ${SERVER:-(none, local socket)}, files in $APP_DIR"
-    say "  it runs in the session of $DESK_USER, not as root; it never answers host requests and never reaches the root helper."
-  else
+  if [ "$MODE" = host ]; then
     say "Rechner system service (role host): server $SERVER, service account $RUN_USER, files in $APP_DIR"
     say "  it runs as the service account $RUN_USER, sandboxed."
-  fi
-  install_user
-  install_files
-  if [ "$MODE" = desktop ]; then migrate_legacy_desktop; else migrate_legacy_host; migrate_wol_targets; fi
-  if [ "$MODE" = host ]; then
+    install_user
+    install_files
+    migrate_legacy_host
+    migrate_wol_targets
     install_permissions
-    install_helper
-  elif [ -e "$HELPER_SOCKET_FILE" ] && ! has_role host; then
-    warn "a root helper of an older installation is still here and its socket may belong to you. Run the installer without --desktop (with sudo) to give it to the system service."
+    prepare_helper
+    enrol
+    install_service
+    if service_ready; then
+      install_helper
+      retire_legacy_host
+      # a single desktop agent beside the new service becomes its session agent in this run
+      if ! has_role desktop && [ "$SINGLE_EXISTS" = 1 ] && [ -n "$DESK_USER" ]; then ROLES="host desktop"; fi
+      if [ -z "$DESK_USER" ] && [ "$IS_ROOT" = 1 ]; then warn_single_agents /home; fi
+    else
+      # an agent that still works keeps what it has: its helper, and it stays the one that starts
+      if [ "$SINGLE_EXISTS" = 0 ] && ! has_role desktop && ! helper_of_a_person; then install_helper; fi
+      if [ -e "$LEGACY_UNIT_FILE" ]; then
+        if [ "$DRY" = 0 ] && [ "$SYSTEMD" = 1 ]; then systemctl disable --now "$UNIT_NAME" >/dev/null 2>&1 || true; fi
+        warn "the new service does not run: the old julos-agent stays as it is. Run this again (with a new code if needed) to finish the move."
+      fi
+    fi
+  else
+    SESSION_ROLE=$(session_role)
+    if [ -n "$SESSION_ROLE" ]; then
+      say "Rechner session agent (role desktop) for $DESK_USER: server ${SERVER:-(none, local socket)}, files in $APP_DIR"
+      say "  it runs in the session of $DESK_USER, not as root; it never answers host requests and never reaches the root helper."
+    else
+      say "Rechner desktop agent for $DESK_USER: server ${SERVER:-(none, local socket)}, files in $APP_DIR"
+      say "  it is the only agent here: it runs in the session of $DESK_USER, not as root, and also does the host functions."
+    fi
+    install_user
+    install_files
+    migrate_legacy_desktop
+    if [ -z "$SESSION_ROLE" ]; then
+      if [ "$IS_ROOT" = 1 ] || [ "$DRY" = 1 ]; then
+        install_permissions
+        prepare_helper
+      fi
+    fi
+    enrol
+    if [ -z "$SESSION_ROLE" ] && { [ "$IS_ROOT" = 1 ] || [ "$DRY" = 1 ]; }; then install_helper; fi
+    if [ "$LEGACY_DESK" = 1 ] && [ "$DRY" = 0 ] && [ ! -f "$CONFIG_FILE" ]; then retire_legacy_desktop; else
+      install_desktop_start
+      retire_legacy_desktop
+    fi
   fi
-  enrol
-  if [ "$MODE" = desktop ]; then install_desktop_start; else install_service; fi
 done
+if has_role host && service_ready; then remove_legacy_helper; fi
+write_moved_mark
 
 if [ -n "$MIGRATED_NOTE" ]; then say "$MIGRATED_NOTE"; fi
 if [ "$DRY" = 1 ]; then
   say "Dry run finished. Run it again without --dry-run (with sudo) to install."
 else
-  if has_role desktop; then
-    say "Done. The session agent: log $DESK_HOME/.local/state/rechner/agent.log   state: python3 $APP_DIR/rechner-agent.py status"
+  if has_role desktop && [ "$DESK_KEPT" = 0 ]; then
+    say "Done. The desktop agent: log $DESK_HOME/.local/state/rechner/agent.log   state: python3 $APP_DIR/rechner-agent.py status"
   fi
   if has_role host; then
     say "Done. The system service: log journalctl -u $UNIT_NAME"

@@ -47,7 +47,7 @@ class RootNeedsOfADesktopReRunTests(TmpCase):                       # Punkt 2
     def test_without_root_a_run_for_both_sets_up_only_the_session_agent_and_says_so(self):
         rc, out, err = self.check(mode="host desktop", named="  ", words="")
         self.assertEqual(rc, 0, err)
-        self.assertIn("only the session agent", err)
+        self.assertIn("only the desktop agent", err)
 
     def test_a_dry_run_is_not_checked(self):
         body = 'DRY=1 UNINSTALL=0 IS_ROOT=0 ROLES=host NAMED_WORDS="x" WORDS="x" NEED_HELPER=1\ndie() { exit 1; }\n'

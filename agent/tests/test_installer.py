@@ -206,20 +206,32 @@ class DesktopBranchTests(unittest.TestCase):
         self.assertNotIn("role desktop", out)
         rc, out, _ = run("--dry-run", "--desktop", "--server", SERVER, extra_env={"RECHNER_INSTALL_FAKE_DESKTOP": "0"})
         self.assertEqual(rc, 0)                                          # ohne Unterbau nur eine Warnung im Trockenlauf
-        self.assertIn("role desktop", out)
+        self.assertIn("Rechner desktop agent for", out)
+        self.assertNotIn("--role desktop", out)                          # no system service here: it stays the only agent
         self.assertNotIn("create the system user", out)
         rc, _, err = run("--dry-run", "--desktop", "--host", "--server", SERVER)
         self.assertNotEqual(rc, 0)
         self.assertIn("exclude each other", err)
 
-    def test_the_session_agent_alone_gets_no_account_unit_permissions_or_helper(self):
-        rc, out, err = run("--dry-run", "--desktop", "--server", SERVER, "--code", CODE, "--allow", "updates,logs", extra_env=DESKTOP)
+    def test_a_session_agent_beside_a_service_gets_no_account_unit_permissions_or_helper(self):
+        rc, out, err = run("--dry-run", "--desktop", "--server", SERVER, "--code", CODE, "--allow", "updates,logs", extra_env={**DESKTOP, "RECHNER_INSTALL_FAKE_HOST": "1"})
         self.assertEqual(rc, 0, err)
-        for text in ("create the system user", "ProtectSystem", "User=rechner-agent", "NoNewPrivileges", "SupplementaryGroups", "/opt/rechner-agent", "permissions", "rechner-agent-helper"):
+        for text in ("create the system user", "ProtectSystem", "User=rechner-agent", "NoNewPrivileges", "SupplementaryGroups", "/opt/rechner-agent", "/permissions", "rechner-agent-helper"):
             self.assertNotIn(text, out, text)
         self.assertIn("--allow is not used", err)
+        self.assertIn("--desktop --role desktop", out)
         self.assertIn("/.local/share/rechner", out)
         self.assertIn("autostart", out)
+
+    def test_without_a_service_the_desktop_agent_is_the_only_one_and_takes_the_words(self):
+        rc, out, err = run("--dry-run", "--desktop", "--server", SERVER, "--code", CODE, "--allow", "updates", extra_env=DESKTOP)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("--role desktop", out)
+        self.assertIn("add the words: updates", out)
+        self.assertNotIn("create the system user", out)
+        self.assertNotIn("--allow is not used", err)
+        if "systemctl daemon-reload" in out:
+            self.assertIn("SocketMode=0600", out)
 
     def test_words_belong_to_the_system_service_and_only_it_can_reach_the_root_helper(self):
         rc, out, err = run("--dry-run", "--server", SERVER, *BOTH, "--allow", "updates,logs", extra_env=DESKTOP)
@@ -266,7 +278,8 @@ class DesktopBranchTests(unittest.TestCase):
                 e = dict(os.environ, RECHNER_INSTALL_FAKE_DESKTOP="0", **env)           # selbst ohne erkennbaren Desktop entscheidet der vorhandene Stand
                 p = subprocess.run(["sh", SCRIPT, "--dry-run", "--server", SERVER], capture_output=True, text=True, cwd=cwd, env=e, timeout=60)
             self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertIn("a desktop agent is installed for", p.stdout)
+            self.assertIn("only the desktop agent is set up or updated", p.stdout)
+            self.assertNotIn("--role desktop", p.stdout)
             self.assertIn("files in " + old, p.stdout)                   # dort, wo er schon liegt
             self.assertIn("no code given for the desktop agent and not enrolled yet", p.stdout + p.stderr)
 
@@ -438,7 +451,7 @@ class MigrationTests(unittest.TestCase):
         with open(os.path.join(src, "wol-targets.json"), "w") as f:
             f.write('{"nas":{}}')
         dest = os.path.join(d, "rechner-agent", ".local", "state", "rechner", "wol-targets.json")
-        body = ('PYTHON=%s LEGACY_USER=%s LEGACY_HOME="%s" RUN_HOME="%s" RUN_USER=%s DESK_HOME="" DESK_USER=""\nwarn() { :; }\nact() { shift; "$@"; }\n'
+        body = ('PYTHON=%s LEGACY_USER=%s LEGACY_HOME="%s" RUN_HOME="%s" RUN_USER=%s DESK_HOME="" DESK_USER="" MOVED_MARK=/nonexistent-mark\nwarn() { :; }\nact() { shift; "$@"; }\n'
                 % (shutil.which("python3"), me, os.path.join(d, "julos-agent"), os.path.join(d, "rechner-agent"), me))
         body += "\n".join(shell_function(n) for n in ("legacy_read", "migrate_token", "migrate_wol_targets")) + "\nmigrate_wol_targets"
         rc, out, err = sh(body)
