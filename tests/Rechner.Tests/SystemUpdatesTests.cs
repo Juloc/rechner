@@ -298,7 +298,7 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         await Follower().TickAsync(default);
         Assert.Equal(["1"], await _kit.ColumnAsync("select done from system_updates"));
         var page = await Page(Detail);
-        foreach (var words in new[] { "Set up the packages", "Restart of the machine needed", "There is no automatic way back", "data-poll=\"" + Detail + "/steps\"" }) Assert.Contains(words, page);
+        foreach (var words in new[] { "Set up the packages", "Restart the machine yourself: still to do", "There is no automatic way back", "data-poll=\"" + Detail + "/steps\"" }) Assert.Contains(words, page);
         var view = StepTimelineView.FromJson((await Get(Detail + "/steps")).Body);
         Assert.Equal("running", view.State);
         Assert.Equal("running", view.Steps[2].State);
@@ -314,6 +314,10 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         await Follower().TickAsync(default);
         Assert.Equal(["done ok"], await States());
         Assert.Equal(["True"], await _kit.ColumnAsync("select restart from system_updates"));
+        // the restart step is done, the restart of the machine itself is still an open line
+        var after = StepTimelineView.FromJson((await Get(Detail + "/steps")).Body);
+        Assert.Equal("done", after.Steps[3].State);
+        Assert.Equal(("Restart the machine yourself: still to do", "wait"), (after.Steps[3].Lines![1].Text, after.Steps[3].Lines![1].State));
     }
 
     [Fact]

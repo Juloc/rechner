@@ -29,6 +29,7 @@
 /updates/system:heim?f=security
 /updates/system:heim?q=ssl
 /updates/system:heim/install
+/updates/system:werk
 /soon/end
 /soon/install
 /account

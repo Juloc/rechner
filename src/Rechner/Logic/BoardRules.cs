@@ -84,7 +84,8 @@ public static class BoardRules
         {
             var state = i < at ? UpdateStates.Done : i == at ? here : UpdateStates.Wait;
             var half = state is UpdateStates.Running or UpdateStates.Failed;
-            var read = lines[i].Select((key, n) => new JobLine(key, key, half ? n == 0 ? state : UpdateStates.Wait : state)).ToList();
+            // the restart of the machine is the person's to do: its line stays open, also when the install is done
+            var read = lines[i].Select((key, n) => new JobLine(key, key, key == "sys_reboot" ? UpdateStates.Wait : half ? n == 0 ? state : UpdateStates.Wait : state)).ToList();
             var counted = i == 2 && state != UpdateStates.Wait && run.Total > 0;
             // no step's time is measured; the running one shows how long the install has run
             DateTimeOffset? from = state == UpdateStates.Running ? run.StartedAt : null;

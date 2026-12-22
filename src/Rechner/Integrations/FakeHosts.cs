@@ -82,7 +82,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
         return
         [
             new(Heim, "Heimserver", HostState.On, "Debian 13", "6.12.5", 8, 32, Used(Heim, 32), 480, 268, 41, Cpu(Heim), 14, 2, true, Last(Heim, s => s.Cpu), Last(Heim, s => s.Mem)),
-            new(Werk, "Werkstatt", HostState.On, "Debian 12", "6.1.115", 4, 4, Used(Werk, 4), 240, 94, 12, Cpu(Werk), 5, 2, false, Last(Werk, s => s.Cpu), Last(Werk, s => s.Mem)),
+            new(Werk, "Werkstatt", HostState.On, "Debian 12", "6.1.115", 4, 4, Used(Werk, 4), 240, 94, 12, Cpu(Werk), 0, 0, false, Last(Werk, s => s.Cpu), Last(Werk, s => s.Mem)),
             new(Pve, "Proxmox", HostState.Warn, "Proxmox VE", "6.8.12", 16, 64, Used(Pve, 64), 2000, 1260, 88, Cpu(Pve), 0, 0, false, Last(Pve, s => s.Cpu), Last(Pve, s => s.Mem)),
             new(Win, "Windows-PC", HostState.Down, "Windows 11", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, false, [], []),
         ];
@@ -281,15 +281,11 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
             U("ca-certificates", "20241223", "20250419", PackageKind.Normal, 160, Deb), U("systemd", "257.5-2", "257.6-1", PackageKind.Normal, 4300, Deb), U("bash", "5.2.37-2", "5.2.37-2+b1", PackageKind.Normal, 1500, Deb),
             U("nano", "8.4-1", "8.4-2", PackageKind.Normal, 700, Deb), U("tar", "1.35+dfsg-3", "1.35+dfsg-3.1", PackageKind.Normal, 820, Deb),
         ];
-        List<PackageUpdate> werk =
-        [
-            U("openssl", "3.0.15-1", "3.0.15-1~deb12u2", PackageKind.Security, 2000, Sec), U("libssl3", "3.0.15-1", "3.0.15-1~deb12u2", PackageKind.Security, 2000, Sec),
-            U("tzdata", "2025a", "2025b", PackageKind.Normal, 260, Deb), U("ca-certificates", "20230311", "20240203~deb12u1", PackageKind.Normal, 160, Deb), U("nginx", "1.22.1-9", "1.22.1-9+deb12u2", PackageKind.Normal, 540, Deb),
-        ];
         IReadOnlyList<HostUpdates> list =
         [
             new(Heim, "Heimserver", HostState.On, CopyKind.Btrfs, heim.Count, 2, true, heim, ListsCheckedAt: time.GetUtcNow().AddHours(-3)),
-            new(Werk, "Werkstatt", HostState.On, CopyKind.ListOnly, werk.Count, 2, false, werk),
+            // nothing waits here: the walkthrough's finished install is this machine's
+            new(Werk, "Werkstatt", HostState.On, CopyKind.ListOnly, 0, 0, false, [], ListsCheckedAt: time.GetUtcNow().AddHours(-1)),
             new(Pve, "Proxmox", HostState.Warn, CopyKind.Zfs, 0, 0, false, [], ListsCheckedAt: time.GetUtcNow().AddDays(-4), ListsOld: true),
             new(Win, "Windows-PC", HostState.Down, CopyKind.Unknown, 0, 0, false, []),
         ];

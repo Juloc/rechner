@@ -88,6 +88,6 @@ cross join (
 cross join lateral (select extract(epoch from g.t) / 60.0 as n, sin(2 * pi() * ((extract(epoch from g.t)::bigint / 60) % 1440 - 540) / 1440.0) as day) d
 on conflict (host_id, minute) do nothing;
 
--- one finished install of system packages, so the page of the machine's packages shows its steps (Rechner.Updates.SystemRun)
+-- one finished install of system packages on the machine where nothing waits, so the page of its packages shows its steps (Rechner.Updates.SystemRun)
 insert into system_updates (id, host_id, sub, started_by, started_at, ended_at, packages, done, total, state, code, restart)
-values ('00000000-0000-7000-8000-0000000000f1', 'heim', '', '00000000-0000-7000-8000-0000000000a1', now() - interval '2 hours', now() - interval '1 hour', '[]', 14, 14, 'done', 'ok', true);
+values ('00000000-0000-7000-8000-0000000000f1', 'werk', '', '00000000-0000-7000-8000-0000000000a1', now() - interval '2 hours', now() - interval '1 hour', '[]', 5, 5, 'done', 'ok', true);
