@@ -19,6 +19,21 @@ public sealed class ListRefresher(IHostSource source, IUpdateSource updates, IHu
     /// <summary>Whether this machine refused a refresh within the last day.</summary>
     public bool Denied(string hostId) => _denied.TryGetValue(hostId, out var until) && until > time.GetUtcNow();
 
+    /// <summary>The person asked: every online machine of theirs now, whatever the age of its lists, one after the other and by the same rules as the hourly round.</summary>
+    public async Task RefreshAll(string? person, CancellationToken ct)
+    {
+        var online = (await source.Hosts(person)).Rows.Where(h => h.Online).Select(h => h.Id).ToHashSet(StringComparer.Ordinal);
+        // only a machine whose packages can be read at all
+        foreach (var host in (await source.Updates(person)).Where(u => online.Contains(u.HostId) && u.Problem == HostProblem.None && !Denied(u.HostId)))
+            await RefreshOne(person, host.HostId, ct);
+    }
+
+    private async Task RefreshOne(string? person, string hostId, CancellationToken ct)
+    {
+        using var mine = await locks.TryEnter(hostId, TimeSpan.Zero, ct);
+        if (mine is not null && !await Installing(hostId, ct)) await Refresh(person, hostId, ct);
+    }
+
     public async Task TickAsync(CancellationToken ct)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -31,9 +46,7 @@ public sealed class ListRefresher(IHostSource source, IUpdateSource updates, IHu
             foreach (var host in (await source.Updates(person)).Where(u => online.Contains(u.HostId)))
             {
                 seen.Add(host.HostId);
-                if (!Due(host) || Denied(host.HostId)) continue;
-                using var mine = await locks.TryEnter(host.HostId, TimeSpan.Zero, ct);
-                if (mine is not null && !await Installing(host.HostId, ct)) await Refresh(person, host.HostId, ct);
+                if (Due(host) && !Denied(host.HostId)) await RefreshOne(person, host.HostId, ct);
             }
         }
     }

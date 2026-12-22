@@ -45,6 +45,16 @@ public sealed class JulosUpdatesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Notes_and_seconds_are_taken_when_they_come()
+    {
+        _julos.UpdatesList = FakeJulos.DefaultUpdates.Replace("\"app\":\"todo\",", "\"app\":\"todo\",\"notes\":[\"One\",7,\"Two\"],\"seconds\":90,");
+        var todo = (await _client.List(FakeJulos.Sub)).Items.Single(i => i.Id == "app:todo");
+        Assert.Equal(["One", "Two"], todo.Notes!);
+        Assert.Equal(90, todo.Seconds);
+        Assert.All((await _client.List(FakeJulos.Sub)).Items.Where(i => i.Id != "app:todo"), i => Assert.True(i is { Notes: null, Seconds: null }));
+    }
+
+    [Fact]
     public async Task A_missing_right_and_an_older_JulOS_read_the_same()
     {
         _link.Key = "wrong";

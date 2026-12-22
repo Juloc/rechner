@@ -31,13 +31,17 @@ public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPer
         // the last job is shown only while it is what the item says: a ready item waits for a new version
         var job = item.JobId is { } id && item.State != UpdateStates.Ready ? await updates.Job(person, id, c.Ct) : null;
         if (item.State == UpdateStates.Running) ticker.Watch(c.Caller.UserId);
-        return new UpdateDetail(BoardRules.Row(item, job), UpdateProblem.None);
+        var row = BoardRules.Row(item, job);
+        // an app and JulOS run on the one machine that runs docker, when there is one
+        if (item.Kind != UpdateStates.Agent && BoardRules.DockerMachine((await hosts.UpdateHosts(person)).Rows) is { } docker) row = row with { Machine = docker.Name };
+        else if (item.Kind != UpdateStates.Agent) row = row with { Machine = "" };
+        return new UpdateDetail(row, UpdateProblem.None);
     }
 
     private async ValueTask<Result<UpdateDetail>> SystemPackages(string? person, Call<UpdateDetailQuery> c)
     {
         var q = c.In;
-        var read = await hosts.Hosts(person);
+        var read = await hosts.UpdateHosts(person);
         if (read.Problem != HostProblem.None) return new UpdateDetail(null, UpdateProblem.None, read.Problem);
         var id = q.Id["system:".Length..];
         // only a machine of the person's own list has a page, and only then is its install read
@@ -45,6 +49,6 @@ public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPer
         var run = (await SystemUpdates.Latest(c.Sql, [id], c.Ct)).GetValueOrDefault(id);
         if (run is { State: RunStates.Running }) ticker.Watch(c.Caller.UserId);
         var filtered = UpdateRules.Filtered([host], UpdateRules.FilterKey(q.Filter), (q.Search ?? "").Trim())[0];
-        return new UpdateDetail(BoardRules.SystemRow(host, run, time.GetUtcNow()), UpdateProblem.None, host.Problem, filtered, UpdateRules.Count([host]), refresher.Denied(id), host.Kernel || machine.NeedsReboot);
+        return new UpdateDetail(BoardRules.SystemRow(host with { Name = machine.Name }, run, time.GetUtcNow(), machine.Os), UpdateProblem.None, host.Problem, filtered, UpdateRules.Count([host]), refresher.Denied(id), host.Kernel || machine.NeedsReboot);
     }
 }

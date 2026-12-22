@@ -23,8 +23,9 @@ public static class RechnerHost
     {
         Description = new Localized("How your machines are doing: load, processes, services and system updates.", "Wie es deinen Rechnern geht: Auslastung, Prozesse, Dienste und Systemupdates."),
         Icon = "cpu",
-        AccentHue = 0,                         // graphite has no hue: the colour is --accent-color in Assets/app.css (COLOR-01), the same as AccentColor (CONTRACT-02)
-        AccentColor = "#1f1f1f",
+        AppIcon = "hosts",                     // the designed icon set (Directory.Build.props names it)
+        AppPictures = true,                    // the family's pictures of the apps on the updates pages
+        AccentHue = 286,                       // the same number as --accent-hue in Assets/app.css (COLOR-01, CONTRACT-02)
         Migrations = [MigrationSet.FromAssembly(typeof(RechnerHost).Assembly, "rechner")],
         // the rights this app asks of JulOS next to the built-in ones (decision 416): the list of the machines, the requests to their agents, and the updates (the app works without the last one)
         HubScopes = [HubDoor.Hosts, HubDoor.Agent, HubDoor.Updates],
@@ -38,7 +39,7 @@ public static class RechnerHost
             new("/", "nav.overview", "home", RechnerPermissions.Read),
             new("/leistung", "nav.performance", "activity", RechnerPermissions.Read),
             new("/prozesse", "nav.processes", "list", RechnerPermissions.Read),
-            new("/dienste", "nav.services", "grid", RechnerPermissions.Read),
+            new("/dienste", "nav.services", "bolt", RechnerPermissions.Read),
             new("/updates", "nav.updates", "upload", RechnerPermissions.Read),
             new("/settings", "settings.title", "sliders", Permissions.Session, Foot: true),
         ],

@@ -15,7 +15,7 @@ public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IH
     protected override async ValueTask<Result<UpdateBoard>> Run(Call<None> c)
     {
         var person = await people.Sub(c.Caller.UserId, c.Sql, c.Ct);
-        var read = await hosts.Hosts(person);
+        var read = await hosts.UpdateHosts(person);
         if (read.Problem != HostProblem.None) return new UpdateBoard(new([], null, read.Problem), UpdateProblem.None, null, [], []);
         var packages = await hosts.Updates(person);
         var list = await updates.List(person, c.Ct);
@@ -24,16 +24,18 @@ public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IH
         var runs = await SystemUpdates.Latest(c.Sql, ids, c.Ct);
         var denied = ids.Where(refresher.Denied).ToHashSet(StringComparer.Ordinal);
         var (groups, quiet) = BoardRules.Group(read.Rows, packages, list.Items, jobs, runs, denied, time.GetUtcNow());
+        var history = BoardRules.History(list.Items, jobs, await SystemUpdates.Done(c.Sql, ids, BoardRules.MaxHistory, c.Ct), read.Rows);
         if (list.Items.Any(i => i.State == UpdateStates.Running) || runs.Values.Any(r => r.State == RunStates.Running)) ticker.Watch(c.Caller.UserId);
-        var board = new UpdateBoard(new(read.Rows, null), list.Problem, list.CheckedAt, groups, quiet);
+        var board = new UpdateBoard(new(read.Rows, null), list.Problem, list.CheckedAt, groups, quiet, history);
         counts.Set(person, board.Rows.Count(r => r.State is UpdateStates.Ready or UpdateStates.Running));
         return board;
     }
 
-    // only what runs or did not work needs its job (the step, the reason)
+    // what runs or did not work needs its job (the step, the reason), a finished one for the time it ended
     private async Task<Dictionary<string, UpdateJob>> Jobs(string? person, IReadOnlyList<UpdateItem> items, CancellationToken ct)
     {
-        var wanted = items.Where(i => i.JobId is not null && i.State is UpdateStates.Running or UpdateStates.PutBack or UpdateStates.Failed).Take(MaxJobs).ToList();
+        var wanted = items.Where(i => i.JobId is not null && i.State is UpdateStates.Running or UpdateStates.PutBack or UpdateStates.Failed or UpdateStates.Done)
+            .OrderBy(i => i.State == UpdateStates.Done ? 1 : 0).Take(MaxJobs).ToList();
         var read = await Task.WhenAll(wanted.Select(i => updates.Job(person, i.JobId!.Value, ct).AsTask()));
         return wanted.Zip(read).Where(x => x.Second is not null).ToDictionary(x => x.First.Id, x => x.Second!, StringComparer.Ordinal);
     }

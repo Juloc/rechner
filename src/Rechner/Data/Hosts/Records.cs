@@ -50,7 +50,7 @@ public sealed record HostSummary(
     string Id, string Name, HostState State, string Os, string Kernel, int Cores,
     double MemTotalGb, double MemUsedGb, double DiskTotalGb, double DiskFreeGb, int UptimeDays,
     double Cpu, int UpdatesOpen, int UpdatesSecurity, bool NeedsReboot,
-    IReadOnlyList<double> CpuSeries, IReadOnlyList<double> MemSeries, HostProblem Problem = HostProblem.None)
+    IReadOnlyList<double> CpuSeries, IReadOnlyList<double> MemSeries, HostProblem Problem = HostProblem.None, bool Docker = false)
 {
     public bool Online => State != HostState.Down;
     public double MemPercent => MemTotalGb > 0 ? 100 * MemUsedGb / MemTotalGb : 0;

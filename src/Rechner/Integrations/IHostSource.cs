@@ -15,6 +15,9 @@ public interface IHostSource
     /// <summary>The machines in the order the person sees them. When the source cannot tell (no JulOS, JulOS away, not permitted) the rows are empty and the problem says why; a machine without an agent or that is off is a row with its own <see cref="HostSummary.Problem"/>.</summary>
     ValueTask<HostReading<HostSummary>> Hosts(string? person);
 
+    /// <summary>The machines as the updates pages show them: the same list, except for the made-up machines, which show the ones of the agreed design there.</summary>
+    ValueTask<HostReading<HostSummary>> UpdateHosts(string? person) => Hosts(person);
+
     /// <summary>Everything the performance page shows of one machine; null for an unknown id. A machine that is off has no tiles.</summary>
     ValueTask<PerformanceData?> Performance(string? person, string hostId);
 

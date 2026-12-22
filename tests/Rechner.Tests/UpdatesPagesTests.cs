@@ -77,11 +77,14 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
     public async Task The_list_shows_every_update_by_machine_with_buttons_only_where_one_may_start()
     {
         var html = await Page("/updates");
-        foreach (var words in new[] { "Todo", "Notes", "JulOS agent", "System packages", "3 packages", "no button yet", "Update all (3)", "5 updates" })
+        foreach (var words in new[] { "Todo", "Notes", "JulOS agent", "Debian system", "3 packages", "Update all (3)", "5 updates" })
             Assert.Contains(words, html);
         Assert.DoesNotContain("name=\"id\" value=\"julos\"", html);
         Assert.Contains("name=\"id\" value=\"app:todo\"", html);
         Assert.Contains("name=\"id\" value=\"system:", html);
+        Assert.DoesNotContain("Apps und JulOS", html);
+        // the update without a button says so on its own page, in one quiet line
+        Assert.Contains("This update has no button yet.", await Page("/updates/julos"));
     }
 
     [Fact]

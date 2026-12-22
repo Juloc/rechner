@@ -1,10 +1,6 @@
 /* The app's own styles. The look comes from the base (tokens.css, kit.css); here stands only what is special to this app.
- * The colour of the app is ONE variable (COLOR-01): --accent-color, the same as AccentColor in RechnerHost.cs (graphite: the surfaces turn neutral grey, like Docker and Caddy, the owner's choice of 2026-12-08). No other colour value stands here: tokens of the kit only. */
-:root { --accent-color: #1f1f1f; }
-/* graphite on light, near white on dark, set per scheme because a relative colour cannot read through light-dark() */
-@media (prefers-color-scheme: dark) { :root { --accent-color: #e8e8e8; } }
-:root[data-scheme="dark"] { --accent-color: #e8e8e8; }
-:root[data-scheme="light"] { --accent-color: #1f1f1f; }
+ * The colour of the app is ONE variable (COLOR-01): --accent-hue, the same as AccentHue in RechnerHost.cs (the family's violet, as in the agreed design of the updates pages). No other colour value stands here: tokens of the kit only. */
+:root { --accent-hue: 286; }
 
 /* ============================================================================================
  * STOPGAPS for the base (CODE-07): the parts of the machine pages that the catalogue does not have yet. Spacing 4/8/12/16/24/32 (the --s tokens); no line, no colour value.

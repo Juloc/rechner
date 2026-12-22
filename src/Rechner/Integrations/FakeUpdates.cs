@@ -3,13 +3,13 @@ using Rechner.Updates;
 namespace Rechner;
 
 /// <summary>
-/// Made-up updates for development (no JulOS): JulOS and the Docker app (no button yet), two more apps and the agents of two made-up machines. A started job plays the five steps in <see cref="Seconds"/> seconds from the clock;
+/// Made-up updates for development (no JulOS), the ones of the agreed design: JulOS, three apps, the agents of two made-up machines and three finished updates. A started job plays the five steps in <see cref="Seconds"/> seconds from the clock;
 /// <see cref="PutBackId"/> ends put back at the restart. Kept per person in memory, nothing is installed anywhere.
 /// </summary>
 public sealed class FakeUpdates(TimeProvider time) : IUpdateSource
 {
     public const int Seconds = 20, StepSeconds = Seconds / 5;
-    public const string PutBackId = "app:notes";
+    public const string PutBackId = "app:jularr";
     private const int FailsAt = 3;       // restart
 
     private sealed record Started(Guid Job, DateTimeOffset At);
@@ -17,15 +17,58 @@ public sealed class FakeUpdates(TimeProvider time) : IUpdateSource
     private readonly object _gate = new();
     private readonly Dictionary<(string Person, string Id), Started> _jobs = [];
 
+    private const long MB = 1_000_000;
+
+    private static UpdateItem App(string id, string name, string from, string to, long size, bool security, params string[] notes) =>
+        new(id, UpdateStates.App, null, "JulOS", name, from, to, security, true, size, UpdateStates.Ready, true, null, notes, 120);
+
+    private static UpdateItem Agent(string host, string machine) =>
+        new("agent:" + host, UpdateStates.Agent, host, machine, "JulOS agent", "0.14.2", "0.15.0", false, true, 48_000, UpdateStates.Ready, true, null, ["Wake-on-LAN", "Prozesse beenden und Priorität ändern"], 30);
+
     private static readonly UpdateItem[] All =
     [
-        new("julos", UpdateStates.Julos, null, "JulOS", "JulOS", "1.0.1", "1.0.2", false, true, null, UpdateStates.Ready, false, null),
-        new("app:docker", UpdateStates.App, null, "JulOS", "Docker app", "1.6.0", "1.6.1", false, true, null, UpdateStates.Ready, false, null),
-        new("app:todo", UpdateStates.App, null, "JulOS", "Todo", "1.3.0", "1.3.1", false, true, null, UpdateStates.Ready, true, null),
-        new(PutBackId, UpdateStates.App, null, "JulOS", "Notes", "2.0.0", "2.1.0", false, true, null, UpdateStates.Ready, true, null),
-        new("agent:" + FakeHosts.Heim, UpdateStates.Agent, FakeHosts.Heim, "Heimserver", "JulOS agent", "0.14.0", "0.15.0", false, true, 48_210, UpdateStates.Ready, true, null),
-        new("agent:" + FakeHosts.Pve, UpdateStates.Agent, FakeHosts.Pve, "Proxmox", "JulOS agent", "0.14.0", "0.15.0", false, true, 48_210, UpdateStates.Ready, true, null),
+        new("julos", UpdateStates.Julos, null, "JulOS", "JulOS", "1.0.1", "1.0.2", false, false, 84 * MB, UpdateStates.Ready, true, null, ["Updates für alle Apps an einem Ort", "Schnellere Anmeldung"], 120),
+        App("app:docker", "Docker-App", "1.6.0", "1.6.1", 61 * MB, false, "Protokolle je Container", "Fehler beim Sichern behoben"),
+        App("app:finance", "Finanzen", "2.2.0", "2.3.0", 72 * MB, false, "Belege direkt an der Buchung", "Budgets je Monat", "Diagramme im neuen Look"),
+        App(PutBackId, "Jularr", "1.8.0", "1.9.0", 95 * MB, true, "Sicherheits-Fix in der Anmeldung", "Weiterschauen auf allen Geräten"),
+        Agent(FakeHosts.Heim, "Heimserver"),
+        Agent(FakeHosts.Werk, "Büro-PC"),
     ];
+
+    // the finished updates of the agreed design ("last"): how many days back, the clock, and whether it was put back
+    private sealed record Before(UpdateItem Item, int Days, int Hour, int Minute);
+
+    private static Before Old(string id, string name, string to, string state, int days, int minute) =>
+        new(new UpdateItem(id, UpdateStates.App, null, "JulOS", name, null, to, false, true, null, state, false, Guid.Parse($"0000000{days}-0000-4000-8000-000000000000")), days, 3, minute);
+
+    private static readonly Before[] Past =
+    [
+        Old("app:calendar", "Kalender", "1.4.0", UpdateStates.Done, 2, 12),
+        Old("app:mail", "Mail", "1.2.1", UpdateStates.PutBack, 3, 5),
+        Old("app:nas", "NAS", "0.9.0", UpdateStates.Done, 4, 0),
+    ];
+
+    private DateTimeOffset EndOf(Before b)
+    {
+        var end = new DateTimeOffset(time.GetUtcNow().UtcDateTime.Date, TimeSpan.Zero).AddDays(-(b.Days - 1)).AddHours(b.Hour).AddMinutes(b.Minute);
+        // always more than a day ago, so it is history and no row (BoardRules.IsPast), also in the first hours of a day
+        return time.GetUtcNow() - end > BoardRules.ShowRunFor ? end : end.AddDays(-1);
+    }
+
+    private UpdateJob Finished(Before b)
+    {
+        var end = EndOf(b);
+        var state = b.Item.State == UpdateStates.PutBack ? UpdateStates.Failed : UpdateStates.Done;
+        var steps = BoardRules.StepKeys.Select((key, i) => new JobStep(key, i == 4 ? state : UpdateStates.Done, [], null, null, null, end.AddMinutes(-1), end)).ToList();
+        return new UpdateJob(b.Item.JobId!.Value, b.Item.Id, steps, b.Item.State, null, 1);
+    }
+
+    /// <summary>When the made-up door last looked: tonight at half past one.</summary>
+    private DateTimeOffset CheckedAt()
+    {
+        var at = new DateTimeOffset(time.GetUtcNow().UtcDateTime.Date, TimeSpan.Zero).AddMinutes(90);
+        return at > time.GetUtcNow() ? at.AddDays(-1) : at;
+    }
 
     private static bool PutsBack(string id) => id == PutBackId;
 
@@ -45,11 +88,11 @@ public sealed class FakeUpdates(TimeProvider time) : IUpdateSource
 
     private List<UpdateItem> Items(string person)
     {
-        lock (_gate) return [.. All.Select(i => Now(person, i)).OfType<UpdateItem>()];
+        lock (_gate) return [.. All.Select(i => Now(person, i)).OfType<UpdateItem>(), .. Past.Select(b => b.Item)];
     }
 
     public ValueTask<UpdateListing> List(string? person, CancellationToken ct = default) =>
-        new(new UpdateListing(Items(person ?? ""), time.GetUtcNow()));
+        new(new UpdateListing(Items(person ?? ""), CheckedAt()));
 
     public int Waiting(string? person) => Items(person ?? "").Count(i => i.State is UpdateStates.Ready or UpdateStates.Running);
 
@@ -72,6 +115,7 @@ public sealed class FakeUpdates(TimeProvider time) : IUpdateSource
         {
             foreach (var ((who, id), job) in _jobs)
                 if (who == (person ?? "") && job.Job == jobId) return new(Play(id, job));
+            if (Past.FirstOrDefault(b => b.Item.JobId == jobId) is { } old) return new(Finished(old));
             return new((UpdateJob?)null);
         }
     }
@@ -95,7 +139,10 @@ public sealed class FakeUpdates(TimeProvider time) : IUpdateSource
             var read = lines[i].Select((key, n) => new JobLine(key, key, half ? n == 0 ? state : UpdateStates.Wait : state)).ToList();
             DateTimeOffset? started = state == UpdateStates.Wait ? null : job.At.AddSeconds(i * StepSeconds);
             DateTimeOffset? ended = state is UpdateStates.Done or UpdateStates.Failed ? job.At.AddSeconds((i + 1) * StepSeconds) : null;
-            steps.Add(new JobStep(BoardRules.StepKeys[i], state, read, null, null, null, started, ended));
+            var size = All.FirstOrDefault(a => a.Id == id)?.SizeBytes;
+            var (total, unit) = size is >= MB ? (size.Value / MB, "MB") : (size / 1000, "KB");
+            long? count = i != 1 || size is null ? null : state == UpdateStates.Done ? total : state == UpdateStates.Running ? total * (elapsed % StepSeconds + 1) / (StepSeconds + 1) : 0;
+            steps.Add(new JobStep(BoardRules.StepKeys[i], state, read, count, count is null ? null : total, count is null ? null : unit, started, ended));
         }
         var outcome = back ? UpdateStates.PutBack : at >= 5 ? UpdateStates.Done : null;
         var fraction = Math.Round(steps.Sum(s => s.State == UpdateStates.Done ? 1.0 : s.State == UpdateStates.Running ? 0.5 : 0) / 5, 2);

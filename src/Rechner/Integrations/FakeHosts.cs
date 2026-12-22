@@ -81,11 +81,25 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
         double Used(string id, double total) => Math.Round(total * SampleAt(id, Minute)!.Mem / 100, 1);
         return
         [
-            new(Heim, "Heimserver", HostState.On, "Debian 13", "6.12.5", 8, 32, Used(Heim, 32), 480, 268, 41, Cpu(Heim), Installed(Heim) ? 0 : 14, Installed(Heim) ? 0 : 2, true, Last(Heim, s => s.Cpu), Last(Heim, s => s.Mem)),
-            new(Werk, "Werkstatt", HostState.On, "Debian 12", "6.1.115", 4, 4, Used(Werk, 4), 240, 94, 12, Cpu(Werk), 0, 0, false, Last(Werk, s => s.Cpu), Last(Werk, s => s.Mem)),
+            new(Heim, "Heimserver", HostState.On, "Debian 13", "6.12.5", 8, 32, Used(Heim, 32), 480, 268, 41, Cpu(Heim), Installed(Heim) ? 0 : 14, Installed(Heim) ? 0 : 2, true, Last(Heim, s => s.Cpu), Last(Heim, s => s.Mem), Docker: true),
+            new(Werk, "Werkstatt", HostState.On, "Debian 12", "6.1.115", 4, 4, Used(Werk, 4), 240, 94, 12, Cpu(Werk), Installed(Werk) ? 0 : 2, Installed(Werk) ? 0 : 1, false, Last(Werk, s => s.Cpu), Last(Werk, s => s.Mem)),
             new(Pve, "Proxmox", HostState.Warn, "Proxmox VE", "6.8.12", 16, 64, Used(Pve, 64), 2000, 1260, 88, Cpu(Pve), 0, 0, false, Last(Pve, s => s.Cpu), Last(Pve, s => s.Mem)),
             new(Win, "Windows-PC", HostState.Down, "Windows 11", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, false, [], []),
         ];
+    }
+
+    // the machines of the agreed design of the updates pages: the home server with docker, an office PC with two Windows updates and a laptop with nothing (the ids are the made-up machines' own, so their install and refresh work as elsewhere)
+    public ValueTask<HostReading<HostSummary>> UpdateHosts(string? person)
+    {
+        var all = Summaries();
+        var office = all.First(h => h.Id == Werk);
+        var laptop = all.First(h => h.Id == Win);
+        return new(HostReading<HostSummary>.Of(
+        [
+            all.First(h => h.Id == Heim),
+            office with { Name = "Büro-PC", Os = "Windows 11" },
+            laptop with { Name = "Laptop", State = HostState.On },
+        ]));
     }
 
     public async ValueTask<PerformanceData?> Performance(string? person, string hostId)
@@ -270,24 +284,29 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
 
     private IReadOnlyList<HostUpdates> Packages()
     {
-        const string Sec = "debian-security", Deb = "debian";
+        const string Sec = "debian-security", Deb = "debian", Ms = "Windows Update";
         PackageUpdate U(string n, string a, string b, PackageKind k, int kb, string src) => new(n, a, b, k, kb, src);
+        // the sizes add up to 212 MB and 1.1 GB (kB of 1024 bytes, shown with 1000), as in the agreed design
         List<PackageUpdate> heim =
         [
-            U("openssl", "3.5.1-1", "3.5.1-1+deb13u1", PackageKind.Security, 2100, Sec), U("libc6", "2.41-12", "2.41-12+deb13u1", PackageKind.Security, 3400, Sec),
-            U("linux-image-amd64", "6.12.5-1", "6.12.6-1", PackageKind.Kernel, 98000, Deb), U("curl", "8.14.1-2", "8.14.1-2+deb13u1", PackageKind.Normal, 310, Deb),
+            U("openssl", "3.5.1-1", "3.5.4-1+deb13u1", PackageKind.Security, 2100, Sec), U("curl", "8.14.1-2", "8.14.1-2+deb13u1", PackageKind.Security, 310, Sec),
+            U("linux-image-amd64", "6.12.5-1", "6.12.119-1", PackageKind.Kernel, 158_401, Deb), U("libc6", "2.41-12", "2.41-12+deb13u1", PackageKind.Security, 3400, Sec),
             U("docker-ce", "29.4.1", "29.4.2", PackageKind.Normal, 24000, "download.docker.com"), U("git", "2.47.2-1", "2.47.3-1", PackageKind.Normal, 8900, Deb),
             U("python3", "3.13.2-1", "3.13.3-1", PackageKind.Normal, 580, Deb), U("vim", "9.1.1230-1", "9.1.1250-1", PackageKind.Normal, 1700, Deb), U("tzdata", "2025a-3", "2025b-1", PackageKind.Normal, 260, Deb),
-            U("ca-certificates", "20241223", "20250419", PackageKind.Normal, 160, Deb), U("systemd", "257.5-2", "257.6-1", PackageKind.Normal, 4300, Deb), U("bash", "5.2.37-2", "5.2.37-2+b1", PackageKind.Normal, 1500, Deb),
+            U("ca-certificates", "20241223", "20250419", PackageKind.Normal, 160, Deb), U("systemd", "257.5-2", "257.6-1", PackageKind.Normal, 4300, Deb), U("bash", "5.2.37-2", "5.2.37-2+b1", PackageKind.Normal, 1400, Deb),
             U("nano", "8.4-1", "8.4-2", PackageKind.Normal, 700, Deb), U("tar", "1.35+dfsg-3", "1.35+dfsg-3.1", PackageKind.Normal, 820, Deb),
         ];
+        List<PackageUpdate> office =
+        [
+            U("KB5048667", "26100.2454", "26100.2605", PackageKind.Security, 1_000_000, Ms), U("KB5048652", "4.8.9290", "4.8.9300", PackageKind.Normal, 74_219, Ms),
+        ];
+        var read = time.GetUtcNow().AddHours(-3);
         IReadOnlyList<HostUpdates> list =
         [
-            new(Heim, "Heimserver", HostState.On, CopyKind.Btrfs, heim.Count, 2, true, heim, ListsCheckedAt: time.GetUtcNow().AddHours(-3)),
-            // nothing waits here: the walkthrough's finished install is this machine's
-            new(Werk, "Werkstatt", HostState.On, CopyKind.ListOnly, 0, 0, false, [], ListsCheckedAt: time.GetUtcNow().AddHours(-1)),
+            new(Heim, "Heimserver", HostState.On, CopyKind.Btrfs, heim.Count, heim.Count(p => p.Kind == PackageKind.Security), true, heim, ListsCheckedAt: read),
+            new(Werk, "Büro-PC", HostState.On, CopyKind.ListOnly, office.Count, 1, false, office, ListsCheckedAt: time.GetUtcNow().AddHours(-1)),
             new(Pve, "Proxmox", HostState.Warn, CopyKind.Zfs, 0, 0, false, [], ListsCheckedAt: time.GetUtcNow().AddDays(-4), ListsOld: true),
-            new(Win, "Windows-PC", HostState.Down, CopyKind.Unknown, 0, 0, false, []),
+            new(Win, "Laptop", HostState.On, CopyKind.Unknown, 0, 0, false, [], ListsCheckedAt: read),
         ];
         return [.. list.Select(h => Installed(h.HostId) ? h with { Open = 0, Security = 0, Kernel = false, Packages = [], ListsCheckedAt = time.GetUtcNow(), ListsOld = false } : h)];
     }

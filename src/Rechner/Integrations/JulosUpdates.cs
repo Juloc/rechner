@@ -79,7 +79,17 @@ public sealed partial class JulosUpdates : IUpdateSource, IDisposable
         long? size = e.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt64(out var bytes) && bytes >= 0 ? bytes : null;
         return new UpdateItem(id!, kind, Text(e, "machineId", 60), Text(e, "machine", 100) ?? "", name, Text(e, "from", 60), to, Flag(e, "security"), Flag(e, "restart"), size, state,
             !e.TryGetProperty("startable", out var st) || st.ValueKind != JsonValueKind.False,      // absent means true
-            Guid.TryParse(Text(e, "jobId", 40), out var job) ? job : null);
+            Guid.TryParse(Text(e, "jobId", 40), out var job) ? job : null,
+            Notes(e), Number(e, "seconds") is > 0 and <= 86_400 and var seconds ? (int)seconds : null);
+    }
+
+    // optional: what is new, at most ten short lines
+    private static IReadOnlyList<string>? Notes(JsonElement e)
+    {
+        if (!e.TryGetProperty("notes", out var v) || v.ValueKind != JsonValueKind.Array) return null;
+        var lines = v.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String && x.GetString() is { Length: > 0 }).Take(10)
+            .Select(x => x.GetString() is { Length: > 200 } long_ ? long_[..200] : x.GetString()!).ToList();
+        return lines.Count > 0 ? lines : null;
     }
 
     public int Waiting(string? person) => person is not null && _waiting.TryGetValue(person, out var n) ? n : 0;

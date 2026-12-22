@@ -11,11 +11,11 @@ public sealed class HeadCard(BoardRow row) : IComponent
         var w = new Words(h.Texts);
         var system = row.Kind == BoardRow.System;
         var percent = row.Job is { } job ? BoardRules.ProgressOf(job).Percent : (int?)null;
-        new UpdateHead(system ? w["upd.system"] : row.Name, system ? w.With(row.Packages == 1 ? "upd.n_packages_one" : "upd.n_packages", ("n", row.Packages.ToString(CultureInfo.InvariantCulture))) : row.To ?? "")
+        new UpdateHead(BoardView.DisplayName(w, row.Kind, row.Name), system ? w.With(row.Packages == 1 ? "upd.n_packages_one" : "upd.n_packages", ("n", row.Packages.ToString(CultureInfo.InvariantCulture))) : row.To ?? "")
         {
             From = system ? null : row.From,
-            Where = row.Kind == UpdateStates.App ? w["upd.apps_place"] : row.Machine,
-            Symbol = BoardView.Symbol(row.Kind), Security = row.Security, Restart = row.Restart,
+            Where = row.Machine.Length > 0 ? row.Machine : w["upd.apps_place"],
+            Symbol = BoardView.Symbol(row.Kind), ImageHref = BoardView.Picture(row.Id), Security = row.Security, Restart = row.Restart,
             Percent = percent,
             RingState = row.Job?.Outcome switch { null => "", UpdateStates.Done => "ok", _ => "danger" },
             RingText = w["updring." + BoardRules.RingWord(row)],

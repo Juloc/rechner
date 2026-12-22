@@ -34,8 +34,8 @@ public sealed class BoardRulesTests
         Assert.Null(groups[0].Machine);
         Assert.Equal(["julos", "app:x"], groups[0].Rows.Select(r => r.Id));
         Assert.Equal("a box", groups[1].Machine);
-        Assert.Equal(["agent:a", "system:a"], groups[1].Rows.Select(r => r.Id));
-        var system = groups[1].Rows[1];
+        Assert.Equal(["system:a", "agent:a"], groups[1].Rows.Select(r => r.Id));
+        var system = groups[1].Rows[0];
         Assert.Equal((1, true, true, 2048L), (system.Packages, system.Security, system.Restart, system.SizeBytes));
         Assert.True(BoardRules.CanStart(system));
         Assert.Equal(["b box", "c box"], quiet.Select(q => q.Name));
@@ -53,6 +53,75 @@ public sealed class BoardRulesTests
         var (groups, quiet) = BoardRules.Group([Host("a")], [Lists("""{"packages":[],"listsAgeSeconds":999999,"listsCheckedAt":1767600000}""")], []);
         Assert.True(Assert.Single(quiet).ListsOld);
         Assert.Null(BoardRules.HeroOf(new UpdateBoard(new([], null), UpdateProblem.None, null, groups, quiet)));
+    }
+
+    [Fact]
+    public void Apps_and_JulOS_stand_first_on_the_one_machine_that_runs_docker_and_on_their_own_when_that_is_not_clear()
+    {
+        var packages = new HostUpdates("a", "a box", HostState.On, CopyKind.Btrfs, 1, 0, false, [new("tar", "1", "2", PackageKind.Normal, 2, "")]);
+        UpdateItem[] items = [Item("app:x", "app"), Item("agent:a", "agent", machine: "a"), Item("julos", "julos")];
+        var (groups, quiet) = BoardRules.Group([Host("a") with { Docker = true }, Host("b")], [packages], items);
+        var only = Assert.Single(groups);
+        Assert.Equal(("a box", true), (only.Machine, only.Docker));
+        Assert.Equal(["julos", "app:x", "system:a", "agent:a"], only.Rows.Select(r => r.Id));
+        Assert.Equal("b box", Assert.Single(quiet).Name);
+        foreach (var hosts in new[] { new[] { Host("a"), Host("b") }, [Host("a") with { Docker = true }, Host("b") with { Docker = true }] })
+        {
+            var (apart, _) = BoardRules.Group(hosts, [packages], items);
+            Assert.Null(apart[0].Machine);
+            Assert.Equal(["julos", "app:x"], apart[0].Rows.Select(r => r.Id));
+        }
+    }
+
+    [Theory]
+    [InlineData("julos", "julos")]
+    [InlineData("app:todo", "to-do")]
+    [InlineData("app:docker", "docker")]
+    [InlineData("app:docker-app", "docker")]
+    [InlineData("app:school-notes", "school")]
+    [InlineData("app:finance", "finance")]
+    [InlineData("app:Jularr", "jularr")]
+    [InlineData("app:mail", "mail")]
+    [InlineData("app:calendar", "calendar")]
+    [InlineData("app:nas", "nas")]
+    [InlineData("app:something", null)]
+    [InlineData("agent:heim", null)]
+    [InlineData("system:heim", null)]
+    public void The_picture_of_an_update_follows_its_id(string id, string? picture) => Assert.Equal(picture, BoardRules.PictureId(id));
+
+    [Theory]
+    [InlineData("Debian 13", "Debian")]
+    [InlineData("Debian GNU/Linux 13 (trixie)", "Debian")]
+    [InlineData("Microsoft Windows 11 Pro", "Windows")]
+    [InlineData("Windows 11", "Windows")]
+    [InlineData("13", "")]
+    [InlineData("", "")]
+    public void The_system_row_is_named_by_the_family_of_the_machine(string os, string name) => Assert.Equal(name, BoardRules.OsName(os));
+
+    [Fact]
+    public void Never_up_to_date_with_old_lists_no_answer_or_a_problem()
+    {
+        Assert.True(BoardRules.IsCurrent(new QuietMachine("a", HostProblem.None)));
+        Assert.False(BoardRules.IsCurrent(new QuietMachine("a", HostProblem.None, ListsOld: true)));
+        Assert.False(BoardRules.IsCurrent(new QuietMachine("a", HostProblem.None, Off: true)));
+        foreach (var problem in Enum.GetValues<HostProblem>().Where(p => p != HostProblem.None)) Assert.False(BoardRules.IsCurrent(new QuietMachine("a", problem)));
+    }
+
+    [Fact]
+    public void What_is_over_for_a_day_is_history_and_no_row_and_only_five_are_kept()
+    {
+        var now = new DateTimeOffset(2026, 1, 9, 10, 0, 0, TimeSpan.Zero);
+        static UpdateJob Ended(DateTimeOffset at) => new(Guid.NewGuid(), "x", [.. BoardRules.StepKeys.Select(k => new JobStep(k, "done", [], null, null, null, at, at))], "done", null, 1);
+        UpdateItem[] items = [Item("app:old", "app", "done"), Item("app:new", "app", "done"), Item("app:back", "app", "put_back", startable: false), Item("app:again", "app", "put_back"), Item("app:unknown", "app", "done")];
+        var jobs = new Dictionary<string, UpdateJob> { ["app:old"] = Ended(now.AddDays(-3)), ["app:new"] = Ended(now.AddHours(-1)), ["app:back"] = Ended(now.AddDays(-2)), ["app:again"] = Ended(now.AddDays(-2)) };
+        var (groups, _) = BoardRules.Group([Host("a")], [], items, jobs, now: now);
+        Assert.Equal(["app:new", "app:again", "app:unknown"], Assert.Single(groups).Rows.Select(r => r.Id));
+        SystemRun[] runs = [.. Enumerable.Range(1, 4).Select(i => new SystemRun(Guid.NewGuid(), "a", "", Guid.NewGuid(), now.AddDays(-i), now.AddDays(-i).AddHours(5), [], 0, 0, "done", "ok", false))];
+        var past = BoardRules.History(items, jobs, runs, [Host("a")]);
+        Assert.Equal(5, past.Count);
+        Assert.Equal(("app:new", false), (past[0].Id, past[0].PutBack));
+        Assert.Contains(past, p => p is { Id: "app:back", PutBack: true });
+        Assert.Contains(past, p => p is { Kind: "system", Name: "Debian" });
     }
 
     [Fact]
@@ -80,10 +149,10 @@ public sealed class BoardRulesTests
     {
         var clock = new Clock(new(2026, 1, 5, 10, 0, 0, TimeSpan.Zero));
         var fake = new FakeUpdates(clock);
-        var todo = (await fake.Start(null, "app:todo")).JobId!.Value;
+        var todo = (await fake.Start(null, "app:finance")).JobId!.Value;
         var notes = (await fake.Start(null, FakeUpdates.PutBackId)).JobId!.Value;
-        Assert.Equal("running", (await fake.Start(null, "app:todo")).Refusal);
-        Assert.Equal("not_yet", (await fake.Start(null, "julos")).Refusal);
+        Assert.Equal("running", (await fake.Start(null, "app:finance")).Refusal);
+        Assert.Equal("not_yet", (await fake.Start(null, "app:mail")).Refusal);
         Assert.Equal("not_found", (await fake.Start(null, "app:none")).Refusal);
         clock.Now = clock.Now.AddSeconds(9);
         var job = (await fake.Job(null, todo))!;
@@ -96,7 +165,7 @@ public sealed class BoardRulesTests
         Assert.Equal("put_back", back.Outcome);
         Assert.Equal(["done", "done", "done", "failed", "wait"], back.Steps.Select(s => s.State));
         var items = (await fake.List(null)).Items;
-        Assert.Equal("done", items.Single(i => i.Id == "app:todo").State);
+        Assert.Equal("done", items.Single(i => i.Id == "app:finance").State);
         Assert.Equal("put_back", items.Single(i => i.Id == FakeUpdates.PutBackId).State);
     }
 

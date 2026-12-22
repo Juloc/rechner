@@ -32,6 +32,8 @@ public sealed class ChosenHosts(IHubLink link, JulosHosts julos, FakeHosts fake,
 
     public async ValueTask<HostReading<HostSummary>> Hosts(string? person) => await Pick() is { } s ? await s.Hosts(person) : HostReading<HostSummary>.Failed(await None());
 
+    public async ValueTask<HostReading<HostSummary>> UpdateHosts(string? person) => await Pick() is { } s ? await s.UpdateHosts(person) : HostReading<HostSummary>.Failed(await None());
+
     public async ValueTask<PerformanceData?> Performance(string? person, string hostId) => await Pick() is { } s ? await s.Performance(person, hostId) : null;
 
     public async ValueTask<HostReading<ProcessInfo>> Processes(string? person, string hostId) => await Pick() is { } s ? await s.Processes(person, hostId) : HostReading<ProcessInfo>.Failed(await None());

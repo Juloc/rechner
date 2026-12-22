@@ -10,15 +10,17 @@ namespace Rechner.Updates;
 /// (search, kind), the steps while and after an install, and the button that leads to the question (<see cref="SystemInstallPage"/>).
 /// </summary>
 [Page("/updates/{id}", RechnerPermissions.Read)]
-public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, TimeProvider time) : Page
+public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchUpdates search, TimeProvider time, TextCatalog texts) : Page
 {
     private UpdateDetail _detail = null!;
+    private Words _words;
     private string _id = "", _search = "", _filter = "all";
     private bool _canUpdate;
 
     public override async ValueTask Load(PageContext c)
     {
         _canUpdate = c.Allows(RechnerPermissions.Update);
+        _words = new Words(texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage));
         _id = c.Route("id") ?? "";
         _search = (c.Query("q") ?? "").Trim();
         if (_search.Length > 100) _search = _search[..100];
@@ -31,6 +33,11 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, TimePro
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var id = c.Route("id") ?? "";
+        if (form.Get("search") == "1")
+        {
+            var looked = await c.Run(search, default);
+            return looked.Ok ? PageResult.Redirect("/updates/" + id, "upd.searched") : UpdatesPage.Answer(looked.Error!);
+        }
         if (id.StartsWith("system:", StringComparison.Ordinal))
             return c.Allows(RechnerPermissions.Update) ? PageResult.Redirect(SystemInstallPage.Address(id)) : PageResult.Fail(Error.Forbidden());
         var one = await c.Run(start, id);
@@ -46,17 +53,53 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, TimePro
             page.Add(_detail.Problem != HostProblem.None ? ProblemView.For(_detail.Problem, false) : BoardView.SourceNotice(_detail.Source));
             return;
         }
+        // no page head: the head card says it; the way back stands above it
+        page.Add(new BackLink("/updates", "upd.back"));
         if (Form.Problem is { } problem) page.Add(Notice.Danger(new ProblemText(problem)));
         if (row.Kind == BoardRow.System) { SystemPackages(page, row); return; }
-        page.TitleOf(row.Name);
+        page.TitleOf(row.Kind == UpdateStates.Agent ? _words["upd.agent"] : row.Name).HeadUnseen();
         var head = new HeadCard(row);
         var running = row.State == UpdateStates.Running;
         page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);
         page.Add(new Card("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow())));
-        if (row.Kind is UpdateStates.Agent or UpdateStates.App) page.Add(new Card("upd.safety", new SafetyNet(row)));
-        if (!_canUpdate || !BoardRules.CanTry(row)) return;
-        page.Add(new Form("/updates/" + row.Id) { Id = "upd-go", Layout = "" });
-        page.Add(new ActionBar(null, null, new Button(row.State == UpdateStates.Ready ? "updaterow.go" : "upd.again", ButtonKind.Primary) { FormId = "upd-go", IconName = "upload" }) { Pill = true });
+        About(page, row, row.Notes);
+        // no button yet: one quiet line where the button would be
+        if (row is { State: UpdateStates.Ready, Startable: false }) page.Add(new Muted(new Say("err.upd.not_yet")));
+        if (!_canUpdate) return;
+        var actions = new List<IComponent>();
+        if (BoardRules.CanTry(row))
+        {
+            page.Add(new Form("/updates/" + row.Id) { Id = "upd-go", Layout = "" });
+            actions.Add(row.State == UpdateStates.Ready
+                ? new Button("upd.button_one", ButtonKind.Primary) { FormId = "upd-go", IconName = "upload", Words = [("name", BoardView.DisplayName(_words, row.Kind, row.Name))] }
+                : new Button("upd.again", ButtonKind.Primary) { FormId = "upd-go", IconName = "upload" });
+        }
+        Actions(page, row, actions);
+    }
+
+    // "what is new" beside the safety net on a wide screen, under each other on a phone; what nobody says is left out
+    private static void About(PageBody page, BoardRow row, IReadOnlyList<string>? notes)
+    {
+        var safety = new Card("upd.safety", new SafetyNet(row));
+        if (notes is not { Count: > 0 }) page.Add(safety);
+        else page.Add(new PanelRow((1, new Card("upd.news", new News(notes))), (1, safety)));
+    }
+
+    private void Actions(PageBody page, BoardRow row, List<IComponent> actions)
+    {
+        page.Add(new Form("/updates/" + row.Id, new HiddenField("search", "1")) { Id = "upd-search", Layout = "" });
+        actions.Add(UpdatesPage.SearchButton("upd-search"));
+        page.Add(new ActionBar(null, null, [.. actions]) { Pill = true });
+    }
+
+    private sealed class News(IReadOnlyList<string> lines) : IComponent
+    {
+        public void Write(ref Html h)
+        {
+            h.Open(Tag.Ul);
+            foreach (var line in lines) { h.Open(Tag.Li); h.Text(line); h.Close(Tag.Li); }
+            h.Close(Tag.Ul);
+        }
     }
 
     // what is kept before the update and what happens when it goes wrong; only what is true of each kind
@@ -71,7 +114,11 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, TimePro
                 UpdateStates.Agent => (new Say("upd.safe_agent_before"), new Say("upd.safe_agent_wrong")),
                 _ => (new Say("upd.safe_sys_before"), new Say("upd.safe_sys_wrong")),
             };
-            new Facts(("upd.safe_before", before), ("upd.safe_wrong", wrong)).Write(ref h);
+            var facts = new List<(string, IComponent)> { ("upd.safe_before", before), ("upd.safe_wrong", wrong) };
+            // size and time only when a source says them
+            if (row.SizeBytes is > 0 and var size) facts.Add(("upd.safe_size", new Markup((ref Html h) => h.Bytes(size))));
+            if (BoardRules.About(new Words(h.Texts), row.Seconds) is { } about) facts.Add(("upd.safe_time", new Text(about)));
+            new Facts([.. facts]).Write(ref h);
         }
     }
 
@@ -127,7 +174,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, TimePro
     private void SystemPackages(PageBody page, BoardRow row)
     {
         var host = _detail.Host!;
-        page.Title("upd.system");
+        page.TitleOf(BoardView.DisplayName(_words, row.Kind, row.Name)).HeadUnseen();
         var running = row.State == UpdateStates.Running;
         var head = new HeadCard(row);
         page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);
@@ -135,14 +182,32 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, TimePro
         if (_detail.Problem != HostProblem.None) { page.Add(ProblemView.For(_detail.Problem, true)); return; }
         if (host.Broken && !running) page.Add(Notice.Warn("err.sys.broken"));
         page.Add(new Lists(host, _detail.RefreshDenied));
-        page.Add(new Card("upd.safety", new SafetyNet(row)));
+        About(page, row, Notes(_words, host, row));
         page.Add(new Table<PackageUpdate>(host.Packages, Columns, host.Broken ? "upd.sys_broken" : host.ListsOld ? "upd.none_old" : "upd.none")
         {
             LabelKey = "upd.system", Explorer = true, Head = Bar(),
             Foot = new Say("upd.shown", ("n", host.Packages.Count.ToString(CultureInfo.InvariantCulture)), ("all", _detail.Counts!.All.ToString(CultureInfo.InvariantCulture))),
         });
-        if (_canUpdate && BoardRules.CanTry(row))
-            page.Add(new ActionBar(null, null, new LinkButton(SystemInstallPage.Address(row.Id), row.State == UpdateStates.Failed ? "upd.again" : "upd.sys_go", ButtonKind.Primary) { IconName = "upload" }) { Pill = true });
+        if (!_canUpdate) return;
+        var actions = new List<IComponent>();
+        if (BoardRules.CanTry(row))
+        {
+            var go = row.State == UpdateStates.Failed ? "upd.again" : "upd.button_one";
+            actions.Add(new LinkButton(SystemInstallPage.Address(row.Id), go, ButtonKind.Primary) { IconName = "upload", Words = [("name", BoardView.DisplayName(_words, row.Kind, row.Name))] });
+        }
+        Actions(page, row, actions);
+    }
+
+    // what the package list itself says: the first names, how many close a security hole, a new kernel
+    private static List<string>? Notes(Words w, HostUpdates host, BoardRow row)
+    {
+        if (host.Packages.Count == 0) return null;
+        var names = string.Join(", ", host.Packages.Take(3).Select(p => p.Name));
+        var more = host.Packages.Count - 3;
+        var lines = new List<string> { more > 0 ? w.With("upd.news_more", ("names", names), ("n", more.ToString(CultureInfo.InvariantCulture))) : names };
+        if (host.Security > 0) lines.Add(w.With(host.Security == 1 ? "upd.why_security_one" : "upd.why_security", ("n", host.Security.ToString(CultureInfo.InvariantCulture))));
+        if (row.Restart) lines.Add(w["upd.news_kernel"]);
+        return lines;
     }
 }
 

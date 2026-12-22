@@ -24,6 +24,10 @@ public static class SystemUpdates
         (await sql.QueryAsync($"select distinct on (host_id) {Columns} from system_updates where host_id = any($1) order by host_id, started_at desc", Map, ct, (object)hosts))
             .ToDictionary(r => r.HostId, StringComparer.Ordinal);
 
+    /// <summary>The installs of these machines that worked, newest first.</summary>
+    public static async ValueTask<IReadOnlyList<SystemRun>> Done(ISqlRead sql, string[] hosts, int max, CancellationToken ct) =>
+        await sql.QueryAsync($"select {Columns} from system_updates where host_id = any($1) and state = 'done' and ended_at is not null order by ended_at desc limit $2", Map, ct, hosts, max);
+
     public static async ValueTask<IReadOnlyList<SystemRun>> OpenRuns(ISqlRead sql, CancellationToken ct) =>
         await sql.QueryAsync($"select {Columns} from system_updates where state = 'running' order by started_at", Map, ct);
 

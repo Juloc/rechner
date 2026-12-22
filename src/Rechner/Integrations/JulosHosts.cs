@@ -286,7 +286,10 @@ internal sealed class JulosReader : IDisposable
     }
 
     private static HostSummary Down(AgentMap.DoorHost h, HostProblem problem) =>
-        new(h.Id, h.Name, HostState.Down, h.Os ?? "", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, false, [], [], problem);
+        new(h.Id, h.Name, HostState.Down, h.Os ?? "", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, false, [], [], problem, RunsDocker(h));
+
+    /// <summary>Whether the agent of a machine says it has docker (its hello word <c>docker</c>, which the hosts door passes on as a capability).</summary>
+    private static bool RunsDocker(AgentMap.DoorHost h) => h.Agent?.Caps.Contains("docker") == true;
 
     private HostSummary Summary(AgentMap.DoorHost h, AgentSys s, int updates, int security, bool reboot)
     {
@@ -297,7 +300,7 @@ internal sealed class JulosReader : IDisposable
         var warn = cpu >= 90 || s.MemUsedPercent >= 90 || root is { Percent: >= 95 };
         return new(h.Id, h.Name, warn ? HostState.Warn : HostState.On, s.Os.Length > 0 ? s.Os : h.Os ?? "", s.Kernel, s.Cpus, Math.Round(memGb, 1), Math.Round((s.MemTotal - s.MemAvailable) / Gb, 1),
             root is null ? 0 : Math.Round(root.TotalBytes / Gb, 0), root is null ? 0 : Math.Round(root.FreeBytes / Gb, 0), (int)(s.UptimeSeconds / 86400), cpu, updates, security, reboot || s.RebootRequired || s.NewKernel is { Length: > 0 },
-            Series(h.Id, "cpu"), Series(h.Id, "mem"));
+            Series(h.Id, "cpu"), Series(h.Id, "mem"), Docker: RunsDocker(h));
     }
 
     private HostSummary WithUpdates(HostSummary summary, string id)

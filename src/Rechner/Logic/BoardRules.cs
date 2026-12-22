@@ -44,7 +44,59 @@ public static class BoardRules
 
     public static BoardRow Row(UpdateItem i, UpdateJob? job = null) =>
         // the door's restart is the thing updated restarting; the tag stands only where the machine or JulOS itself restarts
-        new(i.Id, i.Kind, i.Name, i.Machine, i.From, i.To, i.SizeBytes, i.Security, i.Restart && i.Kind == UpdateStates.Julos, i.State, i.Startable, 0, job);
+        new(i.Id, i.Kind, i.Name, i.Machine, i.From, i.To, i.SizeBytes, i.Security, i.Restart && i.Kind == UpdateStates.Julos, i.State, i.Startable, 0, job, Notes: i.Notes, Seconds: i.Seconds);
+
+    // the family's pictures the base embeds for this app (Directory.Build.props, BaseAppIcon)
+    private static readonly HashSet<string> Pictures =
+    [
+        "ai", "caddy", "calendar", "cookbook", "docker", "files", "finance", "health", "home", "hosts", "icon-studio", "jularr", "julos", "kata", "life", "mail", "meter", "nas", "pages", "paper", "photos", "piano", "products", "purchases",
+        "receipts", "remote", "renovate", "salary", "school", "to-do",
+    ];
+
+    /// <summary>The family picture of an update by its id (<c>julos</c>, <c>app:&lt;name&gt;</c>); null for anything else and for an app without one (the grid symbol stands then).</summary>
+    public static string? PictureId(string itemId)
+    {
+        if (itemId == UpdateStates.Julos) return "julos";
+        if (!itemId.StartsWith("app:", StringComparison.Ordinal)) return null;
+        var name = itemId[4..].ToLowerInvariant() switch { "todo" => "to-do", "school-notes" => "school", "docker-app" => "docker", "rechner" => "hosts", var other => other };
+        return Pictures.Contains(name) ? name : null;
+    }
+
+    /// <summary>The family of a system from what a machine says about itself ("Debian GNU/Linux 13" -> "Debian", "Microsoft Windows 11" -> "Windows"); empty when it says none.</summary>
+    public static string OsName(string? os)
+    {
+        var word = (os ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(w => !w.Equals("Microsoft", StringComparison.OrdinalIgnoreCase)) ?? "";
+        return word.Length > 1 && word.All(char.IsLetter) ? word : "";
+    }
+
+    /// <summary>The machine the apps and JulOS run on: the one machine of the list that says it runs docker; null when none or several do.</summary>
+    public static HostSummary? DockerMachine(IReadOnlyList<HostSummary> hosts) => hosts.Where(h => h.Docker).Take(2).ToList() is [var one] ? one : null;
+
+    /// <summary>Whether a machine may be called up to date: it answered, it is on, and its package lists are not old.</summary>
+    public static bool IsCurrent(QuietMachine q) => q.Problem == HostProblem.None && !q.Off && !q.ListsOld;
+
+    private static DateTimeOffset? EndedAt(UpdateJob? job) => job?.Steps.Max(s => s.EndedAt);
+
+    /// <summary>
+    /// Whether a finished item of the door is history and no row any more: it ended more than a day ago; a done one in any case, a put back one only when it cannot be tried again.
+    /// </summary>
+    public static bool IsPast(UpdateItem i, UpdateJob? job, DateTimeOffset now) =>
+        (i.State == UpdateStates.Done || i.State == UpdateStates.PutBack && !i.Startable) && EndedAt(job) is { } ended && now - ended > ShowRunFor;
+
+    public const int MaxHistory = 5;
+
+    /// <summary>What was updated lately, newest first: the done and put back items of the door (with the time their job ended) and the installs of system packages that worked. An entry without a time is not listed.</summary>
+    public static IReadOnlyList<PastUpdate> History(IReadOnlyList<UpdateItem> items, IReadOnlyDictionary<string, UpdateJob> jobs, IReadOnlyList<SystemRun> runs, IReadOnlyList<HostSummary> hosts)
+    {
+        var past = new List<PastUpdate>();
+        foreach (var i in items)
+            if (i.State is UpdateStates.Done or UpdateStates.PutBack && EndedAt(jobs.GetValueOrDefault(i.Id)) is { } at)
+                past.Add(new PastUpdate(i.Id, i.Kind, i.Name, i.To, at, i.State == UpdateStates.PutBack));
+        foreach (var r in runs)
+            if (r is { State: RunStates.Done, EndedAt: { } ended } && hosts.FirstOrDefault(h => h.Id == r.HostId) is { } host)
+                past.Add(new PastUpdate(SystemId(r.HostId), BoardRow.System, OsName(host.Os), null, ended, false));
+        return [.. past.OrderByDescending(p => p.At).Take(MaxHistory)];
+    }
 
     /// <summary>How long after its end an install is still shown with its steps.</summary>
     public static readonly TimeSpan ShowRunFor = TimeSpan.FromHours(24);
@@ -53,7 +105,7 @@ public static class BoardRules
     /// The system packages of a machine, with its newest install when that runs or ended within a day. Running while it runs; failed while it did not work or packages are half set up; done when it worked and nothing waits; else ready
     /// (with a button when <see cref="SystemRunRules.Why"/> allows it).
     /// </summary>
-    public static BoardRow SystemRow(HostUpdates h, SystemRun? run = null, DateTimeOffset now = default)
+    public static BoardRow SystemRow(HostUpdates h, SystemRun? run = null, DateTimeOffset now = default, string os = "")
     {
         if (run is { EndedAt: { } ended } && now - ended > ShowRunFor) run = null;
         var broken = h.Broken && run?.State != RunStates.Running;
@@ -67,7 +119,7 @@ public static class BoardRules
             _ => UpdateStates.Ready,
         };
         var running = state == UpdateStates.Running;
-        return new(SystemId(h.HostId), BoardRow.System, "", h.Name, null, null, h.Packages.Sum(p => (long)p.SizeKb) is var kb and > 0 ? kb * 1024 : null, h.Security > 0 || (running || state == UpdateStates.Done) && run!.Packages.Any(p => p.Security), run is null ? h.Kernel : run.Restart, state,
+        return new(SystemId(h.HostId), BoardRow.System, OsName(os), h.Name, null, null, h.Packages.Sum(p => (long)p.SizeKb) is var kb and > 0 ? kb * 1024 : null, h.Security > 0 || (running || state == UpdateStates.Done) && run!.Packages.Any(p => p.Security), run is null ? h.Kernel : run.Restart, state,
             !running && SystemRunRules.Why(h) is null, running || state == UpdateStates.Done ? run!.Total : h.Packages.Count, run is null ? null : JobOf(run, now), broken);
     }
 
@@ -97,36 +149,40 @@ public static class BoardRules
     }
 
     /// <summary>
-    /// The apps and JulOS (which the door names with the machine "JulOS" and no machine id) as one group, then one group per machine with its agents and its system packages; a machine with nothing is quiet. An agent of a machine that is not in the
-    /// list of machines (another person's, which the owner of the centre sees) has a group under the name the door gives.
+    /// One group per machine, in this order: JulOS and the apps (on the one machine that runs docker; a group of their own when there is none or several), its system packages, its agent. A machine with nothing is quiet. An agent of a machine that is not in
+    /// the list of machines (another person's, which the owner of the centre sees) has a group under the name the door gives. Finished items that are history (<see cref="IsPast"/>) are left out.
     /// </summary>
     public static (IReadOnlyList<BoardGroup> Groups, IReadOnlyList<QuietMachine> Quiet) Group(
         IReadOnlyList<HostSummary> hosts, IReadOnlyList<HostUpdates> packages, IReadOnlyList<UpdateItem> items, IReadOnlyDictionary<string, UpdateJob>? jobs = null,
         IReadOnlyDictionary<string, SystemRun>? runs = null, IReadOnlySet<string>? denied = null, DateTimeOffset now = default)
     {
-        BoardRow Of(UpdateItem i) => Row(i, jobs is not null && jobs.TryGetValue(i.Id, out var j) ? j : null);
+        UpdateJob? JobOfItem(UpdateItem i) => jobs?.GetValueOrDefault(i.Id);
+        BoardRow Of(UpdateItem i) => Row(i, JobOfItem(i));
+        var open = items.Where(i => !IsPast(i, JobOfItem(i), now)).ToList();
         var groups = new List<BoardGroup>();
         var quiet = new List<QuietMachine>();
-        var apps = items.Where(i => i.Kind != UpdateStates.Agent).Select(Of).ToList();
-        if (apps.Count > 0) groups.Add(new BoardGroup(null, null, apps));
+        var apps = open.Where(i => i.Kind != UpdateStates.Agent).OrderBy(i => i.Kind == UpdateStates.Julos ? 0 : 1).Select(Of).ToList();
+        var docker = DockerMachine(hosts);
+        if (apps.Count > 0 && docker is null) groups.Add(new BoardGroup(null, null, apps));
         var placed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var h in hosts)
         {
-            var rows = items.Where(i => i.Kind == UpdateStates.Agent && i.MachineId == h.Id).Select(Of).ToList();
-            foreach (var r in rows) placed.Add(r.Id);
+            var rows = new List<BoardRow>();
+            if (docker is not null && h.Id == docker.Id) rows.AddRange(apps);
             var p = packages.FirstOrDefault(x => x.HostId == h.Id);
             var run = runs?.GetValueOrDefault(h.Id);
             // a running or failed install, and half set up packages, keep their row whatever else the machine answers
-            var packaged = SystemRow(p ?? new HostUpdates(h.Id, h.Name, h.State, CopyKind.Unknown, 0, 0, false, []), run, now);
+            var packaged = SystemRow(p ?? new HostUpdates(h.Id, h.Name, h.State, CopyKind.Unknown, 0, 0, false, []), run, now, h.Os);
             if (p is { Problem: HostProblem.None, Packages.Count: > 0 } || packaged.State is UpdateStates.Running or UpdateStates.Failed) rows.Add(packaged);
+            foreach (var r in open.Where(i => i.Kind == UpdateStates.Agent && i.MachineId == h.Id).Select(Of)) { rows.Add(r); placed.Add(r.Id); }
             var refused = denied?.Contains(h.Id) == true;
             var problem = p?.Problem ?? HostProblem.None;
             var old = p is { ListsOld: true, Problem: HostProblem.None };
-            if (rows.Count > 0) groups.Add(new BoardGroup(h.Name, h.Os, rows, p?.ListsCheckedAt, refused));
-            // a machine that could not be asked says so, also when its agents have a row
-            if (rows.Count == 0 || problem != HostProblem.None || old) quiet.Add(new QuietMachine(h.Name, problem, h.State == HostState.Down, p?.ListsCheckedAt, old, refused && rows.Count == 0));
+            if (rows.Count > 0) groups.Add(new BoardGroup(h.Name, h.Os, rows, p?.ListsCheckedAt, refused, h.Docker));
+            // a machine that could not be asked says so, also when its agent or the apps have a row
+            if (rows.Count == 0 || problem != HostProblem.None || old) quiet.Add(new QuietMachine(h.Name, problem, h.State == HostState.Down, p?.ListsCheckedAt, old, refused && rows.Count == 0, h.Os, h.Docker));
         }
-        foreach (var other in items.Where(i => i.Kind == UpdateStates.Agent && !placed.Contains(i.Id)).GroupBy(i => i.Machine))
+        foreach (var other in open.Where(i => i.Kind == UpdateStates.Agent && !placed.Contains(i.Id)).GroupBy(i => i.Machine))
             groups.Add(new BoardGroup(other.Key, null, [.. other.Select(Of)]));
         return (groups, quiet);
     }
@@ -215,6 +271,7 @@ public static class BoardRules
                 : s.Lines.Select(l => new TimelineLine(w.Or("updline." + l.Key, l.Text), l.State is UpdateStates.Done or UpdateStates.Failed ? l.State : UpdateStates.Wait)).ToArray();
             var seconds = s?.StartedAt is { } from ? (int)Math.Clamp(((s.EndedAt ?? now) - from).TotalSeconds, 0, 86_400) : 0;
             TimelineMeter? meter = s is { Done: { } done, Total: > 0 } ? new TimelineMeter(done, s.Total.Value, Unit(w, s.Unit))
+                : job is null && i == 1 && row.SizeBytes is > 0 and var bytes ? Waiting(w, bytes)
                 : s is null && row.Kind == BoardRow.System && i == 2 && row.Packages > 0 ? new TimelineMeter(0, row.Packages, Unit(w, "packages")) : null;
             steps.Add(new TimelineStep(key, s?.State ?? UpdateStates.Wait, what, lines, seconds, meter));
         }
@@ -222,9 +279,32 @@ public static class BoardRules
         return new StepTimelineView(state, steps, Result(w, row, job, state));
     }
 
+    // the download before it starts: nothing of its size yet
+    private static TimelineMeter Waiting(Words w, long bytes)
+    {
+        var (size, unit) = bytes >= 1_000_000 ? (bytes / 1_000_000, "mb_wait") : (Math.Max(1, bytes / 1000), "kb_wait");
+        return new TimelineMeter(0, size, Unit(w, unit));
+    }
+
+    /// <summary>"about 2 minutes", only when the door says how long an update takes.</summary>
+    public static string? About(Words w, int? seconds)
+    {
+        if (seconds is not > 0 and var s) return null;
+        var minutes = Math.Max(1, (int)Math.Round(seconds.Value / 60.0, MidpointRounding.AwayFromZero));
+        return minutes == 1 ? w["upd.about_minute"] : w.With("upd.about_minutes", ("n", minutes.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+    }
+
+    private static string Ready(Words w, BoardRow row)
+    {
+        var parts = w["updres.ready"];
+        if (About(w, row.Seconds) is { } about) parts += " \u00b7 " + about;
+        if (row is { Kind: UpdateStates.App, Startable: true }) parts += ", " + w["updres.back"];
+        return parts;
+    }
+
     private static string Result(Words w, BoardRow row, UpdateJob? job, string state) => state switch
     {
-        "ready" => w[!row.Startable ? "upd.no_button" : row.Kind == UpdateStates.App ? "updres.ready_back" : "updres.ready"],
+        "ready" => Ready(w, row),
         "done" => row.Kind == BoardRow.System ? SystemDone(w, row.Restart, job?.Held ?? 0) : w.With("updres.done", ("to", row.To ?? "")),
         "failed" => w.With(job!.Outcome == UpdateStates.PutBack ? "upd.put_back" : job.Outcome == RunStates.Unknown ? "upd.unknown" : "upd.failed", ("reason", Code(w, job.Code))),
         _ => job is null ? w["updres.unseen"] : w.With("updres.running", ("n", (ProgressOf(job).Step + 1).ToString(System.Globalization.CultureInfo.InvariantCulture))),

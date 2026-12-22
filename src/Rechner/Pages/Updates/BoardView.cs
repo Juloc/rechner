@@ -1,12 +1,13 @@
 using System.Globalization;
 using Base.Ui;
+using Base.Web;
 using Rechner.Hosts;
 
 namespace Rechner.Updates;
 
 /// <summary>
-/// The content of the updates page that changes while something runs: the head, a notice when apps and agents cannot be read, one list per machine (the apps and JulOS first), and the machines with nothing as quiet lines.
-/// The words are made while it is written, in the person's language. Built from the base's parts only.
+/// The content of the updates page that changes while something runs: the head, a notice when apps and agents cannot be read, one list per machine (JulOS and the apps on the machine that runs them, its system packages, its agent), a card per machine that is up to date,
+/// the line about the safety net and what was updated lately. The words are made while it is written, in the person's language. Built from the base's parts only.
 /// </summary>
 public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
 {
@@ -26,19 +27,33 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
             foreach (var r in group.Rows) rows.Add(Row(w, r));
             new UpdateList(rows)
             {
-                Title = group.Machine ?? w["upd.apps"], Subtitle = group.Machine is null ? w["upd.apps_sub"] : Subtitle(ref h, w, group), Symbol = group.Machine is null ? "grid" : "monitor",
+                Title = group.Machine ?? w["upd.apps"], Subtitle = group.Machine is null ? w["upd.apps_sub"] : Subtitle(w, group.Os, group.Docker, group.RefreshDenied), Symbol = group.Machine is null ? "grid" : "monitor",
             }.Write(ref h);
         }
         WriteQuiet(ref h, w);
+        if (board.Groups.Count > 0) new UpdateNote(w["upd.note"]).Write(ref h);
+        WriteHistory(ref h, w);
         if (board.Rows.Any(r => r.State == UpdateStates.Running)) new NoScriptRefresh(5).Write(ref h);
         h.Close(Tag.Div);
     }
 
-    // the system of a machine, the age of its package lists and, beside it, that it does not let Rechner refresh them
-    private static string? Subtitle(ref Html h, Words w, BoardGroup group)
+    // the system of a machine ("Debian 13 · Docker"), and that it does not let Rechner refresh its lists
+    private static string? Subtitle(Words w, string? os, bool docker, bool refreshDenied)
     {
-        var text = group.ListsCheckedAt is { } read ? group.Os + " \u00b7 " + w.With("upd.lists_checked", ("time", h.StampText(read))) : group.Os;
-        return group.RefreshDenied ? text + " \u00b7 " + w["upd.refresh_denied"] : text;
+        var parts = new List<string>();
+        if (os is { Length: > 0 }) parts.Add(os);
+        if (docker) parts.Add(w["upd.docker"]);
+        if (refreshDenied) parts.Add(w["upd.refresh_denied"]);
+        return parts.Count > 0 ? string.Join(" \u00b7 ", parts) : null;
+    }
+
+    private void WriteHistory(ref Html h, Words w)
+    {
+        if (board.History is not { Count: > 0 } past) return;
+        var rows = new List<UpdatePast>(past.Count);
+        foreach (var p in past)
+            rows.Add(new UpdatePast(DisplayName(w, p.Kind, p.Name), p.Version, h.StampText(p.At), p.PutBack) { ImageHref = Picture(p.Id), Symbol = Symbol(p.Kind) });
+        new UpdateHistory(rows).Write(ref h);
     }
 
     public static Notice SourceNotice(UpdateProblem problem) => problem == UpdateProblem.NoRight
@@ -54,15 +69,28 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         if (board.CheckedAt is { } at) why.Add(w.With("upd.why_checked", ("time", h.StampText(at))));
         new UpdateHero(hero.State, hero.Count)
         {
+            ImageHref = AppPictures.Href("hosts"),
             Why = why.Count > 0 ? string.Join(" \u00b7 ", why) : null,
             Percent = hero.Percent,
             Now = hero.Running is { } r ? Name(w, r) + ": " + BoardRules.Now(w, r) : null,
         }.Write(ref h);
     }
 
-    private static string Name(Words w, BoardRow r) => r.Kind == BoardRow.System ? w["upd.system"] : r.Name;
+    /// <summary>The name a row shows: the system packages by their system ("Debian-System"), the agent by the app's own words, everything else by its name.</summary>
+    public static string DisplayName(Words w, string kind, string name) => kind switch
+    {
+        BoardRow.System => name.Length > 0 ? w.With("upd.system_of", ("os", name)) : w["upd.system"],
+        UpdateStates.Agent => w["upd.agent"],
+        _ => name,
+    };
 
-    public static string Symbol(string kind) => kind switch { UpdateStates.App => "grid", UpdateStates.Julos => "monitor", UpdateStates.Agent => "plug", _ => "download" };
+    // a system row's name is the system's family (BoardRules.OsName)
+    private static string Name(Words w, BoardRow r) => DisplayName(w, r.Kind, r.Name);
+
+    public static string Symbol(string kind) => kind switch { BoardRow.System => "monitor", UpdateStates.Julos => "monitor", UpdateStates.Agent => "cpu", _ => "grid" };
+
+    /// <summary>The family picture of an update, when the base embeds one for it.</summary>
+    public static string? Picture(string id) => BoardRules.PictureId(id) is { } picture ? AppPictures.Href(picture) : null;
 
     private UpdateRow Row(Words w, BoardRow r)
     {
@@ -75,13 +103,12 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
             _ => UpdateRowState.Ready,
         };
         var to = r.Kind == BoardRow.System ? w.With(r.Packages == 1 ? "upd.n_packages_one" : "upd.n_packages", ("n", N(r.Packages))) : r.To;
-        if (r.Kind != BoardRow.System && r.State == UpdateStates.Ready && !r.Startable) to += " \u00b7 " + w["upd.no_button"];
         if (r.State == UpdateStates.Running && r.Job is null) to += " \u00b7 " + w["upd.running"];
         var progress = r.Job is { } job ? BoardRules.ProgressOf(job) : default;
         var button = canUpdate && BoardRules.CanStart(r);
         return new UpdateRow(Name(w, r), DetailHref(r.Id))
         {
-            Id = r.Id, State = state, From = r.From, To = to, SizeBytes = r.SizeBytes, Symbol = Symbol(r.Kind), Security = r.Security && state != UpdateRowState.Done, Restart = r.Restart,
+            Id = r.Id, State = state, From = r.From, To = to, SizeBytes = r.SizeBytes, Symbol = Symbol(r.Kind), ImageHref = Picture(r.Id), Security = r.Security && state != UpdateRowState.Done, Restart = r.Restart,
             Step = progress.Step, StepPercent = progress.StepPercent, Percent = progress.Percent,
             Now = state is UpdateRowState.Running or UpdateRowState.Failed ? BoardRules.Now(w, r) : null,
             Note = state == UpdateRowState.Done ? w.With("upd.runs", ("to", r.To ?? "")) : null,
@@ -92,17 +119,14 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
 
     private void WriteQuiet(ref Html h, Words w)
     {
-        foreach (var q in board.Quiet.Where(q => q.RefreshDenied))
-        {
-            h.Open(Tag.P); h.Class("muted"u8); h.Text(q.Name + " \u00b7 " + w["upd.refresh_denied"]); h.Close(Tag.P);
-        }
-        // a machine with old package lists is never called up to date
-        var fine = new List<string>();
-        foreach (var q in board.Quiet.Where(q => q.Problem == HostProblem.None && !q.Off && !q.ListsOld))
-            fine.Add(q.ListsCheckedAt is { } at ? q.Name + " (" + w.With("upd.lists_checked", ("time", h.StampText(at))) + ")" : q.Name);
-        if (fine.Count > 0) { h.Open(Tag.P); h.Class("muted"u8); h.Text(w.With("upd.up_to_date", ("names", string.Join(", ", fine)))); h.Close(Tag.P); }
+        // up to date: it answered, it is on and its lists are not old (a machine with old lists is never called so)
+        foreach (var q in board.Quiet.Where(BoardRules.IsCurrent))
+            new UpdateList([]) { Title = q.Name, Subtitle = Subtitle(w, q.Os, q.Docker, q.RefreshDenied), Symbol = "monitor", Current = true }.Write(ref h);
         foreach (var q in board.Quiet.Where(q => q.ListsOld && !q.Off))
+        {
             Notice.Warn(new Text(q.Name + " \u00b7 " + OldLists(ref h, w, q.ListsCheckedAt))).Write(ref h);
+            if (q.RefreshDenied) { h.Open(Tag.P); h.Class("muted"u8); h.Text(q.Name + " \u00b7 " + w["upd.refresh_denied"]); h.Close(Tag.P); }
+        }
         foreach (var q in board.Quiet.Where(q => q.Problem != HostProblem.None || q.Off))
         {
             h.Open(Tag.P); h.Class("muted"u8);

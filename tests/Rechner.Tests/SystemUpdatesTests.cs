@@ -434,6 +434,19 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Check_for_updates_reads_the_lists_again_however_fresh_and_needs_the_permission()
+    {
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson.Replace("\"count\":3", "\"count\":3,\"listsAgeSeconds\":60"));
+        var answer = await Post("/updates", _token, await FormToken(), ("search", "1"));
+        Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
+        Assert.Contains(FakeJulos.Heim, _julos.Orders.Where(o => o.Path == Refresh).Select(o => o.Host));
+        var asked = Ordered(Refresh);
+        var viewer = await _kit.AddPersonAsync("Viewer", "viewer");
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post("/updates", viewer.Token, await FormToken(viewer.Token), ("search", "1"))).StatusCode);
+        Assert.Equal(asked, Ordered(Refresh));
+    }
+
+    [Fact]
     public async Task The_refresher_leaves_a_machine_alone_while_an_install_runs()
     {
         await Confirm();

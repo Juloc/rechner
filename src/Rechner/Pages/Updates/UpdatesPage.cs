@@ -10,7 +10,7 @@ namespace Rechner.Updates;
 /// While something runs the list reads itself again (the region, and without script a refresh).
 /// </summary>
 [Page("/updates", RechnerPermissions.Read)]
-public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAllUpdates all) : Page
+public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAllUpdates all, SearchUpdates search) : Page
 {
     private UpdateBoard _board = null!;
     private bool _canUpdate;
@@ -25,6 +25,11 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
+        if (form.Get("search") == "1")
+        {
+            var looked = await c.Run(search, default);
+            return looked.Ok ? PageResult.Redirect("/updates", "upd.searched") : Answer(looked.Error!);
+        }
         if (form.Get("all") == "1")
         {
             var every = await c.Run(all, default);
@@ -46,17 +51,28 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
 
     public override void Define(PageBody page)
     {
-        page.Title("upd.title").Sub("upd.sub");
+        // no page head: the head card says it all (the title stays for a screen reader)
+        page.Title("upd.title").HeadUnseen();
         if (Form.Problem is { } problem) page.Add(Notice.Danger(new ProblemText(problem)));
         if (_board.Machines.Failed) { page.Add(ProblemView.For(_board.Machines.Problem, false)); return; }
         var running = _board.Rows.Any(r => r.State == UpdateStates.Running);
         page.Add(new LiveRegion(UpdatesTicker.Region, "/updates/live", running ? UpdatesTicker.Stream : null, new BoardView(_board, _canUpdate)));
         // "Update all" leaves the system packages out: they are installed per machine, after their own question
         var startable = _board.Rows.Count(r => r.Kind != BoardRow.System && BoardRules.CanStart(r));
-        if (!_canUpdate || startable == 0) return;
-        page.Add(new Form("/updates", new Markup(static (ref Html h) => { h.Open(Tag.Input); h.Set(Attr.Type, "hidden"); h.Set(Attr.NameOf, "all"); h.Set(Attr.Value, "1"); })) { Id = "upd-all", Layout = "" });
-        page.Add(new ActionBar(null, null, new Button("upd.all", ButtonKind.Primary) { FormId = "upd-all", IconName = "upload", Words = [("n", startable.ToString(CultureInfo.InvariantCulture))] }) { Pill = true });
+        if (!_canUpdate) return;
+        var actions = new List<IComponent>();
+        if (startable > 0)
+        {
+            page.Add(new Form("/updates", new HiddenField("all", "1")) { Id = "upd-all", Layout = "" });
+            actions.Add(new Button("upd.all", ButtonKind.Primary) { FormId = "upd-all", IconName = "upload", Words = [("n", startable.ToString(CultureInfo.InvariantCulture))] });
+        }
+        page.Add(new Form("/updates", new HiddenField("search", "1")) { Id = "upd-search", Layout = "" });
+        actions.Add(SearchButton("upd-search"));
+        page.Add(new ActionBar(null, null, [.. actions]) { Pill = true });
     }
+
+    /// <summary>"Check for updates", behind the "⋮" of the page's actions.</summary>
+    internal static Button SearchButton(string form) => new("upd.search_now", ButtonKind.Quiet) { FormId = form, IconName = "refresh", InMenu = true };
 }
 
 /// <summary>The list again, for the region of the page while something runs.</summary>
