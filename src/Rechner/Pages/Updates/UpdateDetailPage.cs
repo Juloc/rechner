@@ -142,8 +142,8 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SearchU
         {
             var w = new Words(h.Texts);
             if (host.ListsOld) Notice.Warn(new Text(BoardView.OldLists(ref h, w, host.ListsCheckedAt))).Write(ref h);
-            else if (host.ListsCheckedAt is { } at) { h.Open(Tag.P); h.Class("muted"u8); h.Text(w.With("upd.lists_checked", ("time", h.StampText(at)))); h.Close(Tag.P); }
-            if (denied) { h.Open(Tag.P); h.Class("muted"u8); h.Text(w["upd.refresh_denied"]); h.Close(Tag.P); }
+            else if (host.ListsCheckedAt is { } at) new Muted(new Text(w.With("upd.lists_checked", ("time", h.StampText(at))))).Write(ref h);
+            if (denied) new Muted(new Text(w["upd.refresh_denied"])).Write(ref h);
         }
     }
 

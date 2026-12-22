@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- The updates pages look like the agreed design: the family's pictures, apps and JulOS under the machine they run on, a card for a machine that is up to date, what was updated lately, what is new and the safety net beside each other, and "Check for updates" behind the dots.
 - System packages of a machine can be installed from the app: one button, a question that says what happens, and the five steps while it runs. Rechner never restarts a machine; "Update all" leaves system packages out.
 - Every machine's package lists are refreshed once a day, so the page does not show a stale "nothing to update". A machine that does not allow it says so.
 - The badge of the menu shows the same number as the page; the restart tag stands only where a machine or JulOS restarts; the safety net says what is kept and what happens when an update goes wrong.
