@@ -252,9 +252,9 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
         ];
         IReadOnlyList<HostUpdates> list =
         [
-            new(Heim, "Heimserver", HostState.On, CopyKind.Btrfs, heim.Count, 2, true, heim),
+            new(Heim, "Heimserver", HostState.On, CopyKind.Btrfs, heim.Count, 2, true, heim, ListsCheckedAt: time.GetUtcNow().AddHours(-3)),
             new(Cubi, "Cubi", HostState.On, CopyKind.ListOnly, cubi.Count, 2, false, cubi),
-            new(Pve, "Proxmox", HostState.Warn, CopyKind.Zfs, 0, 0, false, []),
+            new(Pve, "Proxmox", HostState.Warn, CopyKind.Zfs, 0, 0, false, [], ListsCheckedAt: time.GetUtcNow().AddDays(-4), ListsOld: true),
             new(Win, "Windows-PC", HostState.Down, CopyKind.Unknown, 0, 0, false, []),
         ];
         return new(list);

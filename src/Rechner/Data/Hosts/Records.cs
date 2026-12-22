@@ -93,7 +93,13 @@ public sealed record PackageUpdate(string Name, string Installed, string New, Pa
 /// <summary>How a copy before an update is made on a machine: a snapshot of the file system, none possible (the list of packages is saved instead), or not known (the machine is off).</summary>
 public enum CopyKind { Btrfs, Zfs, ListOnly, Unknown }
 
-public sealed record HostUpdates(string HostId, string Name, HostState State, CopyKind Copy, int Open, int Security, bool Kernel, IReadOnlyList<PackageUpdate> Packages, HostProblem Problem = HostProblem.None);
+/// <param name="ListsCheckedAt">When the machine's package lists were last refreshed, as its agent says.</param>
+/// <param name="ListsOld">The lists are older than <see cref="HostUpdates.OldAfter"/> (or the agent cannot say when): no packages then does not mean up to date.</param>
+public sealed record HostUpdates(string HostId, string Name, HostState State, CopyKind Copy, int Open, int Security, bool Kernel, IReadOnlyList<PackageUpdate> Packages, HostProblem Problem = HostProblem.None,
+    DateTimeOffset? ListsCheckedAt = null, bool ListsOld = false)
+{
+    public static readonly TimeSpan OldAfter = TimeSpan.FromDays(2);
+}
 
 /// <summary>Something that needs a look: its kind (the key of its texts), how bad, the machine, the thing it is about (data), two numbers for its words and where "look" leads.</summary>
 public sealed record AttentionItem(string Kind, bool Danger, string Icon, string Host, string Subject, int N, int M, string Href, string ActionKey);

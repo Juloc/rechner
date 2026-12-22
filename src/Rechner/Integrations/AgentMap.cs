@@ -193,6 +193,10 @@ public static class AgentMap
             packages.Add(new(name, Str(p, "from"), Str(p, "to"), security ? PackageKind.Security : IsKernel(name) ? PackageKind.Kernel : PackageKind.Normal, 0, ""));
         }
         var sec = packages.Count(p => p.Kind == PackageKind.Security);
-        return new(host.Id, host.Name, state, CopyOf(sys), packages.Count, sec, packages.Any(p => p.Kind == PackageKind.Kernel) || sys?.NewKernel is { Length: > 0 }, packages);
+        // an agent that says nothing about its lists tells no age (older agents); one that says null cannot tell when they were read
+        var told = Prop(body, "listsAgeSeconds", out var age);
+        var old = told && (age.ValueKind != JsonValueKind.Number || !age.TryGetInt64(out var seconds) || seconds > HostUpdates.OldAfter.TotalSeconds);
+        DateTimeOffset? checkedAt = Prop(body, "listsCheckedAt", out var at) && at.ValueKind == JsonValueKind.Number && at.TryGetInt64(out var unix) && unix is > 0 and < 253_402_000_000 ? DateTimeOffset.FromUnixTimeSeconds(unix) : null;
+        return new(host.Id, host.Name, state, CopyOf(sys), packages.Count, sec, packages.Any(p => p.Kind == PackageKind.Kernel) || sys?.NewKernel is { Length: > 0 }, packages, ListsCheckedAt: checkedAt, ListsOld: old);
     }
 }
