@@ -15,11 +15,16 @@ Verben (jedes verlangt sein Wort in /etc/rechner-agent/permissions, das nur zaeh
                             vorher prueft der Helfer `dpkg --audit`: ist die Paketdatenbank kaputt, lehnt er mit "dpkg_broken" ab
   apt.repair     updates    dpkg --configure -a, danach apt-get -f install (repariert halb eingerichtete Pakete)
   power          reboot     systemctl reboot | poweroff, nach "angenommen" und kurzer Verzoegerung
-  service        services   systemctl start | stop | restart  <Dienst>  (nicht den Agenten selbst)
+  service        services   systemctl start | stop | restart  <Dienst>  (nie den Agenten und seinen Helfer, rechner-agent*; systemd-reboot/poweroff/halt/kexec nur mit dem Wort reboot)
   journal        logs       journalctl --unit=<Dienst> -n <N>  (hoechstens 200 Zeilen)
   smart.health   disks      LESEND: smartctl -H -A -j /dev/<name> fuer die Platten, die der Helfer selbst mit lsblk findet (nie ein Name vom Agenten)
+  process        processes  pidfd_send_signal (SIGTERM | SIGKILL) oder setpriority fuer EINEN Prozess: op term | kill | renice, pid, start (Pflicht; Sekunden seit 1970, wie GET /v1/host/processes),
+                            bei renice nice 0..19, nie niedriger als der Prozess jetzt hat. Nie pid 1, nie eine Thread-Nummer, nie ein Zombie, nie der Helfer, der Agent und deren Eltern, nie ein Kernel-Thread, nie ein Prozess mit anderer Startzeit (pid wiederverwendet).
+                            Antwort: ok, "gone" (es gibt ihn nicht mehr) oder "refused" mit "reason".
   files.*        files-root Dateien als root (docs/FILES.md, "Root"): list, stat, read (Bloecke), create + write (Bloecke, nur in eine neue Datei .rechner-*.part), rename, delete, rmdir, mkdir.
-                            Nie ueber einen Link hinweg schreiben oder loeschen, Pfade nur absolut ohne "..", nie die Dateien des Agenten selbst (/etc/rechner-agent, sein Ordner) veraendern.
+                            Nie ueber einen Link hinweg schreiben oder loeschen, Pfade nur absolut ohne "..", nie die Dateien des Agenten selbst (/etc/rechner-agent, sein Ordner) und keinen Ordner darueber (/etc, /opt, /usr/local, /var/lib ...) veraendern.
+                            Das Wort files-root ist root: wer es hat, kann mit gelesenen und geschriebenen Dateien (/etc/shadow, Dienst-Dateien, cron) alles erreichen; der Schutz ist eine Leitplanke, keine Grenze.
+Der Helfer nimmt nur Anfragen von der Benutzer-Nummer an, die ihm die Unit mit `--agent-uid N` nennt (SO_PEERCRED); ohne sie lehnt er jede Verbindung ab.
 Nur die Python-Standardbibliothek.
 """
 import base64
@@ -30,14 +35,16 @@ import os
 import re
 import select
 import signal
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import time
 
 PERMISSIONS_FILE = "/etc/rechner-agent/permissions"       # absichtlich keine Umgebungsvariable: dieser Helfer laeuft als root
-RIGHTS = ("updates", "reboot", "services", "docker", "logs", "disks", "files-root")
-VERB_RIGHT = {"apt.refresh": "updates", "apt.upgrade": "updates", "apt.repair": "updates", "power": "reboot", "service": "services", "journal": "logs", "smart.health": "disks",
+RIGHTS = ("updates", "reboot", "services", "docker", "logs", "disks", "files-root", "processes")
+VERB_RIGHT = {"apt.refresh": "updates", "apt.upgrade": "updates", "apt.repair": "updates", "power": "reboot", "process": "processes", "service": "services", "journal": "logs", "smart.health": "disks",
               "files.list": "files-root", "files.stat": "files-root", "files.read": "files-root", "files.create": "files-root", "files.write": "files-root",
               "files.rename": "files-root", "files.delete": "files-root", "files.rmdir": "files-root", "files.mkdir": "files-root"}
 PKG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9+.\-]*[a-z0-9+.])?(?::[a-z0-9]+)?\Z")       # kein '-' am Ende: "paket-" hiesse bei apt "entfernen"
@@ -50,7 +57,9 @@ MAX_LIST = 2000
 MAX_PATH = 4096
 MAX_RESOLVE = 200                       # Links einer Liste, deren Ziel geprueft wird
 TEMP_RE = re.compile(r"^\.rechner-[0-9a-f]{12}\.part\Z")      # die einzigen Dateien, in die dieser Helfer schreibt (create, write); alles andere ersetzt nur ein Umbenennen
+FD_DIR = "/proc/self/fd"                # was ein geoeffneter Deskriptor wirklich ist (ein Test setzt einen anderen Ordner)
 PROTECTED = ("/etc/rechner-agent", "/usr/local/libexec/rechner-agent", "/opt/rechner-agent", "/var/lib/rechner-agent")      # was den Agenten und seine Rechte ausmacht: nie veraendern
+SEND_TIMEOUT = 30                       # Sekunden ohne Fortschritt beim Schreiben der Antwort: ein Agent, der nicht liest, bekommt nichts mehr (die Aktion laeuft trotzdem zu Ende)
 REQUEST_TIMEOUT = 15                    # Sekunden bis die ganze Anfrage-Zeile da sein muss (sonst haelt ein stummer Client einen der wenigen Plaetze, MaxConnections=4, fuer immer)
 TAIL_LINES = 40                         # so viele letzte Zeilen stehen weiterhin in "output" (alte Agenten lesen nur das)
 LOG_LINES = 2000                        # das ganze Protokoll eines apt-Laufs, begrenzt: die letzten Zeilen
@@ -59,6 +68,8 @@ LOG_BYTES = 200 * 1024                  # und hoechstens so viel insgesamt (eine
 LOG_MAX = 200
 SMART_MAX_DEVICES = 16
 DEVICE_RE = re.compile(r"^[a-z][a-z0-9]{1,15}\Z")      # Plattenname fuer /dev/<name>; der Helfer bildet die Liste selbst, nie vom Agenten
+POWER_UNITS = ("systemd-reboot", "systemd-poweroff", "systemd-halt", "systemd-kexec", "systemd-soft-reboot",
+               "systemd-suspend", "systemd-hibernate", "systemd-hybrid-sleep", "systemd-suspend-then-hibernate")      # starten die Maschine neu, fahren sie herunter oder legen sie schlafen (Schlaf ist Strom: das Wort reboot)
 ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C", "DEBIAN_FRONTEND": "noninteractive",
        "APT_LISTCHANGES_FRONTEND": "none", "NEEDRESTART_MODE": "l", "NEEDRESTART_SUSPEND": "1", "UCF_FORCE_CONFFOLD": "1"}      # needrestart nur melden, nie Dienste von selbst neu starten
 
@@ -85,24 +96,140 @@ def read_permissions(path=PERMISSIONS_FILE, trusted_uids=(0,)):
     return {w for w in (line.split("#", 1)[0].strip().lower() for line in text.splitlines()) if w in RIGHTS}
 
 
+PID_MAX = 4194304                       # kernel.pid_max kann nicht groesser sein
+PROC_ROOT = "/proc"
+START_SLACK = 2                         # Sekunden: btime und die Startzeit eines Prozesses werden getrennt gelesen und gerundet
+
+
+def proc_stat(proc, pid, tid=None):
+    """(ppid, Start in Ticks nach dem Hochfahren, Zustand, nice) aus /proc/<pid>/stat (mit tid: aus task/<tid>/stat), None wenn es den Prozess nicht gibt.
+    Der Name steht in Klammern: ab der LETZTEN ')' lesen."""
+    path = [proc, str(pid)] + (["task", str(tid)] if tid is not None else []) + ["stat"]
+    try:
+        with open(os.path.join(*path), encoding="utf-8", errors="replace") as f:
+            text = f.read(4096)
+        f = text[text.rfind(")") + 1:].split()
+        return int(f[1]), int(f[19]), f[0], int(f[16])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def proc_tgid(proc, pid):
+    """Die Prozess-Nummer, zu der pid gehoert (Tgid in /proc/<pid>/status); None, wenn unlesbar. Eine Thread-Nummer hat ein anderes Tgid als sie selbst."""
+    try:
+        with open(os.path.join(proc, str(pid), "status"), encoding="utf-8", errors="replace") as f:
+            m = re.search(r"^Tgid:\s*(\d+)", f.read(8192), re.M)
+    except OSError:
+        return None
+    return int(m.group(1)) if m else None
+
+
+def pidfd_open(pid):
+    """Eine feste Verbindung zu GENAU diesem Prozess: die Nummer kann danach nicht mehr an einen anderen Prozess gehen. Ohne pidfd (Python vor 3.9, Kernel vor 5.3): OSError(ENOSYS)."""
+    if not hasattr(os, "pidfd_open"):
+        raise OSError(errno.ENOSYS, "pidfd_open")
+    return os.pidfd_open(pid)
+
+
+def pidfd_send_signal(fd, sig):
+    if not hasattr(signal, "pidfd_send_signal"):
+        raise OSError(errno.ENOSYS, "pidfd_send_signal")
+    signal.pidfd_send_signal(fd, sig)
+
+
+def pidfd_exited(fd):
+    """True, wenn der Prozess hinter fd beendet ist (der pidfd ist dann lesbar); seine Nummer kann erst nach dem Einsammeln neu vergeben werden."""
+    p = select.poll()
+    p.register(fd, select.POLLIN)
+    return bool(p.poll(0))
+
+
+def proc_start_seconds(proc, ticks):
+    """Startzeit in Sekunden seit 1970 wie der Agent sie in GET /v1/host/processes nennt (btime + Ticks // CLK_TCK); None, wenn btime fehlt."""
+    try:
+        with open(os.path.join(proc, "stat"), encoding="utf-8", errors="replace") as f:
+            m = re.search(r"^btime\s+(\d+)", f.read(262144), re.M)
+        clk = os.sysconf("SC_CLK_TCK") or 100
+    except (OSError, ValueError):
+        return None
+    return int(m.group(1)) + ticks // clk if m else None
+
+
+def peer_cred(rfile):
+    """(Prozess-Nummer, Benutzer-Nummer) des Programms an dieser Verbindung (SO_PEERCRED); None, wenn rfile kein Socket ist (Tests)."""
+    try:
+        s = socket.fromfd(rfile.fileno(), socket.AF_UNIX, socket.SOCK_STREAM)
+    except (AttributeError, OSError, ValueError):
+        return None
+    try:
+        pid, uid, _gid = struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+        return pid, uid
+    except (OSError, struct.error):
+        return None
+    finally:
+        s.close()
+
+
+def peer_pid(rfile):
+    """Die Prozess-Nummer des Agenten, der an dieser Verbindung haengt (SO_PEERCRED); None, wenn rfile kein Socket ist (Tests)."""
+    cred = peer_cred(rfile)
+    return cred[0] if cred and cred[0] > 0 else None
+
+
+def parse_agent_uid(argv):
+    """Die Benutzer-Nummer des Agenten aus `--agent-uid N` (die Unit des Installers gibt sie mit); None, wenn sie fehlt oder keine Zahl ist. Ohne sie nimmt der Helfer keine Anfrage an."""
+    if len(argv) == 2 and argv[0] == "--agent-uid" and argv[1].isdigit() and argv[1].isascii():
+        return int(argv[1])
+    return None
+
+
 def real_run(argv, on_line, timeout):
-    """Ein festes Programm ohne Shell; Ausgabe (stdout und stderr zusammen) Zeile fuer Zeile an on_line. (Rueckgabewert, letzte Zeilen bis LOG_LINES); (None, []) wenn es nicht startet, (-1, ...) bei Zeitueberschreitung."""
+    """Ein festes Programm ohne Shell; Ausgabe (stdout und stderr zusammen) Zeile fuer Zeile an on_line. (Rueckgabewert, letzte Zeilen bis LOG_LINES); (None, []) wenn es nicht startet, (-1, ...) bei Zeitueberschreitung.
+    Gelesen wird mit select bis zur Frist: ein Programm, das schweigt, haelt den Helfer nicht ueber die Frist hinaus fest (ein blockierendes readline wuerde es tun)."""
     try:
         p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=dict(ENV), close_fds=True)
     except OSError:
         return None, []
-    tail, end = collections.deque(maxlen=LOG_LINES), time.time() + timeout
+    tail, end = collections.deque(maxlen=LOG_LINES), time.monotonic() + timeout
+    fd, buf = p.stdout.fileno(), b""
+
+    def emit(raw):
+        line = clean_log(raw.decode("utf-8", "replace"))
+        if line.strip():
+            tail.append(line)
+            on_line(line)
+
+    def timed_out():
+        p.kill()
+        p.wait()
+        return -1, list(tail)
+
     try:
-        for raw in iter(p.stdout.readline, b""):
-            line = clean_log(raw.decode("utf-8", "replace"))
-            if line.strip():
-                tail.append(line)
-                on_line(line)
-            if time.time() > end:
-                p.kill()
-                p.wait()
-                return -1, list(tail)
-        return p.wait(), list(tail)
+        while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                return timed_out()
+            if not select.select([fd], [], [], left)[0]:
+                continue                                    # nichts da: die Frist oben entscheidet
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf += chunk
+            while b"\n" in buf:
+                raw, buf = buf.split(b"\n", 1)
+                emit(raw)
+            if len(buf) > 65536:                            # eine Zeile ohne Ende: abschneiden, nicht endlos sammeln
+                emit(buf)
+                buf = b""
+        if buf:
+            emit(buf)
+        try:
+            return p.wait(timeout=max(1.0, end - time.monotonic())), list(tail)      # das Ende der Ausgabe ist nicht das Ende des Programms
+        except subprocess.TimeoutExpired:
+            return timed_out()
     finally:
         try:
             p.stdout.close()
@@ -153,6 +280,12 @@ def protected(path):
     return any(path == p or path.startswith(p + "/") for p in PROTECTED)
 
 
+def protected_or_above(path):
+    """Wie protected(), und auch ein Ordner ueber einem geschuetzten Eintrag ("/etc", "/opt", "/usr/local", "/var/lib", "/"): ihn umzubenennen oder zu loeschen nimmt den geschuetzten
+    Eintrag mit (ein Umbenennen von /etc setzt /etc/rechner-agent an einen Ort ohne Schutz). Dateien als root sind so maechtig wie root, aber nicht ueber diesen Umweg."""
+    return protected(path) or path == "/" or any(p.startswith(path.rstrip("/") + "/") for p in PROTECTED)
+
+
 def perm_text(mode):
     return "".join(c if mode & bit else "-" for c, bit in zip("rwxrwxrwx", (0o400, 0o200, 0o100, 0o040, 0o020, 0o010, 0o004, 0o002, 0o001)))
 
@@ -187,6 +320,10 @@ class ProtectedPath(Exception):
     """Der Ordner (nach dem Aufloesen aller Links) oder der Name gehoert dem Agenten."""
 
 
+class PathChanged(Exception):
+    """Der geoeffnete Ordner ist nicht der, der geprueft wurde (ein Teil des Pfades wurde zwischen Pruefung und Oeffnen ausgetauscht)."""
+
+
 class FileOps:
     """Die Dateiverben. root: das Wurzelverzeichnis, unter dem alle Pfade liegen ("/" im Betrieb; Tests setzen ein anderes). Jeder Pfad ist absolut; der Ordner davor wird einmal aufgeloest und
     als Dateideskriptor geoeffnet, der Name dahinter nie als Link verfolgt (O_NOFOLLOW, dir_fd): ein Link wird als Link geloescht, umbenannt oder ersetzt, nie sein Ziel."""
@@ -201,7 +338,7 @@ class FileOps:
         path = norm_path(req.get(key))
         if path is None:
             return None, None, {"ok": False, "code": "invalid_path"}
-        if mutating and (path == "/" or protected(path)):
+        if mutating and (path == "/" or protected_or_above(path)):
             return None, None, {"ok": False, "code": "protected_path" if path != "/" else "root_forbidden"}
         return path, os.path.dirname(path), None
 
@@ -215,9 +352,17 @@ class FileOps:
             else:
                 rel = os.path.relpath(real, os.path.realpath(self.root))
                 logical = "/" if rel == "." else "/" + rel
-            if protected(logical) or protected(logical.rstrip("/") + "/" + name):
+            if protected(logical) or protected_or_above(logical.rstrip("/") + "/" + name):
                 raise ProtectedPath()
-        return os.open(real, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        fd = os.open(real, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            opened = os.readlink("%s/%d" % (FD_DIR, fd))
+        except OSError:
+            opened = None
+        if opened != real:                                      # nicht der gepruefte Ordner (Link ausgetauscht, Ordner umbenannt oder geloescht): nichts tun
+            os.close(fd)
+            raise PathChanged()
+        return fd
 
     @staticmethod
     def _entry(name, st, resolved=None):
@@ -288,18 +433,22 @@ class FileOps:
         if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0 or not isinstance(length, int) or isinstance(length, bool) or not 1 <= length <= FILE_BLOCK:
             return {"ok": False, "code": "invalid_request"}
         try:
-            fd = os.open(self.real(path), os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)         # folgt einem Link (Lesen/Download einer verlinkten Datei); nie blockieren (FIFO)
+            pfd = os.open(self.real(path), os.O_PATH | os.O_CLOEXEC)         # folgt einem Link (Lesen/Download einer verlinkten Datei), oeffnet das Ziel aber nicht: kein FIFO, kein Geraet wird beruehrt
         except OSError as e:
             return {"ok": False, "code": os_code(e)}
         try:
-            st = os.fstat(fd)
+            st = os.fstat(pfd)
             if not stat.S_ISREG(st.st_mode):
                 return {"ok": False, "code": "not_a_file"}
-            data = os.pread(fd, length, offset)
+            fd = os.open("%s/%d" % (FD_DIR, pfd), os.O_RDONLY | os.O_CLOEXEC)       # genau dieser Inode, nur weil er eine normale Datei ist
+            try:
+                data = os.pread(fd, length, offset)
+            finally:
+                os.close(fd)
         except OSError as e:
             return {"ok": False, "code": os_code(e)}
         finally:
-            os.close(fd)
+            os.close(pfd)
         return {"ok": True, "data": base64.b64encode(data).decode("ascii"), "n": len(data), "eof": len(data) < length, "size": st.st_size}
 
     def create(self, req):
@@ -389,7 +538,7 @@ class FileOps:
                 try:
                     if dst_st is not None:
                         os.fchown(fd, dst_st.st_uid, dst_st.st_gid)
-                        os.fchmod(fd, stat.S_IMODE(dst_st.st_mode))
+                        os.fchmod(fd, stat.S_IMODE(dst_st.st_mode) & 0o777)         # nie setuid, setgid oder sticky mitnehmen: eine von uns geschriebene Datei wird so nie zum root-Programm
                     else:
                         os.fchmod(fd, 0o644)
                     os.fsync(fd)
@@ -439,8 +588,10 @@ class FileOps:
 class Helper:
     """run, sleep und permissions sind einsetzbar, damit Tests nie ein echtes Programm starten."""
 
-    def __init__(self, run=real_run, sleep=time.sleep, permissions=read_permissions, fs_root="/"):
-        self.run, self.sleep, self.permissions = run, sleep, permissions
+    def __init__(self, run=real_run, sleep=time.sleep, permissions=read_permissions, fs_root="/", proc=PROC_ROOT, agent_uid=None):
+        self.run, self.sleep, self.permissions, self.proc = run, sleep, permissions, proc
+        self.agent_uid = agent_uid                          # nur diese Benutzer-Nummer darf anfragen (serve prueft sie am Socket)
+        self.peer = None                                    # Prozess-Nummer des Agenten an dieser Verbindung (serve setzt sie)
         self.files = FileOps(fs_root)
 
     def handle(self, req, send):
@@ -455,6 +606,8 @@ class Helper:
                 return getattr(self.files, verb[6:])(req)
             except ProtectedPath:
                 return {"ok": False, "code": "protected_path"}
+            except PathChanged:
+                return {"ok": False, "code": "path_changed"}
         handler = getattr(self, "verb_" + verb.replace(".", "_"))
         return handler(req, send)
 
@@ -546,12 +699,104 @@ class Helper:
         r, _ = self._run(["systemctl", op], send, 60)
         return r
 
+    def protected_pids(self):
+        """Der Helfer, der Agent an dieser Verbindung und alle ihre Eltern bis zur 1 (plus die 1 selbst): diese Prozesse beendet und verstellt der Helfer nie."""
+        out = {1}
+        for pid in (os.getpid(), self.peer):
+            for _ in range(64):
+                if not isinstance(pid, int) or pid <= 1 or pid in out:
+                    break
+                out.add(pid)
+                st = proc_stat(self.proc, pid)
+                pid = st[0] if st else 0
+        return out
+
+    def verb_process(self, req, send):
+        """Einen Prozess beenden (term), hart beenden (kill) oder ihm eine niedrigere Prioritaet geben (renice, nice 0..19). Alle Pruefungen hier, der Agent ist nicht vertrauenswuerdig genug.
+        `start` ist Pflicht (die Startzeit aus GET /v1/host/processes): ohne sie koennte die Nummer schon einem anderen Prozess gehoeren. Erst wird ein pidfd geoeffnet, DANN geprueft
+        und mit pidfd_send_signal gesendet: so trifft das Signal den geprueften Prozess und keinen, der die Nummer inzwischen bekam."""
+        op, pid, start, nice = req.get("op"), req.get("pid"), req.get("start"), req.get("nice")
+        isint = lambda v: isinstance(v, int) and not isinstance(v, bool)           # noqa: E731
+        if op not in ("term", "kill", "renice") or not isint(pid) or not isint(start) or (op == "renice" and not isint(nice)):
+            return {"ok": False, "code": "invalid_request"}
+        refuse = lambda reason: {"ok": False, "code": "refused", "reason": reason}  # noqa: E731
+        if pid <= 1 or pid > PID_MAX:
+            return refuse("pid")                           # 0 und negative Nummern wuerden eine ganze Prozessgruppe treffen
+        if op == "renice" and not 0 <= nice <= 19:
+            return refuse("nice")                          # nur weniger wichtig machen, nie wichtiger als normal
+        tgid = proc_tgid(self.proc, pid)
+        if tgid is not None and tgid != pid:
+            return refuse("thread")                        # die Nummer eines Threads: schon vor dem pidfd (ein Thread liesse sich je nach Kernel nicht oeffnen und gaelte als "gone")
+        try:
+            fd = pidfd_open(pid)
+        except ProcessLookupError:
+            return {"ok": False, "code": "gone"}
+        except PermissionError:
+            return refuse("denied")
+        except OSError:
+            return refuse("no_pidfd")                      # ohne pidfd gibt es keine sichere Zuordnung der Nummer: lieber nichts tun
+        try:
+            return self._process_checked(op, pid, start, nice, fd, refuse)
+        finally:
+            os.close(fd)
+
+    def _process_checked(self, op, pid, start, nice, fd, refuse):
+        st = proc_stat(self.proc, pid)
+        if st is None:
+            return {"ok": False, "code": "gone"}
+        if proc_tgid(self.proc, pid) != pid:
+            return refuse("thread")                        # das ist die Nummer eines Threads, nicht eines Prozesses
+        if st[2] in ("Z", "X"):
+            return refuse("zombie")                        # schon beendet, nur noch nicht eingesammelt: es gibt nichts zu beenden
+        if pid in self.protected_pids():
+            return refuse("protected")
+        try:
+            os.readlink(os.path.join(self.proc, str(pid), "exe"))
+        except OSError:
+            return refuse("kernel_thread")                 # Kernel-Threads haben kein Programm
+        if st[0] == 2:
+            return refuse("kernel_thread")
+        seen = proc_start_seconds(self.proc, st[1])
+        if seen is None or abs(seen - start) > START_SLACK:
+            return refuse("start_changed")                 # die Nummer gehoert inzwischen einem anderen Prozess
+        if op == "renice" and nice < st[3]:
+            return refuse("nice")                          # nie wichtiger machen, als der Prozess jetzt ist
+        try:
+            if op == "renice":
+                tids = [pid]
+                try:
+                    tids += sorted(int(t) for t in os.listdir(os.path.join(self.proc, str(pid), "task"))[:4096] if t.isdigit() and int(t) != pid)
+                except OSError:
+                    pass
+                done = 0
+                for tid in tids:                           # setpriority gilt je Thread: alle Threads des Prozesses
+                    if pidfd_exited(fd):
+                        return {"ok": False, "code": "gone"}          # beendet: seine Nummer koennte schon neu vergeben sein
+                    cur = proc_stat(self.proc, pid, tid)
+                    try:
+                        os.setpriority(os.PRIO_PROCESS, tid, max(nice, cur[3]) if cur else nice)       # ein Thread, der schon weniger wichtig ist, wird nie wichtiger
+                        done += 1
+                    except ProcessLookupError:
+                        if tid == pid:
+                            return {"ok": False, "code": "gone"}
+                return {"ok": True, "pid": pid, "nice": nice, "threads": done}
+            pidfd_send_signal(fd, signal.SIGTERM if op == "term" else signal.SIGKILL)
+        except ProcessLookupError:
+            return {"ok": False, "code": "gone"}
+        except PermissionError:
+            return refuse("denied")
+        except OSError:
+            return {"ok": False, "code": "failed"}
+        return {"ok": True, "pid": pid}
+
     def verb_service(self, req, send):
         op, unit = req.get("op"), req.get("unit")
         if op not in ("start", "stop", "restart") or not isinstance(unit, str) or not UNIT_RE.match(unit):
             return {"ok": False, "code": "invalid_request"}
-        if op != "start" and unit.startswith("rechner-agent"):
-            return {"ok": False, "code": "protected_unit"}
+        if unit.startswith("rechner-agent"):
+            return {"ok": False, "code": "protected_unit"}          # der Agent und sein Helfer: nie, auch nicht "start" (eine Haendler-Dienstdatei koennte so ersetzt oder umgeleitet werden)
+        if unit[:-len(".service")] in POWER_UNITS and "reboot" not in self.permissions():
+            return {"ok": False, "code": "not_permitted"}           # systemd-reboot.service und Verwandte fahren die Maschine herunter: das ist das Wort reboot, nicht services
         r, _ = self._run(["systemctl", op, "--no-pager", "--", unit], send, 90)
         if r["ok"]:
             rc, tail = self.run(["systemctl", "is-active", "--", unit], lambda line: None, 15)
@@ -613,28 +858,57 @@ def read_request_line(rfile, timeout=REQUEST_TIMEOUT, limit=MAX_REQUEST):
     return data
 
 
-def serve(rfile, wfile, helper=None, read_timeout=REQUEST_TIMEOUT):
-    """Eine Anfrage lesen, bearbeiten, antworten. Bricht der Agent die Verbindung ab, laeuft die Aktion trotzdem zu Ende (ein halbes apt waere schlimmer als ein ungelesenes Ergebnis)."""
+def write_all(fd, data, timeout):
+    """data ganz auf den Dateideskriptor schreiben; geht eine Weile nichts mehr (der Empfaenger liest nicht), TimeoutError. Der Deskriptor wird dazu nicht blockierend gemacht."""
+    os.set_blocking(fd, False)
+    view = memoryview(data)
+    while view:
+        try:
+            n = os.write(fd, view)
+        except BlockingIOError:
+            if not select.select([], [fd], [], timeout)[1]:
+                raise TimeoutError("send")
+            continue
+        view = view[n:]
+
+
+def serve(rfile, wfile, helper=None, read_timeout=REQUEST_TIMEOUT, send_timeout=SEND_TIMEOUT, require_peer=False):
+    """Eine Anfrage lesen, bearbeiten, antworten. require_peer (der echte Start): ohne lesbares SO_PEERCRED wird nichts bearbeitet (peer_refused); nur Tests mit BytesIO lassen es aus. Bricht der Agent die Verbindung ab oder liest er nicht mehr, laeuft die Aktion trotzdem zu Ende (ein halbes apt waere schlimmer als ein ungelesenes Ergebnis);
+    nur die Antwort faellt weg."""
     helper = helper or Helper()
     state = {"open": True}
+    try:
+        wfd = wfile.fileno()
+    except (AttributeError, OSError, ValueError):
+        wfd = None                                          # Tests mit BytesIO
 
     def send(obj):
         if not state["open"]:
             return
+        data = json.dumps(obj, separators=(",", ":")).encode() + b"\n"
         try:
-            wfile.write(json.dumps(obj, separators=(",", ":")).encode() + b"\n")
-            wfile.flush()
-        except (OSError, ValueError):
+            if wfd is None:
+                wfile.write(data)
+                wfile.flush()
+            else:
+                write_all(wfd, data, send_timeout)
+        except (OSError, ValueError):                       # TimeoutError ist ein OSError
             state["open"] = False
 
+    cred = peer_cred(rfile)
+    if (cred is None and require_peer) or (cred is not None and (helper.agent_uid is None or cred[1] != helper.agent_uid)):
+        send({"r": {"ok": False, "code": "peer_refused"}})        # nur der Benutzer des Agenten (die Unit nennt ihn); die Rechte am Socket sind der erste Riegel, das ist der zweite
+        return
     try:
         raw = read_request_line(rfile, read_timeout)
         req = json.loads(raw.decode("utf-8", "replace")) if raw else None
-    except ValueError:
+    except (ValueError, RecursionError):                   # eine tief verschachtelte Zeile ("[[[[...") wirft RecursionError, nicht ValueError
         req = None
     if not isinstance(req, dict):
         send({"r": {"ok": False, "code": "invalid_request"}})
         return
+    if cred is not None and cred[0] > 0:
+        helper.peer = cred[0]
     try:
         result = helper.handle(req, send)
     except Exception:  # noqa: BLE001  # nie mit einem Absturztext antworten
@@ -644,4 +918,4 @@ def serve(rfile, wfile, helper=None, read_timeout=REQUEST_TIMEOUT):
 
 if __name__ == "__main__":
     signal.signal(signal.SIGPIPE, signal.SIG_IGN)
-    serve(sys.stdin.buffer, sys.stdout.buffer)
+    serve(sys.stdin.buffer, sys.stdout.buffer, Helper(agent_uid=parse_agent_uid(sys.argv[1:])), require_peer=True)

@@ -65,15 +65,27 @@ def set_file_clipboard(path):
     files_keep[0] = (get_cb, clear_cb, targets)
 
 
+def write_err(path, e):
+    """Der Grund eines Fehlers in <datei>.err; scheitert auch das (Ordner weg, Platte voll), geht es weiter."""
+    try:
+        with open(path, "w") as fh:
+            fh.write(str(e)[:120])
+    except OSError:
+        pass
+
+
 def scan_files():
     now = time.time()
     for d in sorted(glob.glob(os.path.join(FILES, "*"))):
-        if not os.path.isdir(d) or d.endswith(".tmp"):
-            continue
-        if now - os.path.getmtime(d) > FILE_KEEP:
-            shutil.rmtree(d, ignore_errors=True)
-            continue
-        if os.path.exists(os.path.join(d, ".ok")) or os.path.exists(os.path.join(d, ".err")) or d in handled:
+        try:                                   # ein Eintrag, der waehrenddessen verschwindet (oder nicht lesbar ist), darf die anderen nicht aufhalten
+            if not os.path.isdir(d) or d.endswith(".tmp"):
+                continue
+            if now - os.path.getmtime(d) > FILE_KEEP:
+                shutil.rmtree(d, ignore_errors=True)
+                continue
+            if os.path.exists(os.path.join(d, ".ok")) or os.path.exists(os.path.join(d, ".err")) or d in handled:
+                continue
+        except OSError:
             continue
         handled.add(d)
         try:
@@ -87,17 +99,19 @@ def scan_files():
             open(os.path.join(d, ".ok"), "w").close()
             print(time.strftime("%H:%M:%S"), "Datei in der Zwischenablage:", names[0], flush=True)
         except Exception as e:  # noqa: BLE001
-            with open(os.path.join(d, ".err"), "w") as fh:
-                fh.write(str(e)[:120])
+            write_err(os.path.join(d, ".err"), e)
             print(time.strftime("%H:%M:%S"), "Fehler:", e, flush=True)
 
 
 def scan_pull():
     now = time.time()
     for r in sorted(glob.glob(os.path.join(PULL, "*"))):
-        if now - os.path.getmtime(r) > 300:
-            try: os.unlink(r)
-            except OSError: pass
+        try:
+            if now - os.path.getmtime(r) > 300:
+                try: os.unlink(r)
+                except OSError: pass
+                continue
+        except OSError:
             continue
         if not r.endswith(".req") or r in handled:
             continue
@@ -116,22 +130,24 @@ def scan_pull():
                 os.rename(tmp, base + ".png")
             print(time.strftime("%H:%M:%S"), "Bild aus der Zwischenablage geholt:", "ja" if pb else "keins", flush=True)
         except Exception as e:  # noqa: BLE001
-            with open(base + ".err", "w") as fh:
-                fh.write(str(e)[:120])
+            write_err(base + ".err", e)
             print(time.strftime("%H:%M:%S"), "Fehler:", e, flush=True)
 
 
-def scan():
+def scan_images():
     now = time.time()
     for f in sorted(glob.glob(os.path.join(UP, "*"))):
-        if os.path.isdir(f) or f.endswith(SKIP):
-            continue
-        if now - os.path.getmtime(f) > 1800:
-            for g in (f, f + ".ok", f + ".err"):
-                try: os.unlink(g)
-                except OSError: pass
-            continue
-        if os.path.exists(f + ".ok") or os.path.exists(f + ".err") or f in handled:
+        try:
+            if os.path.isdir(f) or f.endswith(SKIP):
+                continue
+            if now - os.path.getmtime(f) > 1800:
+                for g in (f, f + ".ok", f + ".err"):
+                    try: os.unlink(g)
+                    except OSError: pass
+                continue
+            if os.path.exists(f + ".ok") or os.path.exists(f + ".err") or f in handled:
+                continue
+        except OSError:
             continue
         handled.add(f)
         try:
@@ -141,11 +157,17 @@ def scan():
             open(f + ".ok", "w").close()
             print(time.strftime("%H:%M:%S"), "Zwischenablage gesetzt:", os.path.basename(f), pb.get_width(), "x", pb.get_height(), flush=True)
         except Exception as e:  # noqa: BLE001
-            with open(f + ".err", "w") as fh:
-                fh.write(str(e)[:120])
+            write_err(f + ".err", e)
             print(time.strftime("%H:%M:%S"), "Fehler:", e, flush=True)
-    scan_files()
-    scan_pull()
+
+
+def scan():
+    """Alle drei Suchen, jede fuer sich; was auch schiefgeht, die naechste Runde wird immer eingeplant (False aus dem Rueckruf wuerde den Zeitgeber fuer immer beenden)."""
+    for step in (scan_images, scan_files, scan_pull):
+        try:
+            step()
+        except Exception as e:  # noqa: BLE001
+            print(time.strftime("%H:%M:%S"), "Fehler im Durchlauf:", getattr(step, "__name__", "scan"), e, flush=True)
     return True
 
 

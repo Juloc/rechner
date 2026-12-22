@@ -8,6 +8,7 @@ import base64
 import hashlib
 import http.server
 import importlib.util
+import io
 import json
 import os
 import socket
@@ -522,13 +523,14 @@ class PermissionTests(unittest.TestCase):
         os.unlink(self.path)
         self.assertEqual(agent.read_permissions(self.path, trusted_uids=(me,)), set())          # keine Datei: nichts erlaubt
 
-    def test_parameters_and_file_add_up(self):
-        none = argparse.Namespace(allow_updates=False, allow_reboot=False)
+    def test_only_the_file_grants_rights_and_the_old_flags_are_gone(self):
         with mock.patch.object(agent, "read_permissions", lambda *a, **k: set()):
-            self.assertEqual(agent.permissions(none), set())
-            self.assertEqual(agent.permissions(argparse.Namespace(allow_updates=True, allow_reboot=False)), {"updates"})
+            self.assertEqual(agent.permissions(), set())
         with mock.patch.object(agent, "read_permissions", lambda *a, **k: {"reboot"}):
-            self.assertEqual(agent.permissions(argparse.Namespace(allow_updates=True, allow_reboot=False)), {"updates", "reboot"})
+            self.assertEqual(agent.permissions(), {"reboot"})
+        for flag in ("--allow-updates", "--allow-reboot"):
+            with self.assertRaises(SystemExit), mock.patch("sys.stderr", io.StringIO()):
+                agent.parse_args([flag])
 
     def test_write_actions_are_refused_without_permission_and_need_a_job_with_it(self):
         # die ausfuehrlichen Tests der Aktionen stehen in test_actions.py
@@ -582,7 +584,8 @@ class ModeTests(unittest.TestCase):
 
     def test_a_desktop_machine_without_display_does_not_silently_become_a_host(self):
         with mock.patch.object(agent, "gtk_stack_problems", lambda: []), mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("DISPLAY", None)
+            for name in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"):     # a Wayland session (WSLg) would give the Wayland message instead
+                os.environ.pop(name, None)
             self.assertEqual(agent.choose_mode(self.ns()), "desktop")
             problems, _ = agent.missing_requirements("desktop")
             self.assertTrue(any("--host" in p for p in problems))

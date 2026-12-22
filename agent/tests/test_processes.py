@@ -165,7 +165,7 @@ class ProcessesTests(unittest.TestCase):
     def test_it_needs_no_permission_word_and_no_new_capability(self):
         path, (cap, _) = "/v1/host/processes", agent.HOST_READS["/v1/host/processes"]
         self.assertEqual(cap, "sysinfo")                                           # kein neues Wort im hello
-        self.assertNotIn("processes", agent.CONTROL_RIGHTS)
+        self.assertEqual({need for p, (need, _) in agent.WRITE_ROUTES.items() if p.startswith("/v1/host/process/")}, {"processes"})      # das Wort (0.15.0) gilt nur fuer die Aktionen, nie fuers Lesen
         self.assertNotIn("processes", agent.HOST_CAPS_ALL)
         self.assertNotIn(path, agent.WRITE_ROUTES)
 

@@ -204,10 +204,16 @@ class BrokenDatabaseTests(unittest.TestCase):
             status, r = agent.collect_updates_apt()
         self.assertEqual((status, r["error"]), (500, "apt_failed"))
 
-    def test_dpkg_missing_or_failing_means_nothing_to_report(self):
-        for audit in (None, (1, "boom", ""), (0, "  \n", "")):
+    def test_dpkg_ending_with_1_and_output_is_a_finding(self):
+        with self.run_cmd((1, "\n".join(AUDIT_BROKEN), "")), mock.patch.object(agent, "is_proxmox", lambda *a, **k: False):
+            r = agent.collect_updates_apt()[1]
+        self.assertEqual((r["broken"], r["brokenKnown"]), (["pve-manager", "proxmox-mail-forward"], True))
+
+    def test_only_a_clean_audit_says_that_nothing_is_half_set_up(self):
+        for audit, known in (((0, "", ""), True), ((0, "  \n", ""), True), (None, False), ((1, "", ""), False), ((2, "boom", ""), False), ((1, "boom", ""), False)):
             with self.run_cmd(audit), mock.patch.object(agent, "is_proxmox", lambda *a, **k: False):
-                self.assertEqual(agent.collect_updates_apt()[1].get("broken"), [])
+                r = agent.collect_updates_apt()[1]
+            self.assertEqual((r["broken"], r["brokenKnown"]), ([], known), audit)
 
 
 class HelperRunner:
