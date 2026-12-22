@@ -11,7 +11,7 @@ namespace Rechner.Updates;
 /// <see cref="SystemUpdateFollower"/> finishes it. A refusal is the error <c>sys.&lt;code&gt;</c>.
 /// </summary>
 [NoTool("orders an install on a machine; no tool in V1")]
-public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, NpgsqlDataSource db, UpdatesTicker ticker, WaitingCounts counts, MachineLocks locks, TimeProvider time) : Service<SystemStart, None>
+public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, NpgsqlDataSource db, UpdatesTicker ticker, WaitingCounts counts, MachineLocks locks, BrokenWatch watch, TimeProvider time) : Service<SystemStart, None>
 {
     public override ServiceInfo Info => new(Op.Execute, RechnerPermissions.Update);
 
@@ -27,9 +27,10 @@ public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, Npgs
         if (read.Rows.FirstOrDefault(h => h.Id == id) is not { } machine) return Error.NotFound();
         using var mine = await locks.TryEnter(id, TimeSpan.FromSeconds(3), c.Ct);
         if (mine is null) return Refused("busy");
-        if (await Held(db, id, time, c.Ct) is { } held) return Refused(held);
+        if (await Held(db, id, c.Ct) is { } held) return Refused(held);
         if (await hosts.ReadPackages(person, id) is not { } host) return Error.NotFound();
-        if (SystemRunRules.Why(host) is { } why) return Refused(why);
+        // half set up for a moment only is not said to need a repair
+        if (SystemRunRules.Why(watch.Apply(host, null, time.GetUtcNow())) is { } why) return Refused(why);
         var goes = SystemRunRules.Goes(host).ToList();
         var restart = host.Kernel || machine.NeedsReboot;
         // what goes in is what the person confirmed: else the question again, with what waits now
@@ -51,12 +52,12 @@ public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, Npgs
     }
 
     /// <summary>Why the newest run of this machine allows no new order, or null.</summary>
-    internal static async Task<string?> Held(NpgsqlDataSource db, string host, TimeProvider time, CancellationToken ct)
+    internal static async Task<string?> Held(NpgsqlDataSource db, string host, CancellationToken ct)
     {
         await using var look = await SqlTx.BeginAsync(db, ct);
         var last = (await SystemUpdates.Latest(look, [host], ct)).GetValueOrDefault(host);
         if (last is { State: RunStates.Running }) return "running";
-        return SystemRunRules.MayStillRun(last, time.GetUtcNow()) ? "wait" : null;
+        return SystemRunRules.MayStillRun(last) ? "wait" : null;
     }
 
     /// <summary>Writes what the answer to an order says about the row; the refusal's code, or null when the order may run.</summary>

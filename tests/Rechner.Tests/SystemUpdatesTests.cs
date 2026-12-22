@@ -244,6 +244,7 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
     public async Task Half_set_up_packages_are_never_up_to_date()
     {
         _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":0,"packages":[],"broken":["openssl"]}""");
+        Settled("openssl");
         var list = await Page("/updates");
         Assert.Contains("Packages are half set up", list);
         Assert.Contains("href=\"" + Detail + "\"", list);
@@ -332,7 +333,7 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("failed", """{"error":"dpkg_failed","needsRepair":true}""", "failed", "repair")]
+    [InlineData("failed", """{"error":"dpkg_failed","needsRepair":true}""", "unknown", "checking")]
     [InlineData("failed", """{"error":"apt_failed"}""", "failed", "failed")]
     [InlineData("interrupted", """{"error":"interrupted"}""", "unknown", "interrupted")]
     public void A_job_that_did_not_end_well_is_never_done(string state, string result, string ends, string code)
@@ -355,6 +356,7 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         {
             var token = await FormToken();
             _julos.SetAgent(FakeJulos.Heim, Packages, 200, json);
+            Settled();
             var answer = await Post(Question, _token, token, ("confirm", "1"));
             Assert.Contains(words, await answer.Content.ReadAsStringAsync());
         }
@@ -455,7 +457,8 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         Assert.DoesNotContain("name=\"shown\"", await Page(Question));
         await Send(asked);
         Assert.Equal(1, Ordered(Install));
-        await _kit.ColumnAsync("update system_updates set ended_at = ended_at - interval '11 minutes' returning id::text");
+        await Follower().TickAsync(default);
+        await Follower(TimeSpan.FromMinutes(11)).TickAsync(default);
         Assert.Contains("href=\"" + Question, await Page(Detail));
         await Send(asked);
         Assert.Equal(2, Ordered(Install));
@@ -490,6 +493,7 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         const string Repair = "/v1/host/updates/repair", Page_ = Detail + "/repair";
         _julos.SetAgent(FakeJulos.Heim, Repair, 200, """{"ok":true}""");
         _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":0,"packages":[],"broken":["docker-ce","openssl"]}""");
+        Settled("docker-ce", "openssl");
         var token = await FormToken();
         Assert.Contains("href=\"" + Page_, await Page(Detail));
         var question = await Page(Page_);
@@ -568,6 +572,91 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         var run = new SystemRun(Guid.CreateVersion7(), "a", "p", Guid.CreateVersion7(), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, [new RunPackage("curl", "1", "2")], 0, 1, RunStates.Unknown, "interrupted", false);
         var host = AgentMap.Updates(new AgentMap.DoorHost("a", "a box", null, null), HostState.On, null, System.Text.Json.JsonDocument.Parse(body).RootElement);
         Assert.Equal(proven, SystemRunRules.Proven(run, host));
+    }
+
+    // a run that was cut off while apt went on: what still waits, as the reading shows it then
+    async Task<(string, string)[]> CutOff()
+    {
+        var asked = await Asked();
+        await Send(asked);
+        var job = Assert.Single(await JobIds());
+        _julos.SetAgent(FakeJulos.Heim, Jobs, 200, FakeJulos.JobsJson(job, "interrupted", 1, 3, """{"error":"interrupted"}"""));
+        await Follower().TickAsync(default);
+        return asked;
+    }
+
+    [Fact]
+    public async Task No_order_is_taken_while_the_readings_of_an_unknown_run_still_move()
+    {
+        var asked = await CutOff();
+        await Follower().TickAsync(default);                                     // everything waits
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson.Replace("\"name\":\"openssl\",\"from\":\"3.5.1-1\",\"to\":\"3.5.1-1+deb13u1\"", "\"name\":\"wget\",\"from\":\"1\",\"to\":\"2\""));
+        await Follower(TimeSpan.FromMinutes(11)).TickAsync(default);             // long after, but apt moved
+        Assert.DoesNotContain("href=\"" + Question, await Page(Detail));
+        await Send(asked);
+        Assert.Equal(1, Ordered(Install));
+        await Follower(TimeSpan.FromMinutes(22)).TickAsync(default);             // nothing moved since
+        Assert.Equal(["True"], await _kit.ColumnAsync("select over from system_updates"));
+    }
+
+    [Fact]
+    public async Task No_repair_is_said_or_offered_before_the_machine_was_quiet_with_a_bad_audit()
+    {
+        const string Page_ = Detail + "/repair", Repair = "/v1/host/updates/repair";
+        _julos.SetAgent(FakeJulos.Heim, Repair, 200, """{"ok":true}""");
+        await Confirm();
+        var job = Assert.Single(await JobIds());
+        _julos.SetAgent(FakeJulos.Heim, Jobs, 200, FakeJulos.JobsJson(job, "failed", 0, 3, """{"error":"dpkg_broken","needsRepair":true}"""));
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson.Replace("\"count\":3", "\"count\":3,\"broken\":[\"openssl\"]"));
+        await Follower().TickAsync(default);
+        Assert.Equal(["unknown checking"], await States());
+        await Post("/updates", _token, await FormToken(), ("search", "1"));
+        var token = await FormToken();
+        Assert.DoesNotContain("href=\"" + Page_, await Page(Detail));
+        await Post(Page_, _token, token, ("confirm", "1"));
+        Assert.Equal(0, Ordered(Repair));
+        await Follower().TickAsync(default);
+        await Follower(TimeSpan.FromMinutes(11)).TickAsync(default);
+        Assert.Equal(["failed repair"], await States());
+        Assert.Contains("href=\"" + Page_, await Page(Detail));
+        await Post(Page_, _token, token, ("confirm", "1"));
+        Assert.Equal(1, Ordered(Repair));
+    }
+
+    [Fact]
+    public async Task A_repair_verdict_that_a_later_reading_disproves_goes_away()
+    {
+        await Confirm();
+        await _kit.ColumnAsync("update system_updates set state = 'failed', code = 'repair', over = true, ended_at = now() returning id::text");
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson);       // clean, the run's packages still wait
+        await Follower().TickAsync(default);
+        Assert.Equal(["failed failed"], await States());
+        await _kit.ColumnAsync("update system_updates set code = 'repair' returning id::text");
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":0,"packages":[]}""");
+        await Follower().TickAsync(default);
+        Assert.Equal(["done ok"], await States());
+    }
+
+    [Fact]
+    public async Task Half_set_up_without_a_run_is_offered_a_repair_only_after_the_quiet_time()
+    {
+        const string Page_ = Detail + "/repair";
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":0,"packages":[],"broken":["openssl"]}""");
+        var list = await Page("/updates");
+        Assert.Contains("half set up, being checked", list);
+        Assert.DoesNotContain("Up to date: Server", list);
+        Assert.DoesNotContain("href=\"" + Page_, await Page(Detail));
+        Settled("openssl");
+        Assert.Contains("href=\"" + Page_, await Page(Detail));
+    }
+
+    // as if the machine had been seen half set up this way for long
+    void Settled(params string[] names)
+    {
+        var watch = _kit.App.Services.GetRequiredService<BrokenWatch>();
+        var host = new HostUpdates(FakeJulos.Heim, "Server", HostState.On, CopyKind.Unknown, 0, 0, false, [], Broken: true, BrokenNames: names);
+        watch.Apply(host with { Broken = false }, null, DateTimeOffset.UtcNow);
+        watch.Apply(host, null, DateTimeOffset.UtcNow - TimeSpan.FromMinutes(11));
     }
 
     [Fact]

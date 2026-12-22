@@ -9,7 +9,7 @@ namespace Rechner.Updates;
 /// An id that is not in the list is not found, the same as one that does not exist.
 /// </summary>
 [NoTool("the updates page's detail; no tool in V1")]
-public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPerson people, UpdatesTicker ticker, ListRefresher refresher, TimeProvider time) : Service<UpdateDetailQuery, UpdateDetail>
+public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPerson people, UpdatesTicker ticker, ListRefresher refresher, BrokenWatch watch, TimeProvider time) : Service<UpdateDetailQuery, UpdateDetail>
 {
     public override ServiceInfo Info => new(Op.Read, RechnerPermissions.Read);
 
@@ -48,8 +48,9 @@ public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPer
         if (read.Rows.FirstOrDefault(h => h.Id == id) is not { } machine || (await hosts.Updates(person)).FirstOrDefault(h => h.HostId == id) is not { } host) return Error.NotFound();
         var run = (await SystemUpdates.Latest(c.Sql, [id], c.Ct)).GetValueOrDefault(id);
         if (run is { State: RunStates.Running }) ticker.Watch(c.Caller.UserId);
+        host = watch.Apply(host, run, time.GetUtcNow());
         var filtered = UpdateRules.Filtered([host], UpdateRules.FilterKey(q.Filter), (q.Search ?? "").Trim())[0];
         return new UpdateDetail(BoardRules.SystemRow(host with { Name = machine.Name }, run, time.GetUtcNow(), machine.Os), UpdateProblem.None, host.Problem, filtered, UpdateRules.Count([host]), refresher.Denied(id), host.Kernel || machine.NeedsReboot,
-            SystemRunRules.MayStillRun(run, time.GetUtcNow()));
+            SystemRunRules.MayStillRun(run));
     }
 }

@@ -107,8 +107,8 @@ public static class BoardRules
     /// </summary>
     public static BoardRow SystemRow(HostUpdates h, SystemRun? run = null, DateTimeOffset now = default, string os = "")
     {
-        if (run is { EndedAt: { } ended } && now - ended > ShowRunFor) run = null;
-        var broken = h.Broken && run?.State != RunStates.Running;
+        if (run is { EndedAt: { } ended } && now - ended > ShowRunFor && !SystemRunRules.MayStillRun(run)) run = null;
+        var broken = h.Broken && !h.Unsettled && run?.State != RunStates.Running && !SystemRunRules.MayStillRun(run);
         var state = run?.State switch
         {
             RunStates.Running => UpdateStates.Running,
@@ -116,13 +116,15 @@ public static class BoardRules
             RunStates.Unknown => UpdateStates.Unknown,
             // half set up, or an install that did not work, is never up to date, with or without packages left to upgrade
             _ when broken => UpdateStates.Failed,
+            // half set up, but maybe only for now: neither said to need a repair nor to be up to date
+            _ when h.Broken && h.Unsettled && run?.State != RunStates.Running => UpdateStates.Unknown,
             RunStates.Failed => UpdateStates.Failed,
             RunStates.Done when h.Packages.Count == 0 && h.Problem == HostProblem.None => UpdateStates.Done,
             _ => UpdateStates.Ready,
         };
         var running = state == UpdateStates.Running;
         return new(SystemId(h.HostId), BoardRow.System, OsName(os), h.Name, null, null, h.Packages.Sum(p => (long)p.SizeKb) is var kb and > 0 ? kb * 1024 : null, h.Security > 0 || (running || state == UpdateStates.Done) && run!.Packages.Any(p => p.Security), run is null ? h.Kernel : run.Restart, state,
-            !running && !SystemRunRules.MayStillRun(run, now) && SystemRunRules.Why(h) is null, (running || state == UpdateStates.Done) && !run!.IsRepair ? run.Total : h.Packages.Count, run is null ? null : JobOf(run, now), broken);
+            !running && !SystemRunRules.MayStillRun(run) && SystemRunRules.Why(h) is null, (running || state == UpdateStates.Done) && !run!.IsRepair ? run.Total : h.Packages.Count, run is null ? null : JobOf(run, now), broken);
     }
 
     /// <summary>An install as the five steps of a job, so the timeline and the list show it like every other update.</summary>
@@ -247,6 +249,7 @@ public static class BoardRules
     public static string Now(Words w, BoardRow row)
     {
         if (row.Broken) return w["upd.sys_broken"];
+        if (row.State == UpdateStates.Unknown && row.Job is null) return w["upd.sys_checking"];
         if (row.State == UpdateStates.Unknown) return w.With("upd.unknown", ("reason", Code(w, row.Job?.Code)));
         if (row.State is UpdateStates.PutBack or UpdateStates.Failed)
             return w.With(row.State == UpdateStates.PutBack ? "upd.put_back" : row.Job?.Outcome == RunStates.Unknown ? "upd.unknown" : "upd.failed", ("reason", Code(w, row.Job?.Code)));
