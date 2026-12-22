@@ -334,6 +334,20 @@ public sealed class PageBody
         return this;
     }
 
+    /// <summary>The page's script fills lines of its own into the bar's "⋮" (<see cref="HeadMenuSlot"/>).</summary>
+    internal bool HeadSlotWanted { get; private set; }
+
+    /// <summary>
+    /// The page asks for a place in the bar's one "⋮" that its script fills (a sort or a view that changes without a reload, so the server cannot write the lines): the frame writes an empty hidden group and loads <c>HeadLines.js</c>,
+    /// which gives the page <c>window.baseHeadMenu.set(lines)</c> (lines are <c>{ icon, label, checked?, danger?, href? }</c> or <c>'-'</c>; a line without <c>href</c> fires <c>base-head-line</c> on document with <c>detail.index</c>).
+    /// A page without this call loads nothing. Without script the group stays hidden (PAGE-01): the lines of <see cref="HeadMenu"/> are the ones that work then.
+    /// </summary>
+    public PageBody HeadMenuSlot()
+    {
+        HeadSlotWanted = true;
+        return this;
+    }
+
     /// <summary>Puts a part into the top bar of an app with <see cref="AppFrame.TopBar"/> (decision 438), between the app's name and the bell; the menu frame ignores it.</summary>
     public PageBody TopBarSlot(IComponent part)
     {
