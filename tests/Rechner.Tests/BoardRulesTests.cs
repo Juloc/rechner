@@ -37,7 +37,7 @@ public sealed class BoardRulesTests
         Assert.Equal(["agent:a", "system:a"], groups[1].Rows.Select(r => r.Id));
         var system = groups[1].Rows[1];
         Assert.Equal((1, true, true, 2048L), (system.Packages, system.Security, system.Restart, system.SizeBytes));
-        Assert.False(BoardRules.CanStart(system));
+        Assert.True(BoardRules.CanStart(system));
         Assert.Equal(["b box", "c box"], quiet.Select(q => q.Name));
         Assert.True(quiet[1].Off);
     }

@@ -81,7 +81,7 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
             Assert.Contains(words, html);
         Assert.DoesNotContain("name=\"id\" value=\"julos\"", html);
         Assert.Contains("name=\"id\" value=\"app:todo\"", html);
-        Assert.DoesNotContain("name=\"id\" value=\"system:", html);
+        Assert.Contains("name=\"id\" value=\"system:", html);
     }
 
     [Fact]

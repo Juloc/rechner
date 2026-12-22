@@ -67,7 +67,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
         Assert.Equal(10, server.UptimeDays);
         Assert.Equal(3, server.UpdatesOpen);
         Assert.Equal(1, server.UpdatesSecurity);
-        Assert.Equal(3, source.UpdatesOpen(FakeJulos.Sub));
+        Assert.Equal(1, source.UpdatesOpen(FakeJulos.Sub));                      // one machine waits, not three packages
         Assert.Equal([42.5], server.CpuSeries);
 
         Assert.Equal(HostProblem.NoAgent, read.Rows[1].Problem);
@@ -327,7 +327,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
         Assert.Empty((await source.Processes(FakeJulos.Sub, Mine)).Rows);
         Assert.NotNull(await source.Performance(Other, Mine));
         Assert.DoesNotContain(_julos.Requests, r => r.Person == FakeJulos.Sub && r.Path.Contains(Mine));
-        Assert.Equal(3, source.UpdatesOpen(FakeJulos.Sub));
+        Assert.Equal(1, source.UpdatesOpen(FakeJulos.Sub));                      // one machine waits, not three packages
         Assert.Equal(3, (await source.Updates(Other)).Sum(u => u.Open));
     }
 

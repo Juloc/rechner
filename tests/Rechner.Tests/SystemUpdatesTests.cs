@@ -1,0 +1,333 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using Base.Core;
+using Base.Service;
+using Base.Ui;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+using Rechner.Hosts;
+using Rechner.Updates;
+
+namespace Rechner.Tests;
+
+/// <summary>Installing system packages and refreshing package lists on a made-up JulOS: who may, the question before, one install per machine, how each answer ends, following a job, and the daily refresh.</summary>
+public sealed class SystemUpdatesTests : IAsyncLifetime
+{
+    FakeJulos _julos = null!;
+    FakeLink _link = null!;
+    FakePerson _person = null!;
+    AppKit _kit = null!;
+    string _token = "";
+
+    const string Row = "system:" + FakeJulos.Heim;
+    const string Page_ = "/updates/" + Row;
+    const string Question = Page_ + "/install";
+    const string Install = "/v1/host/updates/install", Refresh = "/v1/host/updates/refresh", Jobs = "/v1/host/jobs", Packages = "/v1/host/updates";
+
+    public async ValueTask InitializeAsync()
+    {
+        _julos = FakeJulos.Start();
+        _julos.SetAgent(FakeJulos.Heim, Install, 200, """{"ok":true}""");
+        _julos.SetAgent(FakeJulos.Heim, Refresh, 200, """{"ok":true}""");
+        _julos.SetAgent(FakeJulos.Heim, Jobs, 200, """{"jobs":[]}""");
+        _link = new FakeLink(_julos) { Scopes = [HubDoor.Hosts, HubDoor.Agent, HubDoor.Updates] };
+        _person = new FakePerson();
+        _kit = await AppKit.StartAsync(background: false, services =>
+        {
+            services.AddSingleton(new FakeAllowed(false));
+            services.AddSingleton<IHubLink>(_link);
+            services.AddSingleton<IHubPerson>(_person);
+        }, o => o with { Roles = [.. o.Roles, new AppRole("viewer", new Localized("Viewer", "Ansehen"), ["rechner.read"])] });
+        _token = (await _kit.AddPersonAsync("Test Admin", "admin")).Token;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _kit.DisposeAsync();
+        await _julos.DisposeAsync();
+    }
+
+    async Task<(HttpStatusCode Status, string Body)> Get(string url, string? token = null)
+    {
+        var request = _kit.Get(url, token ?? _token);
+        request.Headers.Add("Accept-Language", "en");
+        var response = await _kit.Client.SendAsync(request);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    async Task<string> Page(string url, string? token = null)
+    {
+        var (status, body) = await Get(url, token);
+        Assert.Equal(HttpStatusCode.OK, status);
+        return body;
+    }
+
+    async Task<HttpResponseMessage> Post(string url, string token, params (string Name, string Value)[] fields)
+    {
+        var request = _kit.Get(url, token);
+        request.Method = HttpMethod.Post;
+        request.Headers.Add("Origin", "http://localhost");
+        request.Headers.Add("Accept-Language", "en");
+        request.Content = new FormUrlEncodedContent(fields.Select(f => KeyValuePair.Create(f.Name, f.Value)));
+        return await _kit.Client.SendAsync(request);
+    }
+
+    async Task<(string, string)> FormToken(string? token = null)
+    {
+        var html = await Page("/updates", token);
+        var found = Regex.Match(html, "name=\"" + RequestChecks.TokenField + "\" value=\"([^\"]+)\"");
+        Assert.True(found.Success, "no form on the page");
+        return (RequestChecks.TokenField, found.Groups[1].Value);
+    }
+
+    async Task<HttpResponseMessage> Confirm() => await Post(Question, _token, await FormToken(), ("confirm", "1"));
+
+    Task<List<string>> States() => _kit.ColumnAsync("select state || ' ' || coalesce(code, '-') from system_updates order by started_at");
+
+    Task<List<string>> JobIds() => _kit.ColumnAsync("select replace(id::text, '-', '') from system_updates order by started_at");
+
+    int Ordered(string path) => _julos.Orders.Count(o => o.Path == path);
+
+    SystemUpdateFollower Follower(TimeSpan later = default)
+    {
+        // a new one with a source of its own: what Rechner holds after it was restarted
+        var time = new Later(later);
+        var source = new JulosHosts(_link, TimeProvider.System, NullLogger<JulosHosts>.Instance);
+        var db = _kit.App.Services.GetRequiredService<NpgsqlDataSource>();
+        return new SystemUpdateFollower(source, db, new WaitingCounts(time), time, NullLogger<SystemUpdateFollower>.Instance);
+    }
+
+    sealed class Later(TimeSpan by) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => System.GetUtcNow() + by;
+    }
+
+    [Fact]
+    public async Task The_button_leads_to_a_question_and_only_its_own_form_starts()
+    {
+        var token = await FormToken();
+        var list = await Post("/updates", _token, token, ("id", Row));
+        Assert.Equal(HttpStatusCode.SeeOther, list.StatusCode);
+        Assert.Equal(Question, list.Headers.Location!.OriginalString);
+        var question = await Page(Question);
+        foreach (var words in new[] { "3 packages on Server", "1 of them closes a security hole", "installed together", "will need a restart", "never restarts it" }) Assert.Contains(words, question);
+        Assert.DoesNotContain("Docker is among them", question);
+        var bare = await Post(Question, _token, token);
+        Assert.Equal(HttpStatusCode.SeeOther, bare.StatusCode);
+        await Post(Page_, _token, token);
+        Assert.Equal(0, Ordered(Install));
+        Assert.Empty(await States());
+
+        var go = await Confirm();
+        Assert.Equal(HttpStatusCode.SeeOther, go.StatusCode);
+        var order = Assert.Single(_julos.Orders, o => o.Path == Install);
+        Assert.True(order.Body.GetProperty("all").GetBoolean());
+        var job = order.Body.GetProperty("job").GetString()!;
+        Assert.Matches("^[0-9a-f]{32}$", job);
+        Assert.Equal([job], await JobIds());
+        Assert.Equal(["running -"], await States());
+        Assert.Contains("openssl", Assert.Single(await _kit.ColumnAsync("select packages::text from system_updates")));
+    }
+
+    [Fact]
+    public async Task With_docker_among_them_the_question_says_everything_is_away_for_a_moment()
+    {
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson.Replace("\"name\":\"curl\"", "\"name\":\"docker-ce\""));
+        Assert.Contains("Docker is among them", await Page(Question));
+    }
+
+    [Fact]
+    public async Task Two_starts_give_one_row_and_one_order()
+    {
+        await Confirm();
+        var second = await Confirm();
+        Assert.Contains("running already", await second.Content.ReadAsStringAsync());
+        Assert.Single(await States());
+        Assert.Equal(1, Ordered(Install));
+    }
+
+    [Theory]
+    [InlineData(403, "not_permitted")]
+    [InlineData(409, "busy")]
+    public async Task A_refusal_of_the_agent_ends_the_row(int status, string code)
+    {
+        _julos.SetAgent(FakeJulos.Heim, Install, status, """{"error":"x"}""");
+        var answer = await Confirm();
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        Assert.Equal(["failed " + code], await States());
+    }
+
+    [Fact]
+    public async Task An_agent_that_is_gone_ends_the_row_as_offline()
+    {
+        _julos.FailPath(FakeJulos.Heim, Install, 409, "agent_offline");
+        await Confirm();
+        Assert.Equal(["failed offline"], await States());
+    }
+
+    [Fact]
+    public async Task A_timeout_is_not_a_failure()
+    {
+        _julos.FailPath(FakeJulos.Heim, Install, 504, "agent_timeout");
+        Assert.Equal(HttpStatusCode.SeeOther, (await Confirm()).StatusCode);
+        Assert.Equal(["running -"], await States());
+    }
+
+    [Fact]
+    public async Task The_row_is_followed_after_a_restart_and_done_only_with_a_fresh_reading()
+    {
+        await Confirm();
+        var job = Assert.Single(await JobIds());
+        _julos.SetAgent(FakeJulos.Heim, Jobs, 200, FakeJulos.JobsJson(job, "running", 1));
+        await Follower().TickAsync(default);
+        Assert.Equal(["1"], await _kit.ColumnAsync("select done from system_updates"));
+        var page = await Page(Page_);
+        foreach (var words in new[] { "Set up the packages", "Restart of the machine needed", "There is no automatic way back", "data-poll=\"" + Page_ + "/steps\"" }) Assert.Contains(words, page);
+        var view = StepTimelineView.FromJson((await Get(Page_ + "/steps")).Body);
+        Assert.Equal("running", view.State);
+        Assert.Equal("running", view.Steps[2].State);
+        Assert.Equal((1L, 3L), (view.Steps[2].Meter!.Value.Done, view.Steps[2].Meter!.Value.Total));
+
+        // the job ended well, but the packages cannot be read: not done yet
+        _julos.SetAgent(FakeJulos.Heim, Jobs, 200, FakeJulos.JobsJson(job, "done", 3, 3, """{"ok":true,"rebootRequired":true}"""));
+        _julos.SetAgent(FakeJulos.Heim, Packages, 500, """{"error":"update_check_failed"}""");
+        await Follower().TickAsync(default);
+        Assert.Equal(["running -"], await States());
+
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":0,"security":0,"packages":[]}""");
+        await Follower().TickAsync(default);
+        Assert.Equal(["done ok"], await States());
+        Assert.Equal(["True"], await _kit.ColumnAsync("select restart from system_updates"));
+    }
+
+    [Fact]
+    public async Task A_job_the_agent_no_longer_knows_is_unknown_and_not_done()
+    {
+        await Confirm();
+        await Follower().TickAsync(default);
+        Assert.Equal(["running -"], await States());                    // it may still be on its way
+        await Follower(TimeSpan.FromMinutes(3)).TickAsync(default);
+        Assert.Equal(["unknown lost"], await States());
+    }
+
+    [Theory]
+    [InlineData("failed", """{"error":"dpkg_failed","needsRepair":true}""", "failed", "repair")]
+    [InlineData("failed", """{"error":"apt_failed"}""", "failed", "failed")]
+    [InlineData("interrupted", """{"error":"interrupted"}""", "unknown", "interrupted")]
+    public void A_job_that_did_not_end_well_is_never_done(string state, string result, string ends, string code)
+    {
+        var run = new SystemRun(Guid.CreateVersion7(), "a", "p", Guid.CreateVersion7(), DateTimeOffset.UtcNow, null, [], 0, 3, RunStates.Running, null, false);
+        var jobs = AgentMap.Jobs(System.Text.Json.JsonDocument.Parse(FakeJulos.JobsJson(run.Job, state, 1, 3, result)).RootElement);
+        var judged = SystemRunRules.Judge(run, HostReading<AgentJob>.Of(jobs), run.StartedAt.AddMinutes(1));
+        Assert.Equal((RunStep.End, ends, code), (judged.Step, judged.State, judged.Code));
+    }
+
+    [Fact]
+    public async Task Old_lists_nothing_waiting_and_half_set_up_packages_refuse()
+    {
+        foreach (var (json, words) in new[]
+        {
+            (FakeJulos.UpdatesJson.Replace("\"count\":3", "\"count\":3,\"listsAgeSeconds\":999999"), "lists are old"),
+            ("""{"manager":"apt","count":0,"packages":[]}""", "No packages wait"),
+            (FakeJulos.UpdatesJson.Replace("\"count\":3", "\"count\":3,\"broken\":[\"openssl\"]"), "half set up"),
+        })
+        {
+            var token = await FormToken();
+            _julos.SetAgent(FakeJulos.Heim, Packages, 200, json);
+            var answer = await Post(Question, _token, token, ("confirm", "1"));
+            Assert.Contains(words, await answer.Content.ReadAsStringAsync());
+        }
+        Assert.Empty(await States());
+        Assert.Equal(0, Ordered(Install));
+    }
+
+    [Fact]
+    public async Task Another_persons_machine_or_a_made_up_id_can_neither_be_refreshed_nor_installed()
+    {
+        var second = await _kit.AddPersonAsync("Second Person", "admin");
+        _person.ByUser[second.Id] = "person-sub-0002";
+        _julos.HostsOf["person-sub-0002"] = """{"hosts":[{"id":"00000000-0000-7000-8000-0000000000b9","name":"Theirs","agent":null}]}""";
+        var token = await FormToken(second.Token);
+        const string Made = "00000000-0000-7000-8000-00000000ffff";
+        foreach (var (url, who) in new[] { (Question, second.Token), ("/updates/system:" + Made + "/install", _token) })
+        {
+            Assert.Equal(HttpStatusCode.NotFound, (await Get(url, who)).Status);
+            var post = await Post(url, who, who == _token ? await FormToken() : token, ("confirm", "1"));
+            Assert.Equal(HttpStatusCode.NotFound, post.StatusCode);
+        }
+        var source = _kit.App.Services.GetRequiredService<IHostSource>();
+        foreach (var (person, host) in new[] { ("person-sub-0002", FakeJulos.Heim), (FakeJulos.Sub, Made) })
+        {
+            Assert.Equal(OrderResult.Refused, await source.InstallAll(person, host, new string('a', 32), default));
+            Assert.Equal(OrderResult.Refused, await source.RefreshLists(person, host, default));
+        }
+        Assert.Empty(_julos.Orders);
+        Assert.Empty(await States());
+    }
+
+    [Fact]
+    public async Task Without_the_right_to_update_there_is_no_button_and_a_post_is_refused()
+    {
+        var viewer = await _kit.AddPersonAsync("Viewer", "viewer");
+        Assert.DoesNotContain("href=\"" + Question, await Page(Page_, viewer.Token));
+        Assert.Contains("href=\"" + Question, await Page(Page_));
+        Assert.Equal(HttpStatusCode.Forbidden, (await Get(Question, viewer.Token)).Status);
+        var token = await FormToken(viewer.Token);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post(Question, viewer.Token, token, ("confirm", "1"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post("/updates", viewer.Token, token, ("id", Row))).StatusCode);
+        Assert.Empty(_julos.Orders);
+    }
+
+    [Fact]
+    public async Task Update_all_leaves_the_system_packages_out()
+    {
+        await Post("/updates", _token, await FormToken(), ("all", "1"));
+        Assert.NotEmpty(_julos.Started);
+        Assert.DoesNotContain(_julos.Started, id => id.StartsWith("system:", StringComparison.Ordinal));
+        Assert.Equal(0, Ordered(Install));
+    }
+
+    [Theory]
+    [InlineData(",\"listsAgeSeconds\":90000", 1)]
+    [InlineData(",\"listsAgeSeconds\":null", 1)]
+    [InlineData(",\"listsAgeSeconds\":3600", 0)]
+    [InlineData("", 0)]
+    public async Task The_refresher_asks_only_for_lists_older_than_a_day(string age, int orders)
+    {
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson.Replace("\"count\":3", "\"count\":3" + age));
+        await _kit.App.Services.GetRequiredService<ListRefresher>().TickAsync(default);
+        Assert.Equal(orders, Ordered(Refresh));
+    }
+
+    [Fact]
+    public async Task A_machine_that_does_not_allow_it_is_not_asked_again_and_the_page_says_so()
+    {
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson.Replace("\"count\":3", "\"count\":3,\"listsAgeSeconds\":90000"));
+        _julos.SetAgent(FakeJulos.Heim, Refresh, 403, """{"error":"not_permitted","need":"updates"}""");
+        var refresher = _kit.App.Services.GetRequiredService<ListRefresher>();
+        await refresher.TickAsync(default);
+        await refresher.TickAsync(default);
+        Assert.Equal(1, Ordered(Refresh));
+        Assert.True(refresher.Denied(FakeJulos.Heim));
+        Assert.Contains("does not allow Rechner to refresh", await Page("/updates"));
+        Assert.Contains("does not allow Rechner to refresh", await Page(Page_));
+    }
+
+    [Fact]
+    public async Task The_refresher_leaves_a_machine_alone_while_an_install_runs()
+    {
+        await Confirm();
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson.Replace("\"count\":3", "\"count\":3,\"listsAgeSeconds\":90000"));
+        await _kit.App.Services.GetRequiredService<ListRefresher>().TickAsync(default);
+        Assert.Equal(0, Ordered(Refresh));
+    }
+
+    [Fact]
+    public async Task The_badge_shows_the_number_the_head_says()
+    {
+        var head = await Page("/updates");
+        Assert.Contains("5 updates", head);
+        Assert.Matches("class=\"nav-badge count\"[^>]*>(<[^>]+>)*5<", head);
+    }
+}

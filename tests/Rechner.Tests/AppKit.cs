@@ -28,7 +28,7 @@ internal sealed class AppKit : IAsyncDisposable
     /// <c>AppKit.StartAsync(background: false)</c> starts the app without them, so a test of a page or a service is not disturbed by work that nobody asked for. The base's own hosted services are not
     /// background work in this sense and always run. A service registered by its class (<c>AddHostedService&lt;T&gt;()</c>) or by a factory (<c>AddHostedService(sp =&gt; new T(...))</c>, found by the type the factory returns) can be named; a factory that returns the interface (<c>Func&lt;IServiceProvider, IHostedService&gt;</c>) hides its class, so it cannot.
     /// </summary>
-    private static readonly Type[] BackgroundWork = [typeof(Hosts.Sampler), typeof(Updates.UpdatesTicker)];
+    private static readonly Type[] BackgroundWork = [typeof(Hosts.Sampler), typeof(Updates.UpdatesTicker), typeof(Updates.SystemUpdateFollower), typeof(Updates.ListRefresher)];
 
     private static readonly string Key = Convert.ToBase64String(Enumerable.Repeat((byte)7, 32).ToArray());
     private const string Ip = "192.0.2.7";
@@ -106,6 +106,16 @@ internal sealed class AppKit : IAsyncDisposable
     {
         await using var cmd = _data.CreateCommand("select count(*) from samples" + (where is null ? "" : " where " + where));
         return (long)(await cmd.ExecuteScalarAsync())!;
+    }
+
+    /// <summary>The first column of every row of a query against the test's schema, as text.</summary>
+    public async Task<List<string>> ColumnAsync(string sql)
+    {
+        await using var cmd = _data.CreateCommand(sql);
+        await using var r = await cmd.ExecuteReaderAsync();
+        var rows = new List<string>();
+        while (await r.ReadAsync()) rows.Add(r.IsDBNull(0) ? "" : Convert.ToString(r.GetValue(0), System.Globalization.CultureInfo.InvariantCulture)!);
+        return rows;
     }
 
     /// <summary>Writes rows into the history table through the app's own logic.</summary>

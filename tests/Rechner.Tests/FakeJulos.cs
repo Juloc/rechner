@@ -25,6 +25,18 @@ internal sealed class FakeJulos : IAsyncDisposable
     private readonly Dictionary<(string Host, string Path), (int Status, string Body)> _agent = [];
     private readonly Dictionary<string, (int Status, string Code)> _machineFails = [];
 
+    private readonly Dictionary<(string Host, string Path), (int Status, string Code)> _pathFails = [];
+
+    /// <summary>The writing requests that reached an agent, in order: the machine, the path and the body.</summary>
+    public List<(string Host, string Path, JsonElement Body)> Orders { get; } = [];
+
+    /// <summary>The agent door answers this path of this machine with an error of its own (the rest works).</summary>
+    public void FailPath(string host, string path, int status, string code) { lock (_seen) _pathFails[(host, path)] = (status, code); }
+
+    /// <summary>The agent's job list with one job.</summary>
+    public static string JobsJson(string job, string state, int done = 0, int total = 3, string result = "null") =>
+        "{\"jobs\":[{\"job\":\"" + job + "\",\"action\":\"updates.install\",\"state\":\"" + state + "\",\"done\":" + done + ",\"total\":" + total + ",\"result\":" + result + "}]}";
+
     public string Url { get; private set; } = "";
 
     /// <summary>The JSON the hosts door answers (an object with <c>hosts</c>); changed by a test to make another list.</summary>
@@ -208,6 +220,14 @@ internal sealed class FakeJulos : IAsyncDisposable
         if (!Authorised(r)) return Results.StatusCode(401);
         if (ListFor(r.Headers[PersonHeader]) is null) return Error(404, "unknown_person");
         if (!Owns(r.Headers[PersonHeader], id)) return Error(404, "unknown_host");
+        if (doc.RootElement.GetProperty("method").GetString() == "POST")
+        {
+            lock (_seen)
+            {
+                Orders.Add((id, path, doc.RootElement.GetProperty("body").Clone()));
+                if (_pathFails.TryGetValue((id, path), out var no)) return Error(no.Status, no.Code);
+            }
+        }
         (int Status, string Code)? fail;
         (int Status, string Body) answer;
         lock (_seen) { fail = _machineFails.TryGetValue(id, out var f) ? f : null; _agent.TryGetValue((id, path), out answer); }
