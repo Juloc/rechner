@@ -622,3 +622,6 @@ updunit.mb_load = MB · lädt
 updunit.kb_load = KB · lädt
 updunit.mb_done = MB
 updunit.kb_done = KB
+upd.short_put_back = Zurückgesetzt
+upd.short_failed = Fehlgeschlagen
+upd.short_search_first = Erst nach Updates suchen

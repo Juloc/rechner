@@ -39,7 +39,8 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
             new UpdateList(rows)
             {
                 Title = group.Machine ?? w["upd.apps"], Symbol = group.Machine is null ? "grid" : "monitor",
-                Subtitle = group.Machine is null ? w["upd.apps_sub"] : Subtitle(ref h, w, group, reboot.Contains(group.Machine)),
+                Subtitle = group.Machine is null ? w["upd.apps_sub"] : Subtitle(ref h, w, group, reboot.Contains(group.Machine) && (group.Off || group.Problem != HostProblem.None)),
+                Tag = group.Machine is null ? null : GroupTag(w, group.Off, group.Problem, reboot.Contains(group.Machine)),
             }.Write(ref h);
             h.Close(Tag.Div);
         }
@@ -56,7 +57,22 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         h.Open(Tag.Div); h.Set(Attr.Id, anchor);
     }
 
-    // the system of a machine ("Debian 13 · Docker"), and everything else its head has to say: the restart it needs, lists that are old, that it cannot be asked, that it does not let Rechner refresh
+    // the one tag in the head of a machine: that it cannot be asked comes first, else that it needs a restart
+    private static Badge? GroupTag(Words w, bool off, HostProblem problem, bool restart)
+    {
+        if (off) return Badge.OfText(w["upd.tag_off"], BadgeKind.No);
+        if (problem != HostProblem.None) return Badge.OfText(w["upd.tag_silent"], BadgeKind.No);
+        return restart ? RestartTag(w) : null;
+    }
+
+    private static Badge RestartTag(Words w)
+    {
+        var tag = Badge.OfText(w["upd.tag_restart"], BadgeKind.Info);
+        tag.IconName = "power";
+        return tag;
+    }
+
+    // the system of a machine ("Debian 13 · Docker"), and everything else its head has to say in words: a restart the tag has no room for, lists that are old, why it cannot be asked, that it does not let Rechner refresh
     private static string? Subtitle(ref Html h, Words w, BoardGroup g, bool restart)
     {
         var parts = new List<string>();
@@ -65,7 +81,6 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         if (restart) parts.Add(w["upd.tag_restart"]);
         if (g.ListsOld) parts.Add(Old(ref h, w, g.ListsCheckedAt));
         if (g.Problem != HostProblem.None) parts.Add(w["upd.m_" + ProblemView.Word(g.Problem)]);
-        else if (g.Off) parts.Add(w["upd.tag_off"]);
         if (g.RefreshDenied) parts.Add(w.For(g.Os, "upd.refresh_denied"));
         return parts.Count > 0 ? string.Join(" \u00b7 ", parts) : null;
     }
@@ -193,12 +208,24 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         var skip = canUpdate && r.Mark.Length > 0 && !r.Broken && (held || SkipRules.CanSkip(r));
         var title = Name(w, r) + " " + (r.To ?? "");
         var size = r.State == UpdateStates.Unknown ? null : r.SizeBytes;
-        if (canUpdate && !update && r.State == UpdateStates.Ready) (from, to, size) = (Why(ref h, w, r), null, null);
+        string? why = null;
+        if (canUpdate && !update && r.State == UpdateStates.Ready)
+        {
+            (from, to, size) = (Why(ref h, w, r), null, null);
+            why = r is { Kind: BoardRow.System, Why: "lists_old" } ? w["upd.short_search_first"] : from;
+        }
         return new UpdateRow(Name(w, r), DetailHref(r.Id))
         {
             Id = r.Id, State = state, PutBack = putBack, From = from, To = to, SizeBytes = size, Symbol = Symbol(r.Kind), ImageHref = Picture(r.Id), Security = r.Security && state != UpdateRowState.Done, Restart = r.Restart,
             Step = progress.Step, StepPercent = progress.StepPercent, Percent = progress.Percent,
             Now = state is UpdateRowState.Running or UpdateRowState.Failed ? BoardRules.Now(w, r) : null,
+            // a narrow list has room for a word only: the reason and the counts stand on the detail page
+            NowShort = why is not null ? why : state switch
+            {
+                UpdateRowState.Running => BoardRules.StepTitle(w, progress.Step),
+                UpdateRowState.Failed when !r.Broken => w[putBack ? "upd.short_put_back" : "upd.short_failed"],
+                _ => null,
+            },
             Note = state == UpdateRowState.Done ? w.With("upd.runs", ("to", r.To ?? "")) : null,
             ActionAddress = update ? "/updates" : null,
             ActionFields = update ? [("id", r.Id), ("at", at)] : [],
@@ -234,30 +261,22 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         h.Close(Tag.Div);
     }
 
-    // a machine with nothing to update: up to date, or a quiet card that says why that cannot be said (it needs a restart, only skipped ones, old lists, it is off or does not answer)
+    // a machine with nothing to update: the quiet card, "up to date", or with the tag that says why that cannot be said (off, no answer, a restart, only skipped ones, old lists)
     private void WriteQuiet(ref Html h, Words w, IReadOnlySet<string> reboot)
     {
         var shown = board.Groups.Select(g => g.Machine).ToHashSet(StringComparer.Ordinal);
         foreach (var q in board.Quiet.Where(q => !shown.Contains(q.Name)))
         {
             var restart = reboot.Contains(q.Name);
-            var group = new BoardGroup(q.Name, q.Os, [], q.ListsCheckedAt, q.RefreshDenied, q.Docker, q.ListsOld, q.Problem, q.Off);
-            if (BoardRules.IsCurrent(q) && !restart && q.Skipped == 0)
-            {
-                new UpdateList([]) { Title = q.Name, Subtitle = Subtitle(ref h, w, group, false), Symbol = "monitor", Current = true }.Write(ref h);
-                continue;
-            }
-            var head = new List<IComponent> { new El(Tag.B, new Text(q.Name)) };
-            if (q.Off) head.Add(Badge.OfText(w["upd.tag_off"], BadgeKind.No));
-            else if (q.Problem != HostProblem.None) head.Add(Badge.OfText(w["upd.tag_silent"], BadgeKind.No));
-            if (restart) head.Add(Badge.OfText(w["upd.tag_restart"], BadgeKind.Info));
-            if (q.Skipped > 0) head.Add(Badge.OfText(w.With("upd.tag_skipped", ("n", N(q.Skipped))), BadgeKind.No));
-            var lines = new List<IComponent> { new El(Tag.Div, [.. head]).Class("cluster") };
-            var words = Subtitle(ref h, w, group with { Off = false, Problem = HostProblem.None }, false);
-            if (q.Problem != HostProblem.None) words = (words is null ? "" : words + " \u00b7 ") + w["upd.m_" + ProblemView.Word(q.Problem)];
-            if (words is not null) lines.Add(new Muted(new Text(words)));
+            var tag = GroupTag(w, q.Off, q.Problem, restart);
+            var skipped = q.Skipped > 0 ? w.With("upd.tag_skipped", ("n", N(q.Skipped))) : null;
+            tag ??= skipped is not null ? Badge.OfText(skipped, BadgeKind.No) : q.ListsOld ? Badge.OfText(Old(ref h, w, q.ListsCheckedAt), BadgeKind.No) : null;
+            // what the tag does not say stands in the second line
+            var group = new BoardGroup(q.Name, q.Os, [], q.ListsCheckedAt, q.RefreshDenied, q.Docker, q.ListsOld && (q.Off || q.Problem != HostProblem.None || restart || q.Skipped > 0), q.Problem, q.Off);
+            var words = Subtitle(ref h, w, group, restart && (q.Off || q.Problem != HostProblem.None));
+            if (skipped is not null && (q.Off || q.Problem != HostProblem.None || restart)) words = (words is null ? "" : words + " \u00b7 ") + skipped;
             Open(ref h, Anchor(q.Name));
-            new Card(null, [.. lines]).Write(ref h);
+            new UpdateList([]) { Title = q.Name, Subtitle = words, Symbol = "monitor", Current = true, Tag = tag }.Write(ref h);
             h.Close(Tag.Div);
         }
     }

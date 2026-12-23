@@ -53,6 +53,8 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
     public override void Define(PageBody page)
     {
         page.Back("/updates");
+        // as the draft has them; a long name in the phone's bar is written smaller before it is cut, so both keys keep their place
+        page.LargeHeadings().FitBarTitle();
         if (_detail.Row is not { } row)
         {
             page.Title("upd.title");
@@ -206,6 +208,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
 
     private void SystemPackages(PageBody page, BoardRow row)
     {
+        page.SearchInPage();      // a phone has the search as a field above the table
         var host = _detail.Host!;
         page.TitleOf(BoardView.DisplayName(_words, row.Kind, row.Name)).HeadInBar();
         var running = row.State == UpdateStates.Running;
