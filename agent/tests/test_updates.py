@@ -20,6 +20,12 @@ PVE_FAILURE = [
     " pve-manager",
     "E: Sub-process /usr/bin/dpkg returned an error code (1)",
 ]
+# as dpkg-query printed it inside the agent's unit on Debian 13: a run killed in a postinst, and one killed while unpacking
+AFTER_KILL = ("apt-utils\tinstall\tunpacked\tok\n" "bash\tinstall\tinstalled\tok\n" "debianutils\tinstall\ttriggers-pending\tok\n"
+              "libbrotli1:amd64\tinstall\tunpacked\tok\n" "trial-slow\tinstall\thalf-configured\tok\n" "old-thing\tdeinstall\tconfig-files\tok\n")
+BROKEN_AFTER_KILL = ["apt-utils", "debianutils", "libbrotli1:amd64", "trial-slow"]
+MUST_REINSTALL = "bash\tinstall\tinstalled\tok\n" "perl-modules-5.40\tinstall\thalf-installed\treinstreq\n"
+HEALTHY = "bash\tinstall\tinstalled\tok\n" "old-thing\tdeinstall\tconfig-files\tok\n"
 AUDIT_BROKEN = [
     "The following packages are only half configured, probably due to problems",
     "configuring them the first time. The configuration should be retried using",
@@ -170,12 +176,15 @@ class KernelAndProxmoxTests(unittest.TestCase):
 
 
 class BrokenDatabaseTests(unittest.TestCase):
-    """dpkg --audit (lesend, ohne Root) zeigt halb eingerichtete Pakete schon in der Update-Liste: so findet der Benutzer den Weg zur Reparatur, auch wenn apt-get -s daran scheitert."""
+    """Halb eingerichtete Pakete stehen schon in der Update-Liste: so findet der Benutzer den Weg zur Reparatur, auch wenn apt-get -s daran scheitert. Gelesen mit dpkg-query
+    (ohne Root); `dpkg --audit` endet fuer den Agenten mit 2 (Sperrdatei) und wird dafuer nicht benutzt."""
 
-    def run_cmd(self, audit, sim_rc=0):
+    def run_cmd(self, listing, sim_rc=0):
         def fake(argv, timeout=30):
-            if argv[:2] == ["dpkg", "--audit"]:
-                return audit
+            if argv[:2] == ["dpkg-query", "-W"]:
+                return listing
+            if argv[0] == "dpkg":
+                return 2, "", "dpkg: error: unable to check lock file for dpkg database directory /var/lib/dpkg: Permission denied"
             if "dist-upgrade" in argv:
                 return (sim_rc, "Inst bash [1] (2 Debian [amd64])\n" if sim_rc == 0 else "", "" if sim_rc == 0 else "E: Unmet dependencies. Try 'apt --fix-broken install'")
             if "upgrade" in argv:
@@ -184,36 +193,37 @@ class BrokenDatabaseTests(unittest.TestCase):
                 return 0, "", ""
         return mock.patch.object(agent, "run_cmd", fake)
 
-    def test_a_healthy_database_reports_nothing(self):
-        with self.run_cmd((0, "", "")), mock.patch.object(agent, "is_proxmox", lambda *a, **k: False):
-            status, r = agent.collect_updates_apt()
-        self.assertEqual((status, r["broken"], r["unreadable"], r["count"]), (200, [], False, 1))
+    def read(self, listing, sim_rc=0):
+        with self.run_cmd(listing, sim_rc), mock.patch.object(agent, "is_proxmox", lambda *a, **k: False):
+            return agent.collect_updates_apt()
 
-    def test_half_configured_packages_are_listed(self):
-        with self.run_cmd((0, "\n".join(AUDIT_BROKEN), "")), mock.patch.object(agent, "is_proxmox", lambda *a, **k: False):
-            status, r = agent.collect_updates_apt()
-        self.assertEqual((status, r["broken"], r["unreadable"], r["count"]), (200, ["pve-manager", "proxmox-mail-forward"], False, 1))
+    def test_a_healthy_database_reports_nothing(self):
+        status, r = self.read((0, HEALTHY, ""))
+        self.assertEqual((status, r["broken"], r["brokenKnown"], r["unreadable"], r["count"]), (200, [], True, False, 1))
+
+    def test_the_states_of_a_killed_run_are_listed(self):
+        status, r = self.read((0, AFTER_KILL, ""))
+        self.assertEqual((status, r["broken"], r["brokenKnown"], r["unreadable"]), (200, BROKEN_AFTER_KILL, True, False))
+
+    def test_a_package_that_must_be_reinstalled_is_listed(self):
+        self.assertEqual(self.read((0, MUST_REINSTALL, ""))[1]["broken"], ["perl-modules-5.40"])
 
     def test_when_the_simulation_fails_because_of_them_the_answer_is_the_way_to_repair_not_an_error(self):
-        with self.run_cmd((0, "\n".join(AUDIT_BROKEN), ""), sim_rc=100), mock.patch.object(agent, "is_proxmox", lambda *a, **k: True):
-            status, r = agent.collect_updates_apt()
-        self.assertEqual((status, r["broken"], r["unreadable"], r["count"], r["packages"], r["proxmox"]), (200, ["pve-manager", "proxmox-mail-forward"], True, 0, [], True))
+        status, r = self.read((0, MUST_REINSTALL, ""), sim_rc=100)
+        self.assertEqual((status, r["broken"], r["unreadable"], r["count"], r["packages"]), (200, ["perl-modules-5.40"], True, 0, []))
 
     def test_a_failing_simulation_without_broken_packages_stays_an_error(self):
-        with self.run_cmd((0, "", ""), sim_rc=100):
-            status, r = agent.collect_updates_apt()
+        status, r = self.read((0, HEALTHY, ""), sim_rc=100)
         self.assertEqual((status, r["error"]), (500, "apt_failed"))
 
-    def test_dpkg_ending_with_1_and_output_is_a_finding(self):
-        with self.run_cmd((1, "\n".join(AUDIT_BROKEN), "")), mock.patch.object(agent, "is_proxmox", lambda *a, **k: False):
-            r = agent.collect_updates_apt()[1]
-        self.assertEqual((r["broken"], r["brokenKnown"]), (["pve-manager", "proxmox-mail-forward"], True))
+    def test_anything_but_a_read_listing_is_unknown_never_nothing(self):
+        for listing in (None, (1, HEALTHY, ""), (2, "", "boom"), (0, "", ""), (0, "boom\n", ""), (0, "a b c d\n", "")):
+            r = self.read(listing)[1]
+            self.assertEqual((r["broken"], r["brokenKnown"]), ([], False), listing)
 
-    def test_only_a_clean_audit_says_that_nothing_is_half_set_up(self):
-        for audit, known in (((0, "", ""), True), ((0, "  \n", ""), True), (None, False), ((1, "", ""), False), ((2, "boom", ""), False), ((1, "boom", ""), False)):
-            with self.run_cmd(audit), mock.patch.object(agent, "is_proxmox", lambda *a, **k: False):
-                r = agent.collect_updates_apt()[1]
-            self.assertEqual((r["broken"], r["brokenKnown"]), ([], known), audit)
+    def test_a_cut_listing_with_nothing_found_is_unknown(self):
+        with mock.patch.object(agent, "MAX_OUTPUT", len(HEALTHY)):
+            self.assertEqual(self.read((0, HEALTHY, ""))[1]["brokenKnown"], False)
 
 
 class HelperRunner:
