@@ -325,6 +325,7 @@ chart.goal = Target
 chart.series.none = {name}: no value.
 chart.no_value = no value
 chart.empty = No data for this period.
+spark.course = Values over time
 spark.empty = No data yet
 chart.legend = Legend
 chart.range = Period

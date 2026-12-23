@@ -105,6 +105,12 @@ folding-card
 foot-bar-of-a-step-flow
 form-dialog
 form-with-fields
+forms-of-an-area
+forms-of-the-columns
+forms-of-the-horizontal-bars
+forms-of-the-meter
+forms-of-the-ring
+forms-of-the-spark-and-the-number-tile
 gallery
 glance-parts
 grouped-list
@@ -224,6 +230,7 @@ sortable-list
 sound
 span-chooser
 spark-and-meter
+spark-with-its-times
 speak-button
 split-button
 start-by-script

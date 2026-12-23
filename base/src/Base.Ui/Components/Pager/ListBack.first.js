@@ -6,16 +6,41 @@
   const KEY = 'base.back:';
   const KEPT_MS = 30 * 60 * 1000;
 
-  // the element the rows of a pager are added to, in the page or in a fetched one
+  // the box of the list a pager goes on with: the day list or the table it stands in, else the list, day list or table right before it (also the only one inside what stands before). Null: the pager stays a link.
+  const boxOf = (pager) => {
+    const inside = pager.closest('.day-list, .day-fragment, .table-panel');
+    if (inside) return inside;
+    const before = pager.previousElementSibling;
+    if (!before) return null;
+    if (before.matches('ul, ol, .list, .day-list, .table-panel')) return before;
+    const found = before.querySelectorAll(':scope > ul, :scope > ol, :scope > .table-panel');
+    return found.length === 1 ? found[0] : null;
+  };
+
+  // the element of that box the rows are added to: the days of a day list, the body of a table (the table itself when it has groups), else the list itself
+  const rowsIn = (box) => {
+    if (!box) return null;
+    if (box.matches('.day-list, .day-fragment')) return box.querySelector(':scope > .day-days');
+    if (!box.matches('.table-panel')) return box;
+    const table = box.querySelector('table');
+    return table?.querySelector(':scope > tbody.t-grp') ? table : table?.tBodies[0] ?? null;
+  };
+
+  // the element the rows of a pager are added to, in the page or in a fetched one (there the same place is found by where the box stands among its kind)
   const listOf = (pager, doc) => {
     const into = pager.dataset.into;
     if (into) return doc.getElementById(into);
-    if (!('whole' in pager.dataset)) return pager.previousElementSibling;
-    const table = pager.closest('b-table') ?? pager.previousElementSibling;
-    const body = table?.querySelector('tbody');
-    if (!body || doc === document) return body ?? null;
-    return doc.querySelectorAll('tbody')[[...document.querySelectorAll('tbody')].indexOf(body)] ?? null;
+    // a Part pager of an app keeps the element right before it, whatever it is
+    if (!('whole' in pager.dataset) && !pager.closest('.day-list')) return pager.ownerDocument === doc ? pager.previousElementSibling : null;
+    const box = boxOf(pager);
+    if (!box) return null;
+    if (pager.ownerDocument === doc) return rowsIn(box);
+    const kind = box.matches('.table-panel') ? '.table-panel' : box.matches('.day-list') ? '.day-list' : box.tagName.toLowerCase() + (box.classList.length ? '.' + CSS.escape(box.classList[0]) : '');
+    return rowsIn(doc.querySelectorAll(kind)[[...document.querySelectorAll(kind)].indexOf(box)] ?? null);
   };
+
+  // the rows of a list: the entries of a table (also in groups), else what the list holds
+  const rowsOf = (list) => (list.tagName === 'TABLE' ? [...list.querySelectorAll(':scope > tbody > tr.t-row')] : [...list.children]);
 
   // the nearest area around an element that scrolls up and down by itself; null is the page
   const scrollerOf = (element) => {
@@ -26,7 +51,7 @@
   };
 
   // what names a row: its id, else where its first link leads
-  const rowKey = (row) => row.id || row.dataset?.id || row.querySelector?.('[id^="row-"]')?.id || row.querySelector?.('a[href]')?.getAttribute('href') || '';
+  const rowKey = (row) => row.id || row.dataset?.id || row.dataset?.day || row.querySelector?.('[id^="row-"]')?.id || row.querySelector?.('a[href]')?.getAttribute('href') || '';
 
   const addressOf = (pager) => {
     if (pager.dataset.back) return pager.dataset.back;
@@ -50,13 +75,12 @@
   // the first row that is still seen
   const firstSeen = (list) => {
     const top = Math.max(topOf(scrollerOf(list)), 0);
-    return [...list.children].find((row) => row.getBoundingClientRect().bottom > top + 1);
+    return rowsOf(list).find((row) => row.getBoundingClientRect().bottom > top + 1);
   };
 
   // puts the row where it stood; false while the rows it needs are not there (the area cannot scroll that far yet)
-  const place = (pager, state, sure) => {
-    const list = listOf(pager, document);
-    const row = list && [...list.children].find((r) => rowKey(r) === state.row);
+  const place = (list, state, sure) => {
+    const row = list && rowsOf(list).find((r) => rowKey(r) === state.row);
     if (!row) return false;
     const box = scrollerOf(list);
     const by = row.getBoundingClientRect().top - topOf(box) - state.off;
@@ -70,7 +94,7 @@
     return true;
   };
 
-  window.baseList = { listOf, scrollerOf, rowKey, addressOf, firstSeen, remember };
+  window.baseList = { listOf, boxOf, rowsOf, scrollerOf, rowKey, addressOf, firstSeen, remember };
 
   customElements.define('b-listback', class extends HTMLElement {
     connectedCallback() {
@@ -91,20 +115,22 @@
       }
       forget(address);
       history.scrollRestoration = 'manual';
+      // the element the rows are added to stays; the pager at its end is replaced by every load
+      const list = listOf(pager, document);
       const settle = () => {
-        const again = () => place(pager, state, true);
+        const again = () => place(list, state, true);
         again();
         window.navigation?.transition?.finished.then(again, () => {});
         if (document.readyState !== 'complete') addEventListener('load', again, { once: true });
       };
-      if (place(pager, state, false)) { settle(); return; }
+      if (place(list, state, false)) { settle(); return; }
       // the rows come first: the list stays unseen, never longer than a moment
       const root = document.documentElement;
       const show = () => root.classList.remove('b-returning');
       root.classList.add('b-returning');
       setTimeout(show, 4000);
       pager.back = {
-        ready: () => place(pager, state, false),
+        ready: () => place(list, state, false),
         done: () => { settle(); show(); pager.back = null; },
       };
       pager.comeBack?.();          // a soft page change: the pager is already awake
@@ -118,7 +144,7 @@
     for (const pager of document.querySelectorAll('b-pager')) {
       const list = listOf(pager, document);
       if (!list?.contains(link)) continue;
-      const row = [...list.children].find((r) => r.contains(link));
+      const row = rowsOf(list).find((r) => r.contains(link));
       if (row) remember(pager, row, list, true);
     }
   }, true);

@@ -2535,10 +2535,10 @@ await BehaveOwn("the bar's button sends the chosen rows to the confirmation, a d
         {
             await OpenCatalogWith("#c-day-list");
             var before = int.Parse(await Eval("document.querySelectorAll('#c-day-list section.day').length"));
-            await Eval("document.querySelector('#c-day-list .day-earlier a').scrollIntoView()");
+            await Eval("document.querySelector('#c-day-list .day-earlier').scrollIntoView()");
             expect(await Until("document.querySelectorAll('#c-day-list section.day').length > " + before, 6000), "no earlier days came in place");
             expect(await Eval("location.pathname") == "/base/catalog", "loading in place left the page");
-            expect(await Eval("document.querySelector('#c-day-list .day-earlier') === null") == "true", "the link stayed although the part had no further page");
+            expect(await Eval("document.querySelector('#c-day-list .day-earlier a') === null") == "true", "the link stayed although the part had no further page");
             expect(await Eval("document.querySelectorAll('#c-day-list section.day').length") == (before + 4).ToString(), "the part did not bring its four days");
         });
 
@@ -2652,6 +2652,202 @@ await BehaveOwn("the bar's button sends the chosen rows to the confirmation, a d
             expect(await Eval("scrollY") == "0", "the page scrolled");
             expect(await Eval("new Set([...document.querySelectorAll('.split-list > li')].map((e) => e.querySelector('[id]')?.id || e.id)).size === " + Rows) == "true", "a row came twice");
             await Shot("endless-split");
+        });
+
+        // tables and day lists go on as lists do (decision 879). The rows are made for the case and taken away again
+        async Task Sql(string statement)
+        {
+            var command = Environment.GetEnvironmentVariable("WALK_SQL");
+            if (string.IsNullOrEmpty(command)) throw new InvalidOperationException("WALK_SQL is not set");
+            using var psql = Process.Start(new ProcessStartInfo(Bash()) { ArgumentList = { "-c", command }, RedirectStandardInput = true, RedirectStandardOutput = true })!;
+            await psql.StandardInput.WriteAsync(statement);
+            psql.StandardInput.Close();
+            await psql.StandardOutput.ReadToEndAsync();
+            await psql.WaitForExitAsync();
+            if (psql.ExitCode != 0) throw new InvalidOperationException("the database did not take: " + statement);
+        }
+        static double Num(string text) => double.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : double.NaN;
+        const string TableRows = "document.querySelectorAll('tbody tr.t-row').length";
+        const string ToEnd = "window.scrollTo(0, document.documentElement.scrollHeight)";
+        async Task ScrollFor(string count, int want)
+        {
+            for (var i = 0; i < 14 && int.Parse(await Eval("String(" + count + ")")) < want; i++) { await Eval(ToEnd); await Task.Delay(350); }
+        }
+
+        await BehaveOwn("long list, tables: the start app's list goes on by itself, an added row ticks and has its menu, the foot counts, and from an entry of page 3 the way back finds the row (1440 and 375)", async expect =>
+        {
+            await Sql("insert into sk_items (id, user_id, title, note, done, created_at) select ('00000000-0000-7000-8000-ffff' || lpad(n::text, 8, '0'))::uuid, u.id, 'Long ' || n, '', false, now() from generate_series(1, 130) n, (select id from users order by created_at limit 1) u");
+            try
+            {
+                foreach (var (width, height) in new[] { (1440, 900), (375, 812) })
+                {
+                    await SetView(width, height);
+                    await Open(address + "/");
+                    await Task.Delay(500);
+                    var all = int.Parse(await Eval("document.querySelector('b-pager').dataset.total"));
+                    expect(await Eval(TableRows) == "50", $"{width}: rows were loaded before the end came near");
+                    expect(await Eval("getComputedStyle(document.querySelector('a.pager-go')).display") == "none", $"{width}: a link 'Next' is seen");
+                    await ScrollFor(TableRows, all);
+                    expect(await Eval(TableRows) == all.ToString(), $"{width}: not every row came by scrolling");
+                    expect(await Eval("document.querySelectorAll('tbody').length + document.querySelectorAll('thead').length") == "2", $"{width}: a second head or body");
+                    expect(await Eval("new Set([...document.querySelectorAll('tbody tr.t-row')].map((r) => r.dataset.id)).size === " + TableRows) == "true", $"{width}: a row came twice");
+                    expect(await Eval("document.querySelector('.table-foot [data-shown]').textContent.startsWith('" + all + " ')") == "true", $"{width}: the foot does not count the added rows");
+                    expect(await Eval("[...document.querySelectorAll('tbody tr.t-row')].every((r) => r.querySelector('.t-more b-menu, td.c-act b-menu'))") == "true", $"{width}: an added row has no menu");
+                    await Eval("document.querySelectorAll('tbody tr.t-row')[110].querySelector('input.t-check').click()");
+                    expect(await Eval("document.querySelectorAll('tbody tr.t-row')[110].classList.contains('selected')") == "true", $"{width}: an added row cannot be ticked");
+                    expect(await Eval("document.querySelector('thead th.c-sel input').indeterminate") == "true", $"{width}: 'select all' does not see the added row");
+                    await Eval("document.querySelector('thead th.c-sel input').click()");
+                    expect(await Eval("document.querySelectorAll('tbody input.t-check:checked').length === " + TableRows) == "true", $"{width}: 'select all' did not tick every loaded row");
+                    await Eval("document.querySelector('thead th.c-sel input').click()");
+                    if (width >= 900)
+                    {
+                        await Eval("(() => { const r = document.querySelectorAll('tbody tr.t-row')[110]; r.scrollIntoView({ block: 'center' }); r.querySelector('td.c-act summary').click(); return 1; })()");
+                        await Task.Delay(300);
+                        expect(await Eval("document.querySelectorAll('tbody tr.t-row')[110].querySelector('td.c-act details').open") == "true", $"{width}: the menu of an added row did not open");
+                        await Shot("endless-items-menu");
+                        await Eval("document.querySelectorAll('tbody tr.t-row')[110].querySelector('td.c-act details').open = false");
+                    }
+                    // an entry of the third page, and back to its row
+                    await Eval("document.querySelectorAll('tbody tr.t-row')[110].scrollIntoView({ block: 'center' })");
+                    await Task.Delay(500);
+                    var id = await Eval("document.querySelectorAll('tbody tr.t-row')[110].dataset.id");
+                    var top = "String(document.querySelector('tbody tr.t-row[data-id=\"" + id + "\"]')?.getBoundingClientRect().top ?? 'none')";
+                    var was = Num(await Eval(top));
+                    expect(await Eval("location.search") == "?page=3", $"{width}: the address did not follow to page 3");
+                    await Eval("document.querySelector('tbody tr.t-row[data-id=\"" + id + "\"] td.c-title a').click()");
+                    expect(await Until("location.pathname.startsWith('/items/') && document.readyState === 'complete'", 6000), $"{width}: the entry did not open");
+                    await Task.Delay(400);
+                    await Eval("history.back()");
+                    // a list with page numbers begins again at the page its first row in place was on, so the page of the address is loaded first
+                    expect(await Until("location.pathname === '/' && document.readyState === 'complete' && document.querySelector('b-pager')?.dataset.lo === '1' && !document.documentElement.classList.contains('b-returning') && " + top + " !== 'none'", 10000), $"{width}: the list did not come back with the row");
+                    await Task.Delay(1000);
+                    var now = Num(await Eval(top));
+                    expect(Math.Abs(now - was) <= 2, $"{width}: the row stood at {was:0} px and stands at {now:0} px");
+                    await Shot($"endless-items-{width}");
+                    await Eval("sessionStorage.clear()");
+                }
+            }
+            finally { await Sql("delete from sk_items where title like 'Long %'"); }
+        });
+
+        await BehaveOwn("long list, tables: a load that fails says so in the foot with 'Try again', and trying again brings the rows (wide)", async expect =>
+        {
+            await Sql("insert into sk_items (id, user_id, title, note, done, created_at) select ('00000000-0000-7000-8000-ffff' || lpad(n::text, 8, '0'))::uuid, u.id, 'Long ' || n, '', false, now() from generate_series(1, 60) n, (select id from users order by created_at limit 1) u");
+            await SetView(1440, 900);
+            await cdp.Send("Network.enable");
+            try
+            {
+                await cdp.Send("Network.setBlockedURLs", new JsonObject { ["urls"] = new JsonArray { "*page=2*" } });
+                await Open(address + "/");
+                await Eval(ToEnd);
+                expect(await Until("document.querySelector('b-pager').dataset.state === 'failed'", 8000), "a failed load was not noticed");
+                expect(await Eval("getComputedStyle(document.querySelector('.table-foot .pager-fail')).display") != "none", "'could not load' is not seen");
+                await Eval(ToEnd);
+                await Shot("endless-items-failed");
+                await cdp.Send("Network.setBlockedURLs", new JsonObject { ["urls"] = new JsonArray() });
+                await Click(".table-foot a.pager-retry");
+                expect(await Until(TableRows + " > 50", 6000), "'Try again' brought no rows");
+            }
+            finally
+            {
+                await cdp.Send("Network.setBlockedURLs", new JsonObject { ["urls"] = new JsonArray() });
+                await Sql("delete from sk_items where title like 'Long %'");
+            }
+        });
+
+        await BehaveOwn("long list, tables: the people, a table with the pager after it, go on by themselves (375 and wide)", async expect =>
+        {
+            await Sql("insert into users (id, name, password_hash, totp_secret, totp_confirmed, roles, state) select ('00000000-0000-7000-8000-ffff' || lpad(n::text, 8, '0'))::uuid, 'long' || lpad(n::text, 3, '0'), '', '', true, array['member'], 'active' from generate_series(1, 120) n");
+            try
+            {
+                foreach (var (width, height) in new[] { (375, 812), (1440, 900) })
+                {
+                    await SetView(width, height);
+                    await Open(address + "/people");
+                    await Task.Delay(500);
+                    await ScrollFor(TableRows, 120);
+                    expect(int.Parse(await Eval("String(" + TableRows + ")")) >= 120, $"{width}: the people did not go on");
+                    expect(await Eval("document.querySelectorAll('.table-panel').length") == "1", $"{width}: a second table");
+                }
+            }
+            finally { await Sql("delete from users where name like 'long%'"); }
+        });
+
+        await Behave("long list, tables: a table with groups goes on without beginning a group twice, added rows tick, fold, stand under their heads and have their menu, a hidden column stays hidden (375 and wide)", async expect =>
+        {
+            foreach (var (width, height) in new[] { (1440, 900), (375, 812) })
+            {
+                await SetView(width, height);
+                await Open(address + "/base/catalog/long-groups");
+                await Eval("localStorage.setItem('b-table-cols:catalog-groups', '{\"1\":true}')");
+                await Open(address + "/base/catalog/long-groups");
+                await Task.Delay(500);
+                await ScrollFor(TableRows, 120);
+                expect(await Eval(TableRows) == "120", $"{width}: not every row came");
+                // the rows stand under their heads, as wide as these, from the first to the last
+                expect(await Eval("(() => { const heads = [...document.querySelectorAll('thead th')]; return ['1', '100'].every((at) => [...document.querySelectorAll('tbody tr.t-row')][at].getClientRects().length > 0 && heads.every((th, i) => { const td = [...document.querySelectorAll('tbody tr.t-row')][at].children[i]; return !th.offsetWidth || !td?.offsetWidth || Math.abs(td.getBoundingClientRect().left - th.getBoundingClientRect().left) < 1; })); })()") == "true", $"{width}: an added row does not stand under the heads");
+                expect(await Eval("[...document.querySelectorAll('tbody.t-grp .t-gname')].map((e) => e.textContent).join()") == "Group 1,Group 2,Group 3", $"{width}: a group was begun twice");
+                expect(await Eval("[...document.querySelectorAll('tbody.t-grp')].map((g) => g.querySelectorAll('tr.t-row').length).join()") == "40,40,40", $"{width}: a row stands in the wrong group");
+                expect(await Eval("document.querySelectorAll('tbody tr.t-detail').length") == "120", $"{width}: the details of the rows did not come with them");
+                expect(await Eval("[...document.querySelectorAll('tbody tr.t-row > td.c-col')].every((td) => td.classList.contains('t-hid'))") == "true", $"{width}: an added row shows the hidden column");
+                expect(await Eval("new Set([...document.querySelectorAll('tbody td.c-gname')].map((td) => td.colSpan)).size") == "1", $"{width}: the group heads span differently");
+                expect(await Eval("document.querySelector('.table-foot [data-shown]').textContent.startsWith('120 ')") == "true", $"{width}: the foot does not count");
+                expect(await Eval("[...document.querySelectorAll('tbody tr.t-row')].every((r) => r.querySelector('td.c-act b-menu'))") == "true", $"{width}: an added row has no menu");
+                await Eval("document.querySelectorAll('tbody tr.t-row')[100].querySelector('input.t-check').click()");
+                expect(await Eval("document.querySelectorAll('tbody tr.t-row')[100].classList.contains('selected')") == "true", $"{width}: an added row cannot be ticked");
+                await Eval("document.querySelectorAll('tbody tr.t-row')[100].querySelector('input.t-fold-in').click()");
+                expect(await Eval("document.querySelectorAll('tbody tr.t-row')[100].nextElementSibling.getBoundingClientRect().height > 0") == "true", $"{width}: an added row does not fold open");
+                await Eval("document.querySelectorAll('tbody tr.t-row')[100].scrollIntoView({ block: 'center' })");
+                await Task.Delay(300);
+                await Shot($"endless-groups-{width}");
+                await Eval("localStorage.clear(); sessionStorage.clear()");
+            }
+        });
+
+        foreach (var soft in new[] { false, true })
+            await Behave($"long list, back to the same row of a table, {(soft ? "over a soft page change" : "with a plain load")} (wide and 375)", async expect =>
+            {
+                const string Row = "[...document.querySelectorAll('tbody tr.t-row')].find((r) => r.querySelector('td.c-title .t-text')?.textContent.trim() === 'Row 90')";
+                const string Top = "String(" + Row + "?.getBoundingClientRect().top ?? 'none')";
+                foreach (var (width, height) in new[] { (1440, 900), (375, 812) })
+                {
+                    await SetView(width, height);
+                    await Open(address + "/base/catalog/long-groups" + (soft ? "?bar=1" : ""));
+                    await Task.Delay(500);
+                    await ScrollFor(TableRows, 100);
+                    await Eval(Row + ".scrollIntoView({ block: 'center' })");
+                    await Task.Delay(300);
+                    var was = Num(await Eval(Top));
+                    if (soft) await Eval("window.__same = 1; document.querySelector('[data-keep]').setAttribute('data-keep-on', '')");
+                    await Eval(Row + ".querySelector('td.c-title a').click()");
+                    expect(await Until("location.pathname === '/base/catalog/long-entry' && document.readyState === 'complete'", 6000), $"{width}: the entry did not open");
+                    await Task.Delay(500);
+                    await Eval("history.back()");
+                    expect(await Until("location.pathname === '/base/catalog/long-groups' && document.readyState === 'complete' && " + Top + " !== 'none'", 8000), $"{width}: the table did not come back with row 90");
+                    await Task.Delay(1000);
+                    var now = Num(await Eval(Top));
+                    expect(await Eval(TableRows) != "0" && !double.IsNaN(was), $"{width}: row 90 was not there to leave from ({await Eval(TableRows)} rows)");
+                    expect(Math.Abs(now - was) <= 2, $"{width}: row 90 stood at {was:0} px and stands at {now:0} px");
+                    expect(await Eval("document.documentElement.classList.contains('b-returning')") == "false", $"{width}: the table stayed unseen");
+                    await Eval("sessionStorage.clear()");
+                }
+            });
+
+        await Behave("long list, a day list without a part goes on from the whole next page, a day split between two pages stays one (375 and wide)", async expect =>
+        {
+            const string Rows = "document.querySelectorAll('.day-days li.day-item').length";
+            foreach (var (width, height) in new[] { (375, 812), (1440, 900) })
+            {
+                await SetView(width, height);
+                await Open(address + "/base/catalog/long-days");
+                await Task.Delay(500);
+                expect(await Eval("getComputedStyle(document.querySelector('.day-earlier a.pager-go')).display") == "none", $"{width}: 'Earlier' is seen");
+                await ScrollFor(Rows, 100);
+                expect(await Eval(Rows) == "100", $"{width}: not every row came");
+                expect(await Eval("new Set([...document.querySelectorAll('.day-days > section.day')].map((d) => d.dataset.day)).size + ',' + document.querySelectorAll('.day-days > section.day').length") == "15,15", $"{width}: a day was begun twice");
+                expect(await Eval("document.querySelectorAll('b-days').length") == "1", $"{width}: a second list");
+                await Shot($"endless-days-{width}");
+            }
         });
 
         const string PagedRows = "document.querySelectorAll('#list-rows > li').length";
