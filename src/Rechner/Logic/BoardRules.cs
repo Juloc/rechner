@@ -132,7 +132,7 @@ public static class BoardRules
         var running = state == UpdateStates.Running;
         return new(SystemId(h.HostId), BoardRow.System, OsName(os), h.Name, null, null, h.Packages.Sum(p => (long)p.SizeKb) is var kb and > 0 ? kb * 1024 : null, h.Security > 0 || (running || state == UpdateStates.Done) && run!.Packages.Any(p => p.Security), run is null ? h.Kernel : run.Restart, state,
             !running && !SystemRunRules.MayStillRun(run) && SystemRunRules.Why(h) is null, (running || state == UpdateStates.Done) && !run!.IsRepair ? run.Total : h.Packages.Count, run is null ? null : JobOf(run, now), broken, Mark: SkipRules.Mark(h.Packages),
-            Why: state == UpdateStates.Ready ? SystemRunRules.Why(h) : null, ListsCheckedAt: h.ListsCheckedAt);
+            Why: state == UpdateStates.Ready ? SystemRunRules.Why(h) : null, ListsCheckedAt: h.ListsCheckedAt, KernelWaits: h.Packages.Any(p => p.Kernel && p.Kept));
     }
 
     /// <summary>The install whose own packages the page of a machine shows: one that runs, or one that worked within a day with nothing new waiting (held back ones aside). A repair has none.</summary>
@@ -213,6 +213,8 @@ public static class BoardRules
         UpdateStates.PutBack => "put_back",
         UpdateStates.Failed => "failed",
         UpdateStates.Unknown => "unknown",
+        // it worked; what is left waits for more than this button
+        _ when r.Job is { Outcome: UpdateStates.Done } && r.Why == SystemRunRules.AllKept => "done",
         _ => r.Startable ? "ready" : "waits",
     };
 
@@ -251,7 +253,7 @@ public static class BoardRules
     {
         var rows = board.Rows.ToList();
         var running = rows.Where(r => r.State == UpdateStates.Running).ToList();
-        var ready = rows.Where(r => r.State == UpdateStates.Ready).ToList();
+        var ready = rows.Where(r => r.State == UpdateStates.Ready && r.Open).ToList();
         var failed = rows.Where(r => r.State is UpdateStates.PutBack or UpdateStates.Failed).ToList();
         var waiting = ready.Concat(running).ToList();
         var security = waiting.Count(r => r.Security);
@@ -268,7 +270,7 @@ public static class BoardRules
         if (failed.Count > 0) return new Hero(UpdateHeroState.Failed, failed.Count, 0, 0, restart, null);
         if (board.Source != UpdateProblem.None || board.Quiet.Any(q => q.ListsOld)) return null;
         // "all is up to date" only when nothing waits, nothing is put aside and no machine needs a restart
-        return restart == 0 && board.Skipped is not { Count: > 0 } ? new Hero(UpdateHeroState.Done, 0, 0, 0, 0, null) : new Hero(UpdateHeroState.Ready, 0, 0, 0, restart, null);
+        return restart == 0 && board.Skipped is not { Count: > 0 } && !rows.Any(r => r.State == UpdateStates.Ready) ? new Hero(UpdateHeroState.Done, 0, 0, 0, 0, null) : new Hero(UpdateHeroState.Ready, 0, 0, 0, restart, null);
     }
 
     /// <summary>The words of the outcome code; an unknown one is the general word.</summary>

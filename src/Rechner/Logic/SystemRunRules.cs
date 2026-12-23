@@ -7,7 +7,7 @@ namespace Rechner.Updates;
 /// <summary>What the follower does with an open install.</summary>
 public enum RunStep { Wait, Progress, ReadAgain, End }
 
-public readonly record struct Judgement(RunStep Step, string State = "", string Code = "", int Done = 0, int Total = 0, bool? Restart = null);
+public readonly record struct Judgement(RunStep Step, string State = "", string Code = "", int Done = 0, int Total = 0, bool? Restart = null, DateTimeOffset? EndedAt = null);
 
 /// <summary>The rules of installing system packages: when it may start and what an agent's job list means for an open row. Pure.</summary>
 public static class SystemRunRules
@@ -49,7 +49,7 @@ public static class SystemRunRules
     /// <summary>Why nothing can be installed on this machine now (a code with a text <c>err.sys.*</c>), or null.</summary>
     public static string? Why(HostUpdates h) => h.Problem switch
     {
-        HostProblem.None => h.Broken ? h.Unsettled ? "checking" : "broken" : h.ListsOld ? "lists_old" : h.Packages.Count == 0 ? "nothing" : h.Removals > 0 ? "removals" : !Goes(h).Any() ? "all_kept" : Space(h),
+        HostProblem.None => h.Broken ? h.Unsettled ? "checking" : "broken" : h.ListsOld ? "lists_old" : h.Packages.Count == 0 ? "nothing" : h.Removals > 0 ? "removals" : !Goes(h).Any() ? AllKept : Space(h),
         HostProblem.Offline or HostProblem.NoAgent => "offline",
         HostProblem.NotPermitted => "not_permitted",
         _ => "away",
@@ -89,6 +89,12 @@ public static class SystemRunRules
     public static bool Changed(SystemStart shown, IReadOnlyList<PackageUpdate> packages, bool restart) =>
         restart != shown.Restart || TouchesContainers(packages) != shown.Containers || packages.Any(p => !shown.Shown.Contains(Seen(p)));
 
+    /// <summary>When a run ended: the agent's own time, for Rechner may read the end much later (an update of docker takes it and the link away). A time before the start or after now is not believed.</summary>
+    public static DateTimeOffset Ended(SystemRun run, DateTimeOffset? told, DateTimeOffset now) => told is { } at && at >= run.StartedAt.AddMinutes(-1) && at <= now ? (at < run.StartedAt ? run.StartedAt : at) : now;
+
+    /// <summary>Everything that waits would be held back: a press installs nothing, so it is no open update.</summary>
+    public const string AllKept = "all_kept";
+
     public static Judgement Judge(SystemRun run, HostReading<AgentJob> jobs, DateTimeOffset now)
     {
         var age = now - run.StartedAt;
@@ -102,7 +108,7 @@ public static class SystemRunRules
         }
         var total = job.Total is > 0 ? job.Total.Value : run.Total;
         var done = Math.Clamp(job.Done ?? run.Done, 0, total);
-        return job.State switch
+        var judged = job.State switch
         {
             // the agent gave up waiting for its helper: apt may go on
             "failed" when job.Error is "timeout" or "helper_closed" => new(RunStep.End, RunStates.Unknown, "interrupted", done, total),
@@ -116,5 +122,6 @@ public static class SystemRunRules
             "interrupted" => new(RunStep.End, RunStates.Unknown, "interrupted", done, total),
             _ => age > Longest ? tooLong : new(RunStep.Wait),
         };
+        return judged with { EndedAt = job.FinishedAt };
     }
 }

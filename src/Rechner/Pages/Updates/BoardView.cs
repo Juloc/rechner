@@ -190,6 +190,12 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
     private static string Why(Words w, BoardRow r)
     {
         var code = r.Kind == BoardRow.System ? r.Why : null;
+        if (code == SystemRunRules.AllKept)
+        {
+            // an install that worked a moment ago says so first; what is left is mostly a new kernel
+            var left = w[r.KernelWaits ? "upd.kernel_waits" : "upd.rest_waits"];
+            return r.Job is { Outcome: UpdateStates.Done } ? w[r.KernelWaits ? "upd.done_kernel_waits" : "upd.done_rest_waits"] : left;
+        }
         return code == "lists_old" ? w["upd.short_search_first"] : w.Or("upd.why_not." + code, w["upd.why_not.other"]);
     }
 

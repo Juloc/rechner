@@ -6,8 +6,11 @@ namespace Rechner.Updates;
 /// <summary>One row of the updates page: an app, the agents of a machine, JulOS, or (kind <c>system</c>) the system packages of a machine. <c>Mark</c> is what a skip remembers: the version that waits, for system packages the fingerprint of the set.</summary>
 public sealed record BoardRow(
     string Id, string Kind, string Name, string Machine, string? From, string? To, long? SizeBytes, bool Security, bool Restart, string State, bool Startable, int Packages = 0, UpdateJob? Job = null, bool Broken = false, IReadOnlyList<string>? Notes = null, int? Seconds = null, string Mark = "", DateOnly? NotesDate = null,
-    string? Why = null, DateTimeOffset? ListsCheckedAt = null)
+    string? Why = null, DateTimeOffset? ListsCheckedAt = null, bool KernelWaits = false)
 {
+    /// <summary>Counts as open: it runs, or it waits and a press would install something.</summary>
+    public bool Open => State == UpdateStates.Running || State == UpdateStates.Ready && Why != SystemRunRules.AllKept;
+
     public const string System = "system";
 }
 

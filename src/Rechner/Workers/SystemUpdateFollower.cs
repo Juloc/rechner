@@ -101,7 +101,7 @@ public sealed class SystemUpdateFollower(IHostSource source, NpgsqlDataSource db
         if (judged.Step == RunStep.Wait) return;
         await using var tx = await SqlTx.BeginAsync(db, ct);
         if (judged.Step == RunStep.Progress) await SystemUpdates.Progress(tx, run.Id, judged.Done, judged.Total, ct);
-        else await SystemUpdates.Finish(tx, run.Id, judged.State, judged.Code, restart, judged.Done, time.GetUtcNow(), ct, held);
+        else await SystemUpdates.Finish(tx, run.Id, judged.State, judged.Code, restart, judged.Done, SystemRunRules.Ended(run, judged.EndedAt, time.GetUtcNow()), ct, held);
         await tx.CommitAsync(ct);
         if (judged.Step == RunStep.End) counts.Clear();
     }

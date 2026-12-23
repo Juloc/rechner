@@ -17,5 +17,5 @@ public enum OrderResult
     Refused,
 }
 
-/// <summary>One entry of the agent's job list (<c>GET /v1/host/jobs</c>). <paramref name="State"/> is the agent's word: running, done, failed, interrupted, accepted.</summary>
-public sealed record AgentJob(string Job, string Action, string State, int? Done, int? Total, string? Error, bool? RebootRequired, bool NeedsRepair);
+/// <summary>One entry of the agent's job list (<c>GET /v1/host/jobs</c>). <paramref name="State"/> is the agent's word: running, done, failed, interrupted, accepted; <paramref name="FinishedAt"/> its own time of the end.</summary>
+public sealed record AgentJob(string Job, string Action, string State, int? Done, int? Total, string? Error, bool? RebootRequired, bool NeedsRepair, DateTimeOffset? FinishedAt = null);

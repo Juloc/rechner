@@ -103,7 +103,8 @@ public static class AgentMap
             if (job.Length == 0) continue;
             var result = Prop(j, "result", out var r) ? r : default;
             list.Add(new(job, Str(j, "action"), Str(j, "state"), Count(j, "done"), Count(j, "total"), Str(result, "error") is { Length: > 0 } error ? error : null,
-                Prop(result, "rebootRequired", out var reboot) && reboot.ValueKind is JsonValueKind.True or JsonValueKind.False ? reboot.GetBoolean() : null, Bool(result, "needsRepair")));
+                Prop(result, "rebootRequired", out var reboot) && reboot.ValueKind is JsonValueKind.True or JsonValueKind.False ? reboot.GetBoolean() : null, Bool(result, "needsRepair"),
+                Prop(j, "finishedAt", out var end) && end.ValueKind == JsonValueKind.Number && end.TryGetInt64(out var unix) && unix is > 0 and < 253_402_000_000 ? DateTimeOffset.FromUnixTimeSeconds(unix) : null));
         }
         return list;
     }

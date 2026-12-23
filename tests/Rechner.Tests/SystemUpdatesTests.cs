@@ -401,6 +401,39 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         Assert.DoesNotContain("No restart", without);
     }
 
+    // the real case of 23 December: all went in but a new kernel, and docker's restart kept Rechner from reading the end for half an hour
+    [Fact]
+    public async Task After_a_good_install_a_held_back_kernel_is_said_plainly_and_is_no_open_update()
+    {
+        await Confirm();
+        var job = Assert.Single(await JobIds());
+        await _kit.ColumnAsync("update system_updates set started_at = now() - interval '30 minutes' returning id::text");
+        var ended = DateTimeOffset.UtcNow.AddMinutes(-28).ToUnixTimeSeconds();
+        _julos.SetAgent(FakeJulos.Heim, Jobs, 200, FakeJulos.JobsJson(job, "done", 3, 3, """{"ok":true,"rebootRequired":true}""").Replace("\"action\"", "\"finishedAt\":" + ended + ",\"action\""));
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, """{"manager":"apt","count":2,"packages":[{"name":"linux-image-amd64","from":"6.12.5-1","to":"6.12.6-1","security":true},{"name":"linux-image-6.12.6-amd64","from":null,"to":"6.12.6-1","security":true,"new":true}],"keptBack":["linux-image-amd64"]}""");
+        await Follower().TickAsync(default);
+        Assert.Equal(["done ok"], await States());
+        Assert.Equal([ended.ToString(System.Globalization.CultureInfo.InvariantCulture)], await _kit.ColumnAsync("select extract(epoch from ended_at)::bigint from system_updates"));
+        var list = await Page("/updates");
+        Assert.Contains("only a new kernel waits", list);
+        Assert.DoesNotContain("Not possible", list);
+        Assert.DoesNotContain("1 security", list);
+        var page = await Page(Detail);
+        Assert.Contains("done", page);
+        Assert.DoesNotContain("waiting</span>", page);
+    }
+
+    [Theory]
+    [InlineData(-5, true)]
+    [InlineData(5, false)]                                                       // after now: not believed
+    [InlineData(-90, false)]                                                     // before the start: not believed
+    public void The_agents_own_time_of_the_end_counts_when_it_can_be_true(int minutes, bool believed)
+    {
+        var now = new DateTimeOffset(2026, 12, 23, 13, 47, 0, TimeSpan.Zero);
+        var run = new SystemRun(Guid.CreateVersion7(), "a", "", Guid.Empty, now.AddMinutes(-30), null, [], 0, 1, RunStates.Running, null, false);
+        Assert.Equal(believed ? now.AddMinutes(minutes) : now, SystemRunRules.Ended(run, now.AddMinutes(minutes), now));
+    }
+
     [Fact]
     public async Task What_the_run_holds_back_is_named_and_not_counted_and_brings_no_restart()
     {
