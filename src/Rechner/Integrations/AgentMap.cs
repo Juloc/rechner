@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Rechner.Hosts;
+using Rechner.Updates;
 
 namespace Rechner;
 
@@ -120,6 +121,22 @@ public static class AgentMap
     private sealed record Row(int Pid, int Ppid, string Name, string User, string State, double Cpu, long Rss, int Threads, long Start, int Nice, string Cmd);
 
     /// <summary>Whether the agent says that its process list leaves nothing out (it cuts a long one).</summary>
+    private const int MaxName = 60, MaxItems = 300;
+
+    /// <summary>What <c>GET /v1/host/restart</c> says, with the words of the permission file from <c>/v1/health</c>. Names are cut; a code is kept only as the short word it is.</summary>
+    public static RestartReading Restart(JsonElement body, JsonElement health)
+    {
+        var allow = Items(health, "allow").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToHashSet(StringComparer.Ordinal);
+        static string? Some(JsonElement e, string name) => Str(e, name) is { Length: > 0 } v ? v : null;
+        static List<RestartItem> List(JsonElement e, string name) =>
+            Items(e, name).Take(MaxItems).Where(x => x.ValueKind == JsonValueKind.Object && Str(x, "name").Length > 0).Select(x => new RestartItem(Cut(Str(x, "name")), Str(x, "code"))).ToList();
+        return new(HostProblem.None, Bool(body, "needed"), Some(body, "newKernel"), Bool(body, "kernelWaits"), Some(body, "blocked"), Str(body, "phase", "unknown"), Some(body, "job"),
+            List(body, "fixed"), List(body, "missing"), allow.Contains("reboot"), allow.Contains("updates"), Some(body, "code"));
+    }
+
+    // never in the middle of a pair of characters
+    private static string Cut(string name) => name.Length <= MaxName ? name : name[..(char.IsHighSurrogate(name[MaxName - 1]) ? MaxName - 1 : MaxName)];
+
     public static bool WholeList(JsonElement body) => Prop(body, "truncated", out var t) && t.ValueKind == JsonValueKind.False;
 
     /// <summary>

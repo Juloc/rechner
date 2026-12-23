@@ -80,6 +80,8 @@ public static class RechnerHost
         builder.Services.AddSingleton<Updates.BrokenWatch>();
         builder.Services.AddSingleton<Updates.SystemUpdateFollower>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Updates.SystemUpdateFollower>());
+        builder.Services.AddSingleton<Updates.RestartFollower>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Updates.RestartFollower>());
         builder.Services.AddSingleton<Updates.ListRefresher>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Updates.ListRefresher>());
         // the history of the curves: who looks (the page's service tells it) and the worker that reads the machines and keeps the table

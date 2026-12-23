@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Hosting;
 using Rechner.Hosts;
+using Rechner.Updates;
 
 namespace Rechner;
 
@@ -53,6 +54,12 @@ public sealed class ChosenHosts(IHubLink link, JulosHosts julos, FakeHosts fake,
     public async ValueTask<OrderResult> Repair(string? person, string hostId, string jobId, CancellationToken ct) => await Pick() is { } s ? await s.Repair(person, hostId, jobId, ct) : OrderResult.Refused;
 
     public async ValueTask<HostReading<AgentJob>> Jobs(string? person, string hostId, CancellationToken ct) => await Pick() is { } s ? await s.Jobs(person, hostId, ct) : HostReading<AgentJob>.Failed(None());
+
+    public async ValueTask<RestartReading?> ReadRestart(string? person, string hostId, CancellationToken ct) => await Pick() is { } s ? await s.ReadRestart(person, hostId, ct) : null;
+
+    public async ValueTask<OrderResult> Restart(string? person, string hostId, string jobId, bool kernel, CancellationToken ct) => await Pick() is { } s ? await s.Restart(person, hostId, jobId, kernel, ct) : OrderResult.Refused;
+
+    public async ValueTask<OrderResult> RepairRestart(string? person, string hostId, string jobId, CancellationToken ct) => await Pick() is { } s ? await s.RepairRestart(person, hostId, jobId, ct) : OrderResult.Refused;
 
     public async ValueTask<OverviewData> Overview(string? person) => await Pick() is { } s ? await s.Overview(person) : new([], [], [], -1, None());
 }

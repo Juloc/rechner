@@ -23,7 +23,8 @@ public sealed record QuietMachine(string Name, HostProblem Problem, bool Off = f
 /// <summary>A finished update the app knows of: an item of the door that was done or put back, or an install of system packages that worked. <paramref name="Id"/> is the item's id (its picture).</summary>
 public sealed record PastUpdate(string Id, string Kind, string Name, string? Version, DateTimeOffset At, bool PutBack, string Machine = "");
 
-public sealed record UpdateBoard(Machines Machines, UpdateProblem Source, DateTimeOffset? CheckedAt, IReadOnlyList<BoardGroup> Groups, IReadOnlyList<QuietMachine> Quiet, IReadOnlyList<PastUpdate>? History = null, IReadOnlyList<BoardRow>? Skipped = null)
+public sealed record UpdateBoard(Machines Machines, UpdateProblem Source, DateTimeOffset? CheckedAt, IReadOnlyList<BoardGroup> Groups, IReadOnlyList<QuietMachine> Quiet, IReadOnlyList<PastUpdate>? History = null, IReadOnlyList<BoardRow>? Skipped = null,
+    IReadOnlyList<RestartRow>? Restarts = null, bool Restarting = false)
 {
     /// <summary>The rows that count: the skipped ones are apart (<see cref="Skipped"/>).</summary>
     public IEnumerable<BoardRow> Rows => Groups.SelectMany(g => g.Rows);

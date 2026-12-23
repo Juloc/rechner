@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Rechner.Hosts;
+using Rechner.Updates;
 
 namespace Rechner;
 
@@ -77,15 +78,23 @@ public sealed class JulosHosts : IHostSource, IDisposable
     public ValueTask<OrderResult> Repair(string? person, string hostId, string jobId, CancellationToken ct) =>
         Writing(person, hostId, "/v1/host/updates/repair", new { job = jobId }, ct);
 
-    private async ValueTask<OrderResult> Writing(string? person, string hostId, string path, object body, CancellationToken ct)
+    private async ValueTask<OrderResult> Writing(string? person, string hostId, string path, object body, CancellationToken ct, bool onlyBusy = false)
     {
         // a short wait: the agent goes on by itself, and a quick refusal (not allowed, busy) still comes back
-        var result = await Reader(person).Order(hostId, path, body, InstallSeconds, ct);
+        var result = await Reader(person).Order(hostId, path, body, InstallSeconds, ct, onlyBusy);
         if (result is OrderResult.Taken or OrderResult.Pending) Forget(hostId);
         return result;
     }
 
     public ValueTask<HostReading<AgentJob>> Jobs(string? person, string hostId, CancellationToken ct) => Reader(person).Jobs(hostId, ct);
+
+    public ValueTask<RestartReading?> ReadRestart(string? person, string hostId, CancellationToken ct) => Reader(person).Restart(hostId, ct);
+
+    public ValueTask<OrderResult> Restart(string? person, string hostId, string jobId, bool kernel, CancellationToken ct) =>
+        Writing(person, hostId, "/v1/host/restart", new { job = jobId, kernel }, ct, onlyBusy: true);
+
+    public ValueTask<OrderResult> RepairRestart(string? person, string hostId, string jobId, CancellationToken ct) =>
+        Writing(person, hostId, "/v1/host/restart/repair", new { job = jobId }, ct, onlyBusy: true);
 
     // the kept packages of a machine are dropped for everybody who has it
     private void Forget(string hostId)
@@ -117,6 +126,7 @@ internal sealed class JulosReader : IDisposable
     private readonly Dictionary<string, (DateTimeOffset At, HostReading<ProcessInfo> Reading)> _procs = [];
     private readonly Dictionary<string, (DateTimeOffset At, HostReading<MachineService> Reading)> _services = [];
     private readonly Dictionary<string, (DateTimeOffset At, HostUpdates Updates)> _updates = [];
+    private readonly Dictionary<string, (DateTimeOffset Until, RestartReading Reading)> _restarts = [];
     private readonly HashSet<string> _updating = [];
     private readonly Dictionary<string, int> _forgotten = [];      // a reading that was on its way when the packages were dropped is not kept
     private readonly Dictionary<(string Host, int Pid, long Start), List<double>> _pidSeries = [];
@@ -364,6 +374,7 @@ internal sealed class JulosReader : IDisposable
         lock (_state)
         {
             _updates.Remove(hostId);
+            _restarts.Remove(hostId);
             _forgotten[hostId] = _forgotten.GetValueOrDefault(hostId) + 1;
         }
     }
@@ -381,7 +392,8 @@ internal sealed class JulosReader : IDisposable
     // ---- orders and jobs ----------------------------------------------------------------------------------------------------------------------------
 
     /// <summary>One writing order to the agent of one of the person's own machines.</summary>
-    public async ValueTask<OrderResult> Order(string hostId, string agentPath, object body, int seconds, CancellationToken ct)
+    /// <param name="onlyBusy">A 409 of the agent means "another job" only with the code <c>busy</c>; any other (a Proxmox machine, a blocked package system) is a refusal.</param>
+    public async ValueTask<OrderResult> Order(string hostId, string agentPath, object body, int seconds, CancellationToken ct, bool onlyBusy = false)
     {
         var snap = await Current(ct);
         if (Find(snap, hostId) is not { } m) return OrderResult.Refused;
@@ -400,6 +412,8 @@ internal sealed class JulosReader : IDisposable
             default: return OrderResult.Refused;           // 401, 403, 404 of JulOS itself
         }
         if (reply.Body.ValueKind != JsonValueKind.Object || !reply.Body.TryGetProperty("status", out var st) || st.ValueKind != JsonValueKind.Number || !st.TryGetInt32(out var inner)) return OrderResult.Pending;
+        if (onlyBusy && inner == 409 && !(reply.Body.TryGetProperty("body", out var said) && said.ValueKind == JsonValueKind.Object && said.TryGetProperty("error", out var why) && why.ValueKind == JsonValueKind.String && why.GetString() == "busy"))
+            return OrderResult.Refused;
         return inner switch
         {
             403 => OrderResult.NotPermitted,
@@ -418,6 +432,30 @@ internal sealed class JulosReader : IDisposable
         if (door is null || sub is null) return HostReading<AgentJob>.Failed(problem);
         var (p, body) = await Ask(door, sub, hostId, "/v1/host/jobs", 10, ct);
         return p != HostProblem.None ? HostReading<AgentJob>.Failed(p) : HostReading<AgentJob>.Of(AgentMap.Jobs(body));
+    }
+
+    private static readonly TimeSpan RestartKeep = TimeSpan.FromSeconds(2), NoRestartKeep = TimeSpan.FromMinutes(10);
+
+    /// <summary>What a machine says about its restart, kept for two seconds; that an agent is too old for it is kept longer.</summary>
+    public async ValueTask<RestartReading?> Restart(string hostId, CancellationToken ct)
+    {
+        var snap = await Current(ct);
+        if (Find(snap, hostId) is not { } m) return snap.Problem == HostProblem.None ? null : new(snap.Problem);
+        if (m.Problem != HostProblem.None) return new(m.Problem);
+        lock (_state) if (_restarts.TryGetValue(hostId, out var kept) && _time.GetUtcNow() < kept.Until) return kept.Reading;
+        var (door, sub, problem) = await Connection(ct);
+        if (door is null || sub is null) return new(problem);
+        var (p, body) = await Ask(door, sub, hostId, "/v1/host/restart", 10, ct);
+        RestartReading reading;
+        if (p != HostProblem.None) reading = new(p);
+        else
+        {
+            // without the words of the permission file no restart is offered
+            var (_, health) = await Ask(door, sub, hostId, "/v1/health", 10, ct);
+            reading = AgentMap.Restart(body, health);
+        }
+        lock (_state) _restarts[hostId] = (_time.GetUtcNow() + (p == HostProblem.TooOld ? NoRestartKeep : RestartKeep), reading);
+        return reading;
     }
 
     /// <summary>A stale check runs beside the page that found it: the page shows the last one, the next page the new one. A failure is the check's own (it keeps the last result's place with its problem), never the page's.</summary>

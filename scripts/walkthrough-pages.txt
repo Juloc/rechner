@@ -30,6 +30,7 @@
 /updates/system:heim?q=ssl
 /updates/system:heim/install
 /updates/system:werk
+/updates/system:heim/restart
 /soon/end
 /soon/install
 /account

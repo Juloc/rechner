@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Rechner.Hosts;
+using Rechner.Updates;
 
 namespace Rechner;
 
@@ -269,6 +270,57 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
 
     // the made-up machines are never half set up: there is nothing to repair
     public ValueTask<OrderResult> Repair(string? person, string hostId, string jobId, CancellationToken ct) => new(OrderResult.Refused);
+
+    // ---- restarts -------------------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>How long a made-up restart takes.</summary>
+    public const int RestartSeconds = 8;
+
+    // made-up restarts: what was ordered per machine; nothing restarts anywhere
+    private readonly ConcurrentDictionary<string, (string Job, DateTimeOffset At, bool Kernel, bool Repair)> _restarts = new();
+
+    // the machines that wait for a restart: the home server (its way back heals one container), and in the big set the one in the workshop (one stays away)
+    private bool Waits(string hostId) => hostId == Heim || set?.Big == true && hostId == FakeBigSet.Old;
+
+    public ValueTask<RestartReading?> ReadRestart(string? person, string hostId, CancellationToken ct)
+    {
+        var known = Summaries().Any(h => h.Id == hostId) || set?.Big == true && hostId == FakeBigSet.Old;
+        if (!known) return new((RestartReading?)null);
+        var restarted = _restarts.TryGetValue(hostId, out var r);
+        var elapsed = restarted ? Elapsed(r.At) : 0;
+        var kernel = hostId == Heim ? "6.12.119" : null;
+        RestartReading reading = new(Needed: Waits(hostId), NewKernel: Waits(hostId) ? kernel : null, CanReboot: true, CanUpdate: true);
+        if (restarted && elapsed < 3600)
+        {
+            var caddy = new[] { new RestartItem("Caddy", "address") };
+            var missing = !r.Repair && hostId == FakeBigSet.Old;
+            var phase = elapsed >= RestartSeconds ? missing ? RestartPhases.Partial : RestartPhases.Done
+                : elapsed >= RestartSeconds - 3 || r.Repair ? RestartPhases.Returning
+                : r.Kernel && elapsed < 2 ? RestartPhases.Installing : RestartPhases.Restarting;
+            reading = reading with { Needed = false, NewKernel = null, Phase = phase, Job = r.Job };
+            if (phase == RestartPhases.Done) reading = reading with { Fixed = hostId == Heim || r.Repair ? caddy : [] };
+            if (phase == RestartPhases.Partial) reading = reading with { Missing = [new RestartItem("Caddy", "stops")] };
+            // the machine is off for a moment
+            if (!r.Repair && elapsed >= 3 && elapsed < RestartSeconds - 3) reading = new(HostProblem.Offline);
+        }
+        return new(reading);
+    }
+
+    public async ValueTask<OrderResult> Restart(string? person, string hostId, string jobId, bool kernel, CancellationToken ct)
+    {
+        if (await ReadRestart(person, hostId, ct) is not { } now) return OrderResult.Refused;
+        if (now.Problem != HostProblem.None) return OrderResult.Offline;
+        if (!Waits(hostId)) return OrderResult.Refused;
+        _restarts[hostId] = (jobId, time.GetUtcNow(), kernel, false);
+        return OrderResult.Taken;
+    }
+
+    public ValueTask<OrderResult> RepairRestart(string? person, string hostId, string jobId, CancellationToken ct)
+    {
+        if (!_restarts.ContainsKey(hostId)) return new(OrderResult.Refused);
+        _restarts[hostId] = (jobId, time.GetUtcNow(), false, true);
+        return new(OrderResult.Taken);
+    }
 
     private int Elapsed(DateTimeOffset at) => (int)Math.Max(0, (time.GetUtcNow() - at).TotalSeconds);
 

@@ -11,7 +11,7 @@ namespace Rechner.Updates;
 /// While something runs the list reads itself again (the region, and without script a refresh).
 /// </summary>
 [Page("/updates", RechnerPermissions.Read)]
-public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAllUpdates all, SearchUpdates search, SkipUpdate skip, UnskipUpdate unskip, TextCatalog texts) : Page
+public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAllUpdates all, SearchUpdates search, SkipUpdate skip, UnskipUpdate unskip, RepairRestart fix, TextCatalog texts) : Page
 {
     private UpdateBoard _board = null!;
     private bool _canUpdate;
@@ -51,6 +51,11 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
             var shown = await c.Run(unskip, back);
             return shown.Ok ? Back(form) : Answer(shown.Error!);
         }
+        if (form.Get("fix") is { Length: > 0 } broken)
+        {
+            var mended = await c.Run(fix, broken);
+            return mended.Ok ? Back(form) : Answer(mended.Error!);
+        }
         var id = form.Get("id") ?? "";
         // system packages are never started from the list: the button leads to the question, which starts them
         if (id.StartsWith("system:", StringComparison.Ordinal))
@@ -74,10 +79,16 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
     {
         page.Title("upd.title");
         if (Form.Problem is { } problem) page.Add(Notice.Danger(new ProblemText(problem)));
-        if (_board.Machines.Failed) { page.Add(ProblemView.For(_board.Machines.Problem, false)); return; }
+        if (_board.Machines.Failed)
+        {
+            page.Add(ProblemView.For(_board.Machines.Problem, false));
+            // the machine that restarts may be the one JulOS runs on: without script the page asks again
+            if (_board.Restarting) page.Add(new NoScriptRefresh(5));
+            return;
+        }
         var view = new BoardView(_board, _canUpdate);
         var running = _board.Rows.Any(r => r.State == UpdateStates.Running);
-        page.Add(new LiveRegion(UpdatesTicker.Region, "/updates/live", running ? UpdatesTicker.Stream : null, view));
+        page.Add(new LiveRegion(UpdatesTicker.Region, "/updates/live", running || _board.Restarting ? UpdatesTicker.Stream : null, view));
         if (!_canUpdate) return;
         var actions = new List<IComponent>();
         if (running) actions.Add(RunningKey("/updates", view.Percent));
@@ -110,6 +121,8 @@ public sealed class UpdatesBoardPart(ReadUpdateBoard read) : Base.Ui.Part
         var result = await c.Run(read, default);
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _board = result.Value;
+        // while a restart runs a list that cannot be read is no answer: the script keeps the row it has and asks again
+        if (_board.Machines.Failed && _board.Restarting) c.Fail(StartSystemUpdate.Refused("away"));
     }
 
     public override IComponent Define() => new BoardView(_board, _canUpdate, part: true);

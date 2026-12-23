@@ -1,5 +1,6 @@
 using Base.Ui;
 using Rechner.Hosts;
+using Rechner.Updates;
 
 namespace Rechner;
 
@@ -46,6 +47,15 @@ public interface IHostSource
 
     /// <summary>The agent's last jobs of one machine; a problem when they cannot be read.</summary>
     ValueTask<HostReading<AgentJob>> Jobs(string? person, string hostId, CancellationToken ct);
+
+    /// <summary>What one machine says about its restart; null for a machine that is not in the person's list. <see cref="HostProblem.TooOld"/>: its agent has no restart path.</summary>
+    ValueTask<RestartReading?> ReadRestart(string? person, string hostId, CancellationToken ct);
+
+    /// <summary>Orders the restart as job <paramref name="jobId"/>, with the waiting kernel first when <paramref name="kernel"/>. Only a machine of the person's own list.</summary>
+    ValueTask<OrderResult> Restart(string? person, string hostId, string jobId, bool kernel, CancellationToken ct);
+
+    /// <summary>Orders the way back again for the containers a restart left missing.</summary>
+    ValueTask<OrderResult> RepairRestart(string? person, string hostId, string jobId, CancellationToken ct);
 
     /// <summary>What needs a look across the machines: must be done, and risky.</summary>
     ValueTask<OverviewData> Overview(string? person);

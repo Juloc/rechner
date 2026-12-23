@@ -1,0 +1,171 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using Base.Accounts;
+using Base.Core;
+using Base.Service;
+using Base.Ui;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+using Rechner.Hosts;
+using Rechner.Updates;
+
+namespace Rechner.Tests;
+
+/// <summary>Restarting a machine on a made-up JulOS: who is offered it, the question, one order, and the rows of how it ended.</summary>
+public sealed class RestartPagesTests : IAsyncLifetime
+{
+    FakeJulos _julos = null!;
+    FakeLink _link = null!;
+    AppKit _kit = null!;
+    string _token = "";
+
+    const string Path = "/v1/host/restart", Health = "/v1/health", Repair = "/v1/host/restart/repair";
+    const string Question = "/updates/system:" + FakeJulos.Heim + "/restart";
+
+    static string Reading(string phase, string job = "", string extra = "") =>
+        "{\"needed\":" + (phase == "idle" ? "true" : "false") + ",\"newKernel\":\"6.12.6\",\"kernelWaits\":false,\"blocked\":null,\"phase\":\"" + phase + "\",\"job\":\"" + job + "\"" + extra + "}";
+
+    public async ValueTask InitializeAsync()
+    {
+        _julos = FakeJulos.Start();
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/jobs", 200, """{"jobs":[]}""");
+        _link = new FakeLink(_julos) { Scopes = [HubDoor.Hosts, HubDoor.Agent, HubDoor.Updates] };
+        _kit = await AppKit.StartAsync(background: false, services =>
+        {
+            services.AddSingleton(new FakeAllowed(false));
+            services.AddSingleton<IHubLink>(_link);
+            services.AddSingleton<IHubPerson>(new FakePerson());
+        }, o => o with { Roles = [.. o.Roles, new AppRole("viewer", new Localized("Viewer", "Ansehen"), ["rechner.read"])] });
+        _token = (await _kit.AddPersonAsync("Test Admin", "admin")).Token;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _kit.DisposeAsync();
+        await _julos.DisposeAsync();
+    }
+
+    void NewAgent(string reading)
+    {
+        _julos.SetAgent(FakeJulos.Heim, Path, 200, reading);
+        _julos.SetAgent(FakeJulos.Heim, Health, 200, """{"ok":true,"allow":["reboot","updates"]}""");
+    }
+
+    async Task<(HttpStatusCode Status, string Body)> Get(string url, string? token = null)
+    {
+        var request = _kit.Get(url, token ?? _token);
+        request.Headers.Add("Accept-Language", "en");
+        var response = await _kit.Client.SendAsync(request);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    async Task<HttpResponseMessage> Post(string url, params (string Name, string Value)[] fields)
+    {
+        var (_, html) = await Get("/updates");
+        var found = Regex.Match(html, "name=\"" + RequestChecks.TokenField + "\" value=\"([^\"]+)\"");
+        Assert.True(found.Success, "no form on the page");
+        var request = _kit.Get(url, _token);
+        request.Method = HttpMethod.Post;
+        request.Headers.Add("Origin", "http://localhost");
+        request.Headers.Add("Accept-Language", "en");
+        request.Content = new FormUrlEncodedContent(fields.Append((RequestChecks.TokenField, found.Groups[1].Value)).Select(f => KeyValuePair.Create(f.Item1, f.Item2)));
+        return await _kit.Client.SendAsync(request);
+    }
+
+    int Ordered(string path) => _julos.Orders.Count(o => o.Path == path);
+
+    Task<List<string>> States() => _kit.ColumnAsync("select state || ' ' || coalesce(code, '-') from restarts order by started_at");
+
+    async Task<string> Job() => (await _kit.ColumnAsync("select replace(id::text, '-', '') from restarts")).Single();
+
+    Task Tick() => new RestartFollower(new JulosHosts(_link, TimeProvider.System, NullLogger<JulosHosts>.Instance), _kit.App.Services.GetRequiredService<NpgsqlDataSource>(), TimeProvider.System, NullLogger<RestartFollower>.Instance).TickAsync(default);
+
+    [Fact]
+    public async Task An_agent_without_the_path_has_no_row_and_nothing_to_confirm()
+    {
+        var (_, list) = await Get("/updates");
+        Assert.DoesNotContain("Restart needed", list);
+        var (_, question) = await Get(Question);
+        Assert.DoesNotContain("name=\"confirm\"", question);
+        await Post(Question, ("confirm", "1"));
+        Assert.Equal(0, Ordered(Path));
+        Assert.Empty(await States());
+    }
+
+    [Fact]
+    public async Task The_row_leads_to_the_question_and_twice_orders_once()
+    {
+        NewAgent(Reading("idle"));
+        var (_, list) = await Get("/updates");
+        Assert.Contains("Restart needed", list);
+        Assert.Contains("New kernel", list);
+        Assert.Contains("href=\"" + Question + "\"", list);
+        var (_, question) = await Get(Question);
+        Assert.Contains("Restart Server?", question);
+        Assert.Contains("Everything on it is away for about 3 minutes.", question);
+        var first = await Post(Question, ("confirm", "1"));
+        Assert.Equal(HttpStatusCode.SeeOther, first.StatusCode);
+        var second = await Post(Question, ("confirm", "1"));
+        Assert.Equal("/updates", second.Headers.Location!.OriginalString);
+        Assert.Equal(1, Ordered(Path));
+        Assert.Equal(["running -"], await States());
+        var (_, running) = await Get("/updates");
+        Assert.Contains("Restarting", running);
+        Assert.DoesNotContain("Restart needed", running);
+    }
+
+    [Fact]
+    public async Task A_machine_of_somebody_else_is_unknown()
+    {
+        NewAgent(Reading("idle"));
+        const string foreign = "00000000-0000-7000-8000-0000000000ff";
+        var restart = await Post("/updates/system:" + foreign + "/restart", ("confirm", "1"));
+        Assert.Equal(HttpStatusCode.NotFound, restart.StatusCode);
+        var fix = await Post("/updates", ("fix", foreign));
+        Assert.Equal(HttpStatusCode.NotFound, fix.StatusCode);
+        Assert.Empty(_julos.Orders);
+        Assert.Empty(await States());
+    }
+
+    [Fact]
+    public async Task Who_may_only_look_is_offered_nothing()
+    {
+        NewAgent(Reading("idle"));
+        var viewer = (await _kit.AddPersonAsync("Test Viewer", "viewer")).Token;
+        var (_, list) = await Get("/updates", viewer);
+        Assert.DoesNotContain("Restart needed", list);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Get(Question, viewer)).Status);
+    }
+
+    [Fact]
+    public async Task When_it_is_back_the_row_says_so()
+    {
+        NewAgent(Reading("idle"));
+        await Post(Question, ("confirm", "1"));
+        NewAgent(Reading("done", await Job()));
+        await Tick();
+        Assert.Equal(["done ok"], await States());
+        var (_, list) = await Get("/updates");
+        Assert.Contains("Server is back", list);
+        Assert.Contains("All apps are running", list);
+    }
+
+    [Fact]
+    public async Task What_stays_away_is_named_and_can_be_run_again()
+    {
+        NewAgent(Reading("idle"));
+        await Post(Question, ("confirm", "1"));
+        NewAgent(Reading("partial", await Job(), ",\"missing\":[{\"name\":\"<b>Caddy\",\"code\":\"stops\"}]"));
+        _julos.SetAgent(FakeJulos.Heim, Repair, 200, """{"phase":"returning"}""");
+        await Tick();
+        Assert.Equal(["partial partial"], await States());
+        var (_, list) = await Get("/updates");
+        Assert.Contains("&lt;b&gt;Caddy does not start", list);
+        Assert.Contains("Apps are away", list);
+        Assert.DoesNotContain("<b>Caddy", list);
+        await Post("/updates", ("fix", FakeJulos.Heim));
+        Assert.Equal(1, Ordered(Repair));
+        Assert.Equal(["running repair"], await States());
+    }
+}

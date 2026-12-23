@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- A machine that needs a restart has its own row in the updates list. It leads to one question, the machine is restarted through its agent, and the row follows it until it is back. Agents without this path and Proxmox machines get none.
 - Clear signs: updating is the round arrow, skipping a version the cross, looking for updates the magnifier, a waiting restart the power sign.
 - English addresses: `/performance`, `/processes` and `/services`; the German ones of before lead there. The made-up data of the development set is English too.
 - After an install that left only a new kernel behind the list says so, and it no longer counts as an open update. An install ends at the time the machine says, also when Rechner could read it only later.

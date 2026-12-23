@@ -72,6 +72,11 @@ document.addEventListener('submit', (event) => {
   swap(address);
 });
 
+// A restart: the machine may be the one this server runs on, so the stream of the page may be gone. The row is asked for again every few seconds; an ask that fails changes nothing.
+setInterval(() => {
+  if (document.querySelector('.ur-row.is-run[data-id^="restart:"]')) document.querySelector('b-region')?.refresh?.();
+}, 3000);
+
 new MutationObserver(follow).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-pill'] });
 follow();
 restore();

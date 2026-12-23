@@ -29,28 +29,76 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
         h.Open(Tag.Div); h.Class("stack"u8);
         WriteFacts(ref h, w);
         PillData.Write(ref h, canUpdate ? PillLabel(w) : "", board.Rows.Any(r => r.State == UpdateStates.Running));
+        // the restart rows: the offer only for who may restart
+        var restarts = new Dictionary<string, RestartRow>(StringComparer.Ordinal);
+        foreach (var r in board.Restarts ?? []) if (canUpdate || r.Stage != RestartStage.Need) restarts.TryAdd(r.Machine, r);
         var reboot = BoardRules.Rebooting(board.Machines.All);
         if (board.Source != UpdateProblem.None) SourceNotice(board.Source).Write(ref h);
-        foreach (var group in board.Groups)
+        var groups = Groups(restarts);
+        foreach (var group in groups)
         {
             var rows = new List<UpdateRow>();
-            foreach (var r in group.Rows) rows.Add(Row(ref h, w, r, Anchor(group.Machine)));
+            var restart = group.Machine is null ? null : restarts.GetValueOrDefault(group.Machine);
+            if (restart is not null) rows.Add(RestartRowOf(w, restart));
+            // the row of "only a new kernel waits" gives way to the restart row
+            foreach (var r in group.Rows)
+                if (restart is null || !(r.Kind == BoardRow.System && r.KernelWaits && r.Why == SystemRunRules.AllKept)) rows.Add(Row(ref h, w, r, Anchor(group.Machine)));
+            var restarting = restart?.Stage == RestartStage.Running;
             Open(ref h, Anchor(group.Machine));
             new UpdateList(rows)
             {
                 Title = group.Machine ?? w["upd.apps"], Symbol = group.Machine is null ? "grid" : "monitor",
-                Subtitle = group.Machine is null ? w["upd.apps_sub"] : Subtitle(ref h, w, group, reboot.Contains(group.Machine) && (group.Off || group.Problem != HostProblem.None)),
-                Tag = group.Machine is null ? null : GroupTag(w, group.Off, group.Problem, reboot.Contains(group.Machine)) ?? SkippedTag(w, group),
+                Subtitle = group.Machine is null ? w["upd.apps_sub"] : Subtitle(ref h, w, group, reboot.Contains(group.Machine) && !restarting && (group.Off || group.Problem != HostProblem.None)),
+                // a machine that restarts is not "off"
+                Tag = group.Machine is null || restarting ? null : GroupTag(w, group.Off, group.Problem, reboot.Contains(group.Machine)) ?? SkippedTag(w, group),
             }.Write(ref h);
             h.Close(Tag.Div);
         }
-        WriteQuiet(ref h, w, reboot);
+        WriteQuiet(ref h, w, reboot, groups);
         WriteSkipped(ref h, w);
         if (board.Groups.Count > 0) new UpdateNote(w["upd.note"]).Write(ref h);
         WriteHistory(ref h, w);
         // only for the page without script: in the part it would end up in a page with script, which then reloads on its own
-        if (!part && board.Rows.Any(r => r.State == UpdateStates.Running)) new NoScriptRefresh(5).Write(ref h);
+        if (!part && (board.Rows.Any(r => r.State == UpdateStates.Running) || board.Restarting)) new NoScriptRefresh(5).Write(ref h);
         h.Close(Tag.Div);
+    }
+
+    // the machines with updates, and for a restart row a machine that has none, in the order of the list
+    private List<BoardGroup> Groups(IReadOnlyDictionary<string, RestartRow> restarts)
+    {
+        var groups = board.Groups.ToList();
+        var order = board.Machines.All.Select(m => m.Name).ToList();
+        foreach (var q in board.Quiet.Where(q => restarts.ContainsKey(q.Name) && groups.All(g => g.Machine != q.Name)))
+        {
+            var group = new BoardGroup(q.Name, q.Os, [], q.ListsCheckedAt, q.RefreshDenied, q.Docker, q.ListsOld, q.Problem, q.Off);
+            var at = groups.FindIndex(g => g.Machine is not null && order.IndexOf(g.Machine) > order.IndexOf(q.Name));
+            groups.Insert(at < 0 ? groups.Count : at, group);
+        }
+        return groups;
+    }
+
+    // the one row of a restart, in the words and states of the agreed look; its name leads to the question while one is offered
+    private static UpdateRow RestartRowOf(Words w, RestartRow r)
+    {
+        var id = "restart:" + r.HostId;
+        var back = w.With("upd.restart_back", ("name", r.Machine));
+        switch (r.Stage)
+        {
+            case RestartStage.Running:
+                return new UpdateRow(w["upd.restart_running"], "/updates")
+                {
+                    Id = id, State = UpdateRowState.Running, Symbol = "power", Percent = r.Percent, Step = Math.Min(4, r.Percent / 20), StepPercent = r.Percent % 20 * 5,
+                    Now = r.Name is null ? w[r.Word == "upd.restart_w_one" ? "upd.restart_w_apps" : r.Word!] : w.With(r.Word!, ("name", r.Name)),
+                };
+            case RestartStage.Done:
+                var line = r.Name is null ? w["upd.restart_all"] : w.With(r.Repaired ? "upd.restart_runs_again" : "upd.restart_healed", ("name", r.Name));
+                return new UpdateRow(back, "/updates") { Id = id, State = UpdateRowState.Done, Symbol = "check-circle", Note = line };
+            case RestartStage.NotOk:
+                var what = r.Count == 1 ? w.With("upd.restart_broken", ("name", r.Name!)) : w.With("upd.restart_broken_n", ("n", N(r.Count)));
+                return new UpdateRow(what, "/updates") { Id = id, Symbol = "power", From = w["upd.restart_gone"] };
+            default:
+                return new UpdateRow(w["upd.restart_need"], RestartPage.Address(r.HostId)) { Id = id, Symbol = "power", From = w[r.Kernel ? "upd.restart_kernel" : "upd.restart_for_updates"] };
+        }
     }
 
     private static void Open(ref Html h, string anchor)
@@ -279,9 +327,9 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
     }
 
     // a machine with nothing to update: the quiet card, "up to date", or with the tag that says why that cannot be said (off, no answer, a restart, only skipped ones, old lists)
-    private void WriteQuiet(ref Html h, Words w, IReadOnlySet<string> reboot)
+    private void WriteQuiet(ref Html h, Words w, IReadOnlySet<string> reboot, IReadOnlyList<BoardGroup> groups)
     {
-        var shown = board.Groups.Select(g => g.Machine).ToHashSet(StringComparer.Ordinal);
+        var shown = groups.Select(g => g.Machine).ToHashSet(StringComparer.Ordinal);
         foreach (var q in board.Quiet.Where(q => !shown.Contains(q.Name)))
         {
             var restart = reboot.Contains(q.Name);
