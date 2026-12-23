@@ -14,5 +14,5 @@
 /* the end of a list: the element stays for the way back to a row, nothing of the pager is seen */
 @media (scripting: enabled) { b-pager[data-state="end"] .pager { display: none; } }
 b-listback { display: none; }
-/* on the way back to a row the rows are asked again before the list is seen (ListBack.first.js takes this off) */
-html.b-returning .shell-main { visibility: hidden; }
+/* on the way back to a row the rows are asked again before the list is seen (ListBack.first.js sets this on the list alone and takes it off; a toast and the page around it show at once) */
+.b-returning { visibility: hidden; }

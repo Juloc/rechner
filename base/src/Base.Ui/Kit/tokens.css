@@ -291,8 +291,8 @@
   --field-focus: var(--set-in), 0 0 0 1.5px var(--accent);                          /* a field in use: still set in, only a thin border in the accent */
   /* the arrow of a select (Field.css): a picture is an address, and a part file holds no address, so the two pictures stand here */
   --badge-sheen: rgba(255, 255, 255, 0.08);     /* the dark sheen of a badge (Badge.css) */
-  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23808590' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  --select-arrow-dd: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8f9c' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23808590' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.7 8.7l7.1 7 7.1-7'/%3E%3C/svg%3E");
+  --select-arrow-dd: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8f9c' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.7 8.7l7.1 7 7.1-7'/%3E%3C/svg%3E");
   --field-error: var(--set-in), 0 0 0 1px oklch(from var(--danger) l c h / 0.6);    /* a field with a fault: the same border in the danger colour and a soft danger fill */
   --field-error-focus: var(--set-in), 0 0 0 1.5px var(--danger);
   --field-error-fill: light-dark(oklch(0.975 0.02 27), oklch(0.3 0.07 27 / 0.45));
@@ -302,7 +302,6 @@
   --tile-fill: light-dark(oklch(from var(--accent) 0.94 min(c, 0.05) h), oklch(from var(--accent) 0.34 min(c, 0.06) h));     /* the small symbol tile: a pale tint of the accent behind the symbol */
   --on-tile: oklch(1 0 0);                                                          /* the symbol on a state tile */
   --btn-fill: light-dark(var(--surface), oklch(0.33 0 0));                          /* the white button (secondary, Cancel) */
-  --dot-glow: 0 0 8px currentColor;                                                 /* the soft glow of the dot in a waiting or failed tag (a named piece, not a material) */
   --m-lift: 1;                                                                      /* how strong the fall of a raised part is (the elevation step "strong" raises it) */
   --tile-ok: oklch(0.62 0.16 150);     /* the tile of a state: its own colour for the fill and for the edges, never the accent */
   --tile-warn: oklch(0.62 0.16 75);

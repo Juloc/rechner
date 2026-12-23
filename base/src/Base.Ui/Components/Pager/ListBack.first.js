@@ -1,6 +1,6 @@
 // Back to the same row (LIST-01): a list that goes on by itself remembers the row the person left from and where it stood, and puts it there again when the person comes back: by the browser's Back, by the page's own back link or
 // by a soft page change. A classic script the head waits for: <b-listback> stands at the end of the list's pager, so the place is set before the first paint. Rows that were added in place are asked again by Pager.js first (the list
-// stays unseen for that moment). Kept per list in sessionStorage; nothing is sent anywhere.
+// stays unseen for that moment), at most as many as the person had on the page. A row that is gone by then (archived, deleted) gives its place to its neighbour, else to the old scroll place. Kept per list in sessionStorage; nothing is sent anywhere.
 (() => {
   if (customElements.get('b-listback')) return;
   const KEY = 'base.back:';
@@ -69,7 +69,10 @@
 
   const remember = (pager, row, list, click) => {
     const box = scrollerOf(list);
-    write(addressOf(pager), { row: rowKey(row), off: row.getBoundingClientRect().top - topOf(box), from: Number(pager.dataset.lo || pager.dataset.page || 1), at: Date.now(), click });
+    const rows = rowsOf(list), at = rows.indexOf(row);
+    const keys = (some) => some.map(rowKey).filter(Boolean);
+    write(addressOf(pager), { row: rowKey(row), next: keys(rows.slice(at + 1, at + 11)), prev: keys(rows.slice(Math.max(0, at - 10), at).reverse()), rows: rows.length,
+      top: box ? box.scrollTop : scrollY, off: row.getBoundingClientRect().top - topOf(box), from: Number(pager.dataset.lo || pager.dataset.page || 1), at: Date.now(), click });
   };
 
   // the first row that is still seen
@@ -78,12 +81,29 @@
     return rowsOf(list).find((row) => row.getBoundingClientRect().bottom > top + 1);
   };
 
-  // puts the row where it stood; false while the rows it needs are not there (the area cannot scroll that far yet)
+  // the row that takes the old place: the row itself; when it is gone the one that followed it, else the one before it, which then stands above that place. Null: not here (yet)
+  const spot = (list, state) => {
+    const rows = rowsOf(list);
+    const by = new Map(rows.map((row) => [rowKey(row), row]));
+    if (by.has(state.row)) return { row: by.get(state.row), off: state.off };
+    const next = state.next?.find((key) => by.has(key));
+    if (next) return { row: by.get(next), off: state.off };
+    const before = by.get(state.prev?.find((key) => by.has(key)));
+    // gone for sure when rows stand behind the one before it, or when as many rows are here as the person had
+    if (before && (before !== rows[rows.length - 1] || rows.length >= state.rows)) return { row: before, off: state.off - before.offsetHeight };
+    return null;
+  };
+
+  // puts the row where it stood; false while the rows it needs are not there (the area cannot scroll that far yet). <sure>: no more rows come; without a row the old scroll place is taken
   const place = (list, state, sure) => {
-    const row = list && rowsOf(list).find((r) => rowKey(r) === state.row);
-    if (!row) return false;
+    if (!list) return false;
+    const found = spot(list, state);
     const box = scrollerOf(list);
-    const by = row.getBoundingClientRect().top - topOf(box) - state.off;
+    if (!found) {
+      if (sure && state.top != null) { if (box) box.scrollTop = state.top; else scrollTo({ top: state.top, behavior: 'instant' }); }
+      return false;
+    }
+    const by = found.row.getBoundingClientRect().top - topOf(box) - found.off;
     if (box) {
       if (!sure && box.scrollTop + by > box.scrollHeight - box.clientHeight + 1) return false;
       box.scrollTop += by;
@@ -107,6 +127,14 @@
       if (!state.click && type !== 'back_forward' && type !== 'reload') return;
       // a list with page numbers begins at the page the first row in place was on
       if (pager.dataset.page && state.from !== Number(pager.dataset.page)) {
+        // not when this page tells something ("Archived. Undo"): another load would take the message away before it is read. The row, or the neighbour that has its place now, is put where it stood when it is on this page
+        if (document.querySelector('.toasts .toast')) {
+          forget(address);
+          const put = () => { const here = listOf(pager, document); if (here && spot(here, state)) place(here, state, true); };
+          put();
+          if (document.readyState !== 'complete') addEventListener('load', put, { once: true });
+          return;
+        }
         const url = new URL(location.href);
         if (state.from > 1) url.searchParams.set('page', state.from); else url.searchParams.delete('page');
         write(address, { ...state, click: true });
@@ -124,13 +152,13 @@
         if (document.readyState !== 'complete') addEventListener('load', again, { once: true });
       };
       if (place(list, state, false)) { settle(); return; }
-      // the rows come first: the list stays unseen, never longer than a moment
-      const root = document.documentElement;
-      const show = () => root.classList.remove('b-returning');
-      root.classList.add('b-returning');
+      // the rows come first: the list (only it, not the page around it) stays unseen, never longer than a moment
+      const show = () => list?.classList.remove('b-returning');
+      list?.classList.add('b-returning');
       setTimeout(show, 4000);
       pager.back = {
         ready: () => place(list, state, false),
+        more: () => !!list && rowsOf(list).length < (state.rows ?? Infinity),
         done: () => { settle(); show(); pager.back = null; },
       };
       pager.comeBack?.();          // a soft page change: the pager is already awake

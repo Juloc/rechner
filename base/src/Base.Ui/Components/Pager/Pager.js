@@ -110,7 +110,7 @@ class BPager extends HTMLElement {
     const back = this.back;
     if (!back) return;
     this.#unwatch();
-    for (let i = 0; i < 100 && !back.ready(); i++) {
+    for (let i = 0; i < 100 && !back.ready() && back.more(); i++) {
       if (!await this.load()) break;
       if (this.back !== back) return;          // another pager took this one's place and goes on with it
     }

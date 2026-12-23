@@ -138,6 +138,7 @@ View? current = null;
 var scriptOn = true;
 var inflight = new ConcurrentDictionary<string, bool>();
 var openStreams = new ConcurrentDictionary<string, string>();          // the event streams of the tab that are open now (request id -> address), for the one-stream-per-tab behaviour
+var refused = new ConcurrentQueue<string>();                            // every answer of 400 or more, for a behaviour that says none may come
 long lastActivity = Stopwatch.GetTimestamp();
 var failParts = false;        // while true, a request the Fetch domain has paused is failed (the trial of a deferred part that cannot load)
 // WALK_NODESK=1 (the start app with --desk-demo, tools/check.sh and the night): an app that shows its own places as windows (DeskOptions.OwnPlaces, decision 503) leads every
@@ -202,6 +203,8 @@ try
                 // the page that is asked for may answer with the status it is expected to (the error card of an unknown address is a 404 by design)
                 if ((int?)p["response"]?["status"] is >= 400 and var status && !((string?)p["type"] == "Document" && current is not null && status == current.Expect))
                     current?.Requests.Add(Short($"{status} {Rel((string?)p["response"]?["url"] ?? "")}"));
+                // for a behaviour that says no request may be refused
+                if ((int?)p["response"]?["status"] is >= 400 and var code) refused.Enqueue(Short($"{code} {Rel((string?)p["response"]?["url"] ?? "")}"));
                 break;
             case "Fetch.requestPaused":
                 if (keepPages && (string?)p["resourceType"] == "Document" && (string?)p["frameId"] == target && (string?)p["request"]?["method"] == "GET"
@@ -1633,8 +1636,9 @@ var skippedBehaviours = new List<string>();
             await Shot("pill-current-phone");
         });
 
-        // the phone bar uses its whole width with 2 to 8 places (decision 818): the places are written into the row before Dock.js runs (names of different length), at 320 and 375 px. When the least widths fit, the slots
-        // fill the inner width exactly (no empty ends); no name is cut or touches its neighbour; the key (slot minus 8 px) keeps 10 px at each side of its name; the last place can be scrolled fully into view; and the row scrolls only when they do not fit.
+        // the phone bar uses its whole width with 2 to 8 places (decision 818): the places are written into the row before Dock.js runs (names of different length), at 320 to 412 px. When the least widths fit, the slots
+        // fill the inner width exactly (no empty ends), no name is cut, the last place can be scrolled fully into view, and the row scrolls only when they do not fit. With 2 to 5 places all of them fit (decision 976: the room
+        // around a name gets smaller, to 1 px of the slot, Dock.js slotWidths) and no name touches its neighbour; with 6 to 8 every name keeps its room: the key (slot minus 8 px) 10 px at each side of the current name, 8 px between names.
         foreach (var width in new[] { 320, 360, 375, 412 })
         {
             await SetView(width, 812);
@@ -1689,8 +1693,9 @@ var skippedBehaviours = new List<string>();
                         if (fits && (bool)r["scrolls"]!) bad.Add($"{n} places fit but the row scrolls");
                         if (!fits && !(bool)r["scrolls"]!) bad.Add($"{n} places do not fit and the row does not scroll");
                         if ((int)r["cut"]! > 0) bad.Add($"{n} places: a name is cut ({r["slots"]})");
-                        if (!(bool)r["keyHolds"]!) bad.Add($"{n} places: the key of the current place has less than 10 px at each side of its name");
-                        if ((double)r["gap"]! < 8) bad.Add($"{n} places: two names are {r["gap"]} px apart");
+                        if (n <= 5 && (!fits || (bool)r["scrolls"]!)) bad.Add($"{n} places do not all stand in the row ({r["slots"]} of {r["inner"]} px)");
+                        if (n > 5 && !(bool)r["keyHolds"]!) bad.Add($"{n} places: the key of the current place has less than 10 px at each side of its name");
+                        if ((double)r["gap"]! < (n <= 5 ? 1 : 8)) bad.Add($"{n} places: two names are {r["gap"]} px apart");
                         if (!(bool)r["reach"]!) bad.Add($"{n} places: the last place cannot be scrolled fully into view");
                     }
                 }
@@ -2067,19 +2072,54 @@ await BehaveOwn("the bar's button sends the chosen rows to the confirmation, a d
             var (ix, iy) = await Center(icon);
             double tx = (double)g![0]! + 96 + 46, ty = (double)g[1]! + 7 * 96 + 46;
             expect(await Eval($"(() => {{ const at = document.elementFromPoint({tx.ToString(System.Globalization.CultureInfo.InvariantCulture)}, {ty.ToString(System.Globalization.CultureInfo.InvariantCulture)}); return !at || at.closest('.d-win, .d-icons .tl') ? 'covered' : 'free'; }})()") == "free", "the cell the icon is dropped on is covered");
+            refused.Clear();
             await Mouse("mouseMoved", ix, iy);
             await Mouse("mousePressed", ix, iy);
             for (var i = 1; i <= 10; i++) { await Mouse("mouseMoved", ix + (tx - ix) * i / 10, iy + (ty - iy) * i / 10); await Task.Delay(40); }
             expect(await Until("document.querySelector('.d-cell') !== null"), "no cell is marked while the icon is over a free cell");
             await Mouse("mouseReleased", tx, ty);
             expect(await Eval("location.pathname + location.search") == "/base/catalog/desk?save=1", "the drop left the page (the browser followed the icon's link)");
-            expect(await Until($"document.querySelector('{icon}').classList.contains('ic-c1') && document.querySelector('{icon}').classList.contains('ic-r7')"), "the icon did not take the cell it was dropped on");
-            await Task.Delay(800);
-            var at1 = await Q($"(() => {{ const g = document.querySelector('.d-icons').getBoundingClientRect(), r = document.querySelector('{icon}').getBoundingClientRect(); return [Math.round((r.left - g.left) / 96), Math.round((r.top - g.top) / 96)]; }})()");
-            expect((int)at1![0]! == 1 && (int)at1[1]! == 7, $"the icon is not in the cell the classes name ({at1})");
+            // what a person sees: the icon's place on the screen, after the server answered (a refused drop reloads the page and the icon jumps back)
+            await Task.Delay(1200);
+            expect(refused.IsEmpty, "a request was refused: " + string.Join(", ", refused));
+            var (ax, ay) = await Center(icon);
+            expect(Math.Abs(ax - tx) <= 48 && Math.Abs(ay - ty) <= 48, $"the icon is not where it was dropped (dropped at {tx:0},{ty:0}, it is at {ax:0},{ay:0})");
             await Shot("desk-icon-cell");
             await Open(address + "/base/catalog/desk?save=1");
-            expect(await Until($"document.querySelector('{icon}')?.classList.contains('ic-c1') && document.querySelector('{icon}').classList.contains('ic-r7')"), "the icon is not in its cell after a reload");
+            expect(await Until($"document.querySelector('{icon}') !== null && document.querySelector('b-icons') !== null"), "the wall has no icon of mail after a reload");
+            await Task.Delay(500);
+            var (bx, by) = await Center(icon);
+            expect(Math.Abs(bx - ax) <= 2 && Math.Abs(by - ay) <= 2, $"the icon did not stay over a reload (it was at {ax:0},{ay:0}, now at {bx:0},{by:0})");
+            expect(refused.IsEmpty, "a request was refused: " + string.Join(", ", refused));
+        });
+
+        await BehaveOwn("an icon a finger lets go at the right edge of a phone's home screen stays on the page that shows, and after a reload", async expect =>
+        {
+            await cdp.Send("Emulation.setTouchEmulationEnabled", new JsonObject { ["enabled"] = true, ["maxTouchPoints"] = 5 });
+            await SetView(375, 812);
+            await Open(address + "/base/catalog/desk?save=1");
+            const string tile = ".launcher .l-fav a.tl[data-app=mail]";
+            expect(await Until($"document.querySelector('{tile}') !== null && document.querySelector('.launcher .l-fav.l-paged') !== null"), "the home screen has no icon of mail");
+            refused.Clear();
+            async Task Touch1(string type, double x, double y) =>
+                await cdp.Send("Input.dispatchTouchEvent", new JsonObject { ["type"] = type, ["touchPoints"] = type == "touchEnd" ? new JsonArray() : new JsonArray(new JsonObject { ["x"] = x, ["y"] = y }) });
+            var (ix, iy) = await Center(tile);
+            await Touch1("touchStart", ix, iy);
+            await Task.Delay(800);
+            await Touch1("touchMove", 300, iy + 90);
+            await Touch1("touchMove", 368, iy + 90);        // and lets go before the edge turns the page
+            await Touch1("touchEnd", 368, iy + 90);
+            await Task.Delay(1500);
+            var (ax, ay) = await Center(tile);
+            expect(ax is > 280 and < 375, $"the icon left the screen (dropped at x 368, it is at {ax:0},{ay:0})");
+            await Open(address + "/base/catalog/desk?save=1");
+            await Until($"document.querySelector('.launcher .l-fav.l-paged') !== null");
+            await Task.Delay(500);
+            var (bx, by) = await Center(tile);
+            expect(Math.Abs(bx - ax) <= 8 && Math.Abs(by - ay) <= 8, $"the icon did not stay over a reload (it was at {ax:0},{ay:0}, now at {bx:0},{by:0})");
+            expect(refused.IsEmpty, "a request was refused: " + string.Join(", ", refused));
+            await cdp.Send("Emulation.setTouchEmulationEnabled", new JsonObject { ["enabled"] = false, ["maxTouchPoints"] = 1 });
+            await SetView(1440, 900);
         });
 
         // the windows of the desk with real mouse, finger and key events (plan UI layer, step 1: what a style dump cannot see). The demo opens Files and To-Do side by side; with ?live=1 Files shows its
@@ -2919,7 +2959,7 @@ await BehaveOwn("the bar's button sends the chosen rows to the confirmation, a d
                         await Task.Delay(1000);
                         var now = double.Parse(await Eval(RowTop), System.Globalization.CultureInfo.InvariantCulture);
                         expect(Math.Abs(now - was) <= 2, $"{width}: entry 60 stood at {was:0} px and stands at {now:0} px ({(own ? "back link" : "Back")})");
-                        expect(await Eval("document.documentElement.classList.contains('b-returning')") == "false", $"{width}: the list stayed unseen");
+                        expect(await Eval("String(!!document.querySelector('.b-returning'))") == "false", $"{width}: the list stayed unseen");
                         if (soft) expect(await Eval("String(window.__same)") == "1", $"{width}: the page was loaded anew, not changed softly");
                     }
             });
