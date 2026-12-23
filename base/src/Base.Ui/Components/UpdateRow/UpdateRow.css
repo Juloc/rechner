@@ -48,7 +48,6 @@
   .ur-list .row-end { gap: 4px; }
   .ur-tags { display: none; }
   .ur-row.is-skip .ur-tags { display: flex; }
-  .ur-row.is-skip .ur-tags .badge { font-size: 0; }
   .ur-row.is-fail.has-now .ur-state { display: none; }
   .ur-list .ur-live { gap: 4px; }
   .ur-list .ur-strip i { width: 8px; }

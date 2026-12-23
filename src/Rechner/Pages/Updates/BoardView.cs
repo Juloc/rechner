@@ -55,8 +55,17 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         new UpdateFacts
         {
             Security = hero?.Security ?? 0, Restart = hero?.Restart ?? 0, PutBack = board.Rows.Count(r => r.State == UpdateStates.PutBack), Done = hero?.State == UpdateHeroState.Done,
-            Checked = board.CheckedAt is { } at ? w.With("upd.why_checked", ("time", h.StampText(at))) : null,
+            Checked = board.CheckedAt is { } at ? Looked(ref h, w, at) : null,
         }.Write(ref h);
+    }
+
+    // "Gesucht heute um 01:30"; another day in the family's one way
+    private static string Looked(ref Html h, Words w, DateTimeOffset at)
+    {
+        var local = TimeZoneInfo.ConvertTime(at, h.Context.Zone);
+        return local.Date == TimeZoneInfo.ConvertTime(h.Context.Now, h.Context.Zone).Date
+            ? w.With("upd.checked_today", ("time", local.ToString("HH:mm", CultureInfo.InvariantCulture)))
+            : w.With("upd.why_checked", ("time", h.StampText(at)));
     }
 
     /// <summary>The words of the first key while the page stands: how far the run is, else how many "Update all" starts; empty when neither.</summary>

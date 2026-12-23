@@ -6,7 +6,7 @@ namespace Rechner;
 /// Made-up updates for development (no JulOS), the ones of the agreed design: JulOS, three apps, the agents of two made-up machines and three finished updates. A started job plays the five steps in <see cref="Seconds"/> seconds from the clock;
 /// <see cref="PutBackId"/> ends put back at the restart. Kept per person in memory, nothing is installed anywhere.
 /// </summary>
-public sealed class FakeUpdates(TimeProvider time) : IUpdateSource
+public sealed class FakeUpdates(TimeProvider time, FakeSet? set = null) : IUpdateSource
 {
     public const int Seconds = 20, StepSeconds = Seconds / 5;
     public const string PutBackId = "app:jularr";
@@ -45,17 +45,17 @@ public sealed class FakeUpdates(TimeProvider time) : IUpdateSource
 
     private UpdateItem Dated(UpdateItem item) => NoteAge.TryGetValue(item.Id, out var days) ? item with { NotesDate = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime).AddDays(-days) } : item;
 
-    // "Fotos 1.4.0" is put aside until the person shows it again
-    private readonly HashSet<string> _shown = [];
+    // "Fotos 1.4.0" (in the big set two more) is put aside until the person shows it again
+    private readonly HashSet<(string Person, string Id)> _shown = [];
 
     private Dictionary<string, string> Held(string person)
     {
-        lock (_gate) return _shown.Contains(person) ? [] : new() { [SkippedId] = SkippedVersion };
+        lock (_gate) return (set?.Big == true ? FakeBigSet.Skipped : new Dictionary<string, string> { [SkippedId] = SkippedVersion }).Where(s => !_shown.Contains((person, s.Key))).ToDictionary();
     }
 
     public void Shown(string? person, string id)
     {
-        lock (_gate) if (id == SkippedId) _shown.Add(person ?? "");
+        lock (_gate) _shown.Add((person ?? "", id));
     }
 
     // the finished updates of the agreed design ("last"): how many days back, the clock, and whether it was put back
@@ -111,8 +111,11 @@ public sealed class FakeUpdates(TimeProvider time) : IUpdateSource
 
     private List<UpdateItem> Items(string person)
     {
-        lock (_gate) return [.. All.Select(i => Now(person, Dated(i))).OfType<UpdateItem>(), .. Past.Select(b => b.Item)];
+        lock (_gate) return [.. Waits.Select(i => Now(person, Dated(i))).OfType<UpdateItem>(), .. Past.Select(b => b.Item).Where(p => Waits.All(w => w.Id != p.Id))];
     }
+
+    // the big set names some of the apps that are done in the agreed one: they wait there, so they are no history
+    private IReadOnlyList<UpdateItem> Waits => set?.Big == true ? FakeBigSet.Items() : All;
 
     public ValueTask<UpdateListing> List(string? person, CancellationToken ct = default) =>
         new(new UpdateListing(Items(person ?? ""), CheckedAt(), Skipped: Held(person ?? "")));
@@ -162,7 +165,7 @@ public sealed class FakeUpdates(TimeProvider time) : IUpdateSource
             var read = lines[i].Select((key, n) => new JobLine(key, key, half ? n == 0 ? state : UpdateStates.Wait : state)).ToList();
             DateTimeOffset? started = state == UpdateStates.Wait ? null : job.At.AddSeconds(i * StepSeconds);
             DateTimeOffset? ended = state is UpdateStates.Done or UpdateStates.Failed ? job.At.AddSeconds((i + 1) * StepSeconds) : null;
-            var size = All.FirstOrDefault(a => a.Id == id)?.SizeBytes;
+            var size = Waits.FirstOrDefault(a => a.Id == id)?.SizeBytes;
             var (total, unit) = size is >= MB ? (size.Value / MB, "MB") : (size / 1000, "KB");
             long? count = i != 1 || size is null ? null : state == UpdateStates.Done ? total : state == UpdateStates.Running ? total * (elapsed % StepSeconds + 1) / (StepSeconds + 1) : 0;
             steps.Add(new JobStep(BoardRules.StepKeys[i], state, read, count, count is null ? null : total, count is null ? null : unit, started, ended));

@@ -7,7 +7,7 @@ namespace Rechner;
 /// Four made-up machines with the numbers of the agreed mockup, used in development, in the tests, in the walkthrough and until the link to JulOS exists. The values move a little with the time, but only from one
 /// minute to the next and only by a function of the minute, so the same minute always gives the same numbers and a test is stable. Nothing here is a real machine (SEC-06).
 /// </summary>
-public sealed class FakeHosts(TimeProvider time) : IHostSource
+public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSource
 {
     public const string Heim = "heim", Werk = "werk", Pve = "pve", Win = "win";
     private const int Points = 60;
@@ -94,6 +94,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
         var all = Summaries();
         var office = all.First(h => h.Id == Werk);
         var laptop = all.First(h => h.Id == Win);
+        if (set?.Big == true) return new(HostReading<HostSummary>.Of(FakeBigSet.Machines(all)));
         return new(HostReading<HostSummary>.Of(
         [
             all.First(h => h.Id == Heim),
@@ -311,6 +312,7 @@ public sealed class FakeHosts(TimeProvider time) : IHostSource
             new(Pve, "Proxmox", HostState.Warn, CopyKind.Zfs, 0, 0, false, [], ListsCheckedAt: time.GetUtcNow().AddDays(-4), ListsOld: true),
             new(Win, "Laptop", HostState.On, CopyKind.Unknown, 0, 0, false, [], ListsCheckedAt: read),
         ];
+        if (set?.Big == true) list = FakeBigSet.Packages(list, time.GetUtcNow());
         return [.. list.Select(h => Installed(h.HostId) ? h with { Open = 0, Security = 0, Kernel = false, Packages = [], ListsCheckedAt = time.GetUtcNow(), ListsOld = false } : h)];
     }
 

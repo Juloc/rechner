@@ -20,7 +20,7 @@
 .nt-key, .nt-link { position: relative; z-index: 1; flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: var(--accent-soft); color: var(--accent-ink); cursor: pointer; }
 .nt-key::after, .nt-link::after { content: ""; position: absolute; inset: -8px; }
 .nt-key .icon, .nt-link .icon { width: 16px; height: 16px; }
-.nt-link { display: none; }
+.ur-nl > .nt-link { display: none; }
 /* the popover */
 .nt-pop { width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto; padding: 16px; border: 0; border-radius: var(--r-xl); background: var(--surface); color: var(--text); box-shadow: var(--plate-float); }
 .nt-pop::backdrop { background: var(--scrim-block); }
@@ -36,5 +36,5 @@
 /* a browser without popovers: the key is a link to the notes of the detail page */
 @supports not selector(:popover-open) {
   .nt-key, .nt-pop { display: none; }
-  .nt-link { display: grid; }
+  .ur-nl > .nt-link { display: grid; }
 }

@@ -48,6 +48,7 @@ public readonly record struct MenuBadge
     internal void Write(ref Html h)
     {
         if (IsNone) return;
+        if (Tone != MenuBadgeTone.Alert) h.Use("c/MenuBadge.css");
         // something new is the small icon "info" in the size of the count's pill, never a dot (the owner forbids a dot as a status)
         h.Open(Tag.Span); h.Class("nav-badge"u8); h.Class("count"u8); if (IsDot) h.Class("glyph"u8); if (Tone == MenuBadgeTone.Accent) h.Class("nv-accent"u8); else if (Tone == MenuBadgeTone.Amber) h.Class("nv-amber"u8);
         if (IsDot) Icon.Write(ref h, Ic.Info);

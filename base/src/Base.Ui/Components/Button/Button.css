@@ -103,11 +103,6 @@
   .btn.lg.icon-only { height: 46px;}
   .btn.field-h.icon-only { height: var(--input-h);}
 }
-/* the two keys of a row of an updates page (UpdateRow.cs): round icon keys on a phone, their words stay for a screen reader */
-@media (max-width: 899px) {
-  .btn.phone-round { width: var(--touch); height: var(--touch); min-width: 0; padding: 0; gap: 0; font-size: 0; border-radius: 50%; justify-content: center; }
-  .btn.sm.phone-round .icon { width: 19px; height: 19px; }
-}
 /* a button of the foot of a dialog at the start (Delete) is an icon on a phone; its words stay for a screen reader */
 @media (max-width: 599px) {
   .btn.fold { padding: 0; gap: 0; font-size: 0;}      /* the label is a bare text in the button, not a span: it is taken out of sight by its size, and stays for a screen reader */

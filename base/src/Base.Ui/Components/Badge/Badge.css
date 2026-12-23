@@ -73,8 +73,3 @@
 /* from Components/TickCell/TickCell.css and Styles/legacy.css: places that gave a span in them (the badge too) a look of its own; the badge keeps what they gave it, now in the layer of the part */
 .tick-sub > .badge { gap: 4px; }
 .trio .badge { color: var(--text-2); font-size: 12px; }
-
-/* from UpdateFacts.cs: the facts of an updates page, one size up */
-.badge.lg { height: 38px; gap: 8px; padding: 0 16px 0 12px; font-size: 1rem; font-weight: 650; }
-.badge.lg .icon { width: 20px; height: 20px; flex: none; }
-@media (max-width: 899px) { .badge.lg { height: 36px; padding: 0 12px 0 8px; font-size: var(--text-m); } }

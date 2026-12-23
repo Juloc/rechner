@@ -61,13 +61,14 @@ public static class RechnerHost
         // the machines (docs/DESIGN.md, slice 3): those JulOS knows when the hub connection has the rights hosts and agent, else made-up ones in development, else none (every page says so).
         // A test puts its own IHubLink, IHubPerson or FakeAllowed in before Build runs: TryAdd keeps it.
         builder.Services.TryAddSingleton(sp => FakeAllowed.Of(sp.GetRequiredService<IHostEnvironment>()));
+        builder.Services.TryAddSingleton(sp => FakeSet.Of(sp.GetRequiredService<IConfiguration>()));
         builder.Services.TryAddSingleton<IHubLink>(sp => new BaseHubLink(sp.GetRequiredService<AppConnections>(), sp.GetRequiredService<IHubKeySource>(), sp.GetRequiredService<TimeProvider>()));
         builder.Services.TryAddSingleton<IHubPerson, HubPeople>();
-        builder.Services.AddSingleton<FakeHosts>(sp => new FakeHosts(sp.GetRequiredService<TimeProvider>()));
+        builder.Services.AddSingleton<FakeHosts>(sp => new FakeHosts(sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<FakeSet>()));
         builder.Services.AddSingleton<JulosHosts>(sp => new JulosHosts(sp.GetRequiredService<IHubLink>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<JulosHosts>>()));
         builder.Services.AddSingleton<IHostSource, ChosenHosts>();
         // the updates of apps, agents and JulOS (docs/UPDATES-DOOR.md of JulOS): through JulOS when the connection has the right updates, else made up in development
-        builder.Services.AddSingleton<FakeUpdates>(sp => new FakeUpdates(sp.GetRequiredService<TimeProvider>()));
+        builder.Services.AddSingleton<FakeUpdates>(sp => new FakeUpdates(sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<FakeSet>()));
         builder.Services.AddSingleton<JulosUpdates>(sp => new JulosUpdates(sp.GetRequiredService<IHubLink>()));
         builder.Services.AddSingleton<IUpdateSource, ChosenUpdates>();
         builder.Services.AddSingleton<Updates.UpdatesTicker>();

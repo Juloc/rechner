@@ -108,6 +108,8 @@ public sealed class UpdateRow(string name, string detailHref) : IComponent
     public void Write(ref Html h)
     {
         h.Use("c/UpdateRow.css");
+        h.Use("c/RowKeys.css");
+        if (Undo) h.Use("c/UpdateBadge.css");
         var running = State == UpdateRowState.Running;
         var live = running || State == UpdateRowState.Failed;
         h.Open(Tag.Li); h.Class("ur-row"u8); if (running) h.Class("is-run"u8); else if (State == UpdateRowState.Failed) h.Class("is-fail"u8); else if (State == UpdateRowState.Done) h.Class("is-ok"u8);

@@ -25,6 +25,7 @@ public sealed class UpdateFacts : IComponent
     {
         if (Security <= 0 && Restart <= 0 && PutBack <= 0 && !Done && Checked is null) return;
         h.Use("c/UpdateFacts.css");
+        h.Use("c/UpdateBadge.css");
         h.Open(Tag.Div); h.Class("ur-facts"u8);
         if (Security > 0) Badge.Large(ref h, "warn", Ic.Shield, "updatefacts.security", Security);
         if (Restart > 0) Badge.Large(ref h, "info", "power", "updatefacts.restart", Restart);

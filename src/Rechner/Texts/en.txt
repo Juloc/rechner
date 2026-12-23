@@ -272,6 +272,7 @@ upd.why_security = {n} with a security fix
 upd.why_security_one = 1 with a security fix
 upd.why_restart = {n} restarts needed
 upd.why_restart_one = 1 restart needed
+upd.checked_today = Last looked today at {time}
 upd.why_checked = Last looked {time}
 upd.lists_checked = package lists checked {time}
 upd.lists_old = Package lists last checked {time}: older than 2 days, there may be updates

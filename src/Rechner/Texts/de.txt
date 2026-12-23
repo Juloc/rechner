@@ -272,6 +272,7 @@ upd.why_security = {n} mit Sicherheits-Fix
 upd.why_security_one = 1 mit Sicherheits-Fix
 upd.why_restart = {n} Neustarts nötig
 upd.why_restart_one = 1 Neustart nötig
+upd.checked_today = Gesucht heute um {time}
 upd.why_checked = Gesucht {time}
 upd.lists_checked = Paketlisten zuletzt geprüft {time}
 upd.lists_old = Paketlisten zuletzt geprüft {time}: älter als 2 Tage, es kann Updates geben
