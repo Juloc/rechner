@@ -39,28 +39,28 @@ public sealed class StartRestart(IHostSource hosts, IHubPerson people, NpgsqlDat
         }
         ticker.Watch(c.Caller.UserId);
         // the order goes out whether the caller still waits or not
-        var code = await Settle(db, run, await hosts.Restart(person, id, run.Job, RestartRules.InstallsKernel(reading!), CancellationToken.None), time);
-        if (code is null) return default(None);
-        return StartSystemUpdate.Refused(code);
+        // a refusal of the order ends the run with its code: the row in the list says it
+        await Settle(db, run, await hosts.Restart(person, id, run.Job, RestartRules.InstallsKernel(reading!), CancellationToken.None), time);
+        return default(None);
     }
 
-    /// <summary>Writes what the answer to an order says about the row; the refusal's code, or null when the order may run. Without an answer the row stays open: nobody knows.</summary>
-    internal static async Task<string?> Settle(NpgsqlDataSource db, RestartRun run, OrderResult result, TimeProvider time)
+    /// <summary>Writes what the answer to an order says about the row; the refusal's code, or null when the order may run. Without an answer the row stays open: nobody knows, and the follower reads the state.</summary>
+    internal static async Task<string?> Settle(NpgsqlDataSource db, RestartRun run, RestartOrder order, TimeProvider time)
     {
-        var code = result switch
+        // the agent has nothing left to repair: what it says now is read, this is no error
+        if (run.IsRepair && order.Code == "not_partial") return null;
+        var code = order.Result switch
         {
             OrderResult.NotPermitted => "not_permitted",
-            OrderResult.Busy => "busy",
             OrderResult.Offline => "offline",
-            OrderResult.Refused => "refused",
+            OrderResult.Busy => order.Code is { Length: > 0 } told ? RestartRules.Word(told) : "busy",
+            OrderResult.Refused => order.Code is { Length: > 0 } why ? RestartRules.Word(why) : "refused",
             _ => null,
         };
         if (code is null) return null;
         await using var tx = await SqlTx.BeginAsync(db, CancellationToken.None);
         // a "Fix" that did not start leaves the restart as partial as it was
-        if (run.IsRepair) await RestartLog.Finish(tx, run.Id, RestartStates.Partial, code, time.GetUtcNow(), CancellationToken.None);
-        else if (result == OrderResult.Busy) await RestartLog.Remove(tx, run.Id, CancellationToken.None);
-        else await RestartLog.Finish(tx, run.Id, RestartStates.Failed, code, time.GetUtcNow(), CancellationToken.None);
+        await RestartLog.Finish(tx, run.Id, run.IsRepair ? RestartStates.Partial : RestartStates.Failed, code, time.GetUtcNow(), CancellationToken.None);
         await tx.CommitAsync(CancellationToken.None);
         return code;
     }

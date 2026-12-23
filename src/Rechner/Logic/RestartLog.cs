@@ -16,15 +16,12 @@ public static class RestartLog
         await tx.ExecAsync("insert into restarts (id, host_id, sub, started_by, started_at) values ($1, $2, $3, $4, $5) on conflict (host_id) where state = 'running' do nothing",
             ct, run.Id, run.HostId, run.Sub, run.StartedBy, run.StartedAt.ToUniversalTime()) == 1;
 
-    /// <summary>A partial restart runs again ("Fix"): false when it is not partial any more.</summary>
+    /// <summary>A restart that left containers behind runs again ("Fix"): false when it runs already.</summary>
     public static async Task<bool> Reopen(SqlTx tx, Guid id, DateTimeOffset now, CancellationToken ct) =>
-        await tx.ExecAsync("update restarts set state = 'running', code = 'repair', started_at = $2, ended_at = null where id = $1 and state = 'partial'", ct, id, now.ToUniversalTime()) == 1;
+        await tx.ExecAsync("update restarts set state = 'running', code = 'repair', started_at = $2, ended_at = null where id = $1 and state in ('partial', 'failed')", ct, id, now.ToUniversalTime()) == 1;
 
     public static async Task Finish(SqlTx tx, Guid id, string state, string code, DateTimeOffset now, CancellationToken ct) =>
         await tx.ExecAsync("update restarts set state = $2, code = $3, ended_at = $4 where id = $1 and state = 'running'", ct, id, state, code, now.ToUniversalTime());
-
-    /// <summary>An order the agent did not take because another job runs: as if never asked for.</summary>
-    public static async Task Remove(SqlTx tx, Guid id, CancellationToken ct) => await tx.ExecAsync("delete from restarts where id = $1 and state = 'running'", ct, id);
 
     private const string LatestSql = $"select distinct on (host_id) {Columns} from restarts where host_id = any($1) order by host_id, started_at desc";
 

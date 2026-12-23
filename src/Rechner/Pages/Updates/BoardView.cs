@@ -91,11 +91,13 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
                     Now = r.Name is null ? w[r.Word == "upd.restart_w_one" ? "upd.restart_w_apps" : r.Word!] : w.With(r.Word!, ("name", r.Name)),
                 };
             case RestartStage.Done:
-                var line = r.Name is null ? w["upd.restart_all"] : w.With(r.Repaired ? "upd.restart_runs_again" : "upd.restart_healed", ("name", r.Name));
+                var line = r.NotChecked ? w["upd.restart_not_checked"] : r.Name is null ? w["upd.restart_all"] : w.With(r.Repaired ? "upd.restart_runs_again" : "upd.restart_healed", ("name", r.Name));
                 return new UpdateRow(back, "/updates") { Id = id, State = UpdateRowState.Done, Symbol = "check-circle", Note = line };
             case RestartStage.NotOk:
                 var what = r.Count == 1 ? w.With("upd.restart_broken", ("name", r.Name!)) : w.With("upd.restart_broken_n", ("n", N(r.Count)));
                 return new UpdateRow(what, "/updates") { Id = id, Symbol = "power", From = w["upd.restart_gone"] };
+            case RestartStage.Failed:
+                return new UpdateRow(w["upd.restart_failed"], r.Offered ? RestartPage.Address(r.HostId) : "/updates") { Id = id, Symbol = "power", From = r.Reason is null ? null : w[r.Reason] };
             default:
                 return new UpdateRow(w["upd.restart_need"], RestartPage.Address(r.HostId)) { Id = id, Symbol = "power", From = w[r.Kernel ? "upd.restart_kernel" : "upd.restart_for_updates"] };
         }

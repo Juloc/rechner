@@ -32,10 +32,16 @@ public static class RestartRules
         // a repair has a job of its own at the agent: its phase alone tells
         if (run.IsRepair || r.Job == run.Job)
         {
-            if (r.Phase == RestartPhases.Done) return (RestartStates.Done, run.IsRepair ? "repaired" : "ok");
+            if (r.Phase == RestartPhases.Done) return (RestartStates.Done, r.Code == NotChecked ? NotChecked : run.IsRepair ? "repaired" : "ok");
             // right after "Fix" the agent may not have left the old answer yet
-            if (r.Phase == RestartPhases.Partial && (!run.IsRepair || age >= RepairSettles)) return (RestartStates.Partial, "partial");
-            if (r.Phase == RestartPhases.Failed) return (RestartStates.Failed, Word(r.Code));
+            if (!run.IsRepair || age >= RepairSettles)
+            {
+                // a failed upgrade that knocked containers over ends like a partial one: they can be started again
+                if (r.Phase == RestartPhases.Failed) return r.Missing is { Count: > 0 } ? (RestartStates.Partial, Word(r.Code)) : (RestartStates.Failed, Word(r.Code));
+                if (r.Phase == RestartPhases.Partial) return (RestartStates.Partial, "partial");
+                // the agent's note is gone: there is nothing left to wait for, and nothing to call done
+                if (run.IsRepair && r.Phase == RestartPhases.Idle) return (RestartStates.Partial, "partial");
+            }
         }
         else if (jobs is { Problem: HostProblem.None })
         {
@@ -46,8 +52,18 @@ public static class RestartRules
         return age > Longest ? (RestartStates.Failed, "timeout") : null;
     }
 
+    private const string NotChecked = "not_checked", NotPermitted = "not_permitted";
+
+    private static readonly HashSet<string> Reasons = new(StringComparer.Ordinal) { "docker_unavailable", "too_many", "would_remove", "dpkg_broken", "apt_locked", "busy", "no_restart", "note_failed", "away" };
+
+    /// <summary>The key of the few words that say why a restart did not work; null for a code without words.</summary>
+    public static string? Reason(string? code) => code is not null && Reasons.Contains(code) ? "upd.restart_why_" + code : null;
+
+    /// <summary>"Fix" starts containers: without the agent's right to do so it cannot help.</summary>
+    public static bool Fixable(IReadOnlyList<RestartItem>? missing) => missing?.Any(m => m.Code != NotPermitted) == true;
+
     // the agent's code goes into the table: a short word only
-    private static string Word(string? code) => code is { Length: > 0 and <= 40 } && code.All(c => char.IsAsciiLetterLower(c) || c == '_') ? code : "failed";
+    public static string Word(string? code) => code is { Length: > 0 and <= 40 } && code.All(c => char.IsAsciiLetterLower(c) || c == '_') ? code : "failed";
 
     /// <summary>The words (a text key) and the share of a running restart. A machine that cannot be asked while it restarts is starting, not off.</summary>
     public static (string Word, int Percent) Live(RestartRun run, RestartReading? r, DateTimeOffset now)
@@ -77,14 +93,17 @@ public static class RestartRules
         var told = r is { Problem: HostProblem.None } ? r : null;
         var recent = run?.EndedAt is { } ended && now - ended < ShowDoneFor;
         // the agent's word counts over the table's: what was missing may have come back since
-        if (run is { State: RestartStates.Partial } && told is { Phase: RestartPhases.Partial, Missing.Count: > 0 })
-            return new(host.Id, host.Name, RestartStage.NotOk, kernel, Name: told.Missing[0].Name, Count: told.Missing.Count);
-        if (Offered(host, r)) return new(host.Id, host.Name, RestartStage.Need, kernel);
+        var missing = told is { Phase: RestartPhases.Partial or RestartPhases.Failed, Missing.Count: > 0 } ? told.Missing : null;
+        if (missing is not null && (run is { State: RestartStates.Partial } || run is { State: RestartStates.Failed } && told!.Job == run.Job))
+            return new(host.Id, host.Name, RestartStage.NotOk, kernel, Name: missing[0].Name, Count: missing.Count, Fixable: Fixable(missing));
+        var offered = Offered(host, r);
+        // said for a while instead of falling back to "restart needed" without a word
+        if (recent && run!.State == RestartStates.Failed) return new(host.Id, host.Name, RestartStage.Failed, kernel, Reason: Reason(run.Code), Offered: offered);
+        if (offered) return new(host.Id, host.Name, RestartStage.Need, kernel, Offered: true);
         if (recent && (run!.State == RestartStates.Done || run.State == RestartStates.Partial && told?.Phase == RestartPhases.Done))
         {
-            var repaired = run.Code == "repaired";
             var healed = told?.Fixed?.FirstOrDefault(f => f.Code == "address") ?? told?.Fixed?.FirstOrDefault();
-            return new(host.Id, host.Name, RestartStage.Done, kernel, Name: healed?.Name, Repaired: repaired);
+            return new(host.Id, host.Name, RestartStage.Done, kernel, Name: healed?.Name, Repaired: run.Code == "repaired", NotChecked: run.Code == NotChecked || told?.Code == NotChecked);
         }
         return null;
     }

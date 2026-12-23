@@ -78,23 +78,31 @@ public sealed class JulosHosts : IHostSource, IDisposable
     public ValueTask<OrderResult> Repair(string? person, string hostId, string jobId, CancellationToken ct) =>
         Writing(person, hostId, "/v1/host/updates/repair", new { job = jobId }, ct);
 
-    private async ValueTask<OrderResult> Writing(string? person, string hostId, string path, object body, CancellationToken ct, bool onlyBusy = false)
+    private async ValueTask<OrderResult> Writing(string? person, string hostId, string path, object body, CancellationToken ct)
     {
         // a short wait: the agent goes on by itself, and a quick refusal (not allowed, busy) still comes back
-        var result = await Reader(person).Order(hostId, path, body, InstallSeconds, ct, onlyBusy);
+        var result = await Reader(person).Order(hostId, path, body, InstallSeconds, ct);
         if (result is OrderResult.Taken or OrderResult.Pending) Forget(hostId);
         return result;
     }
 
     public ValueTask<HostReading<AgentJob>> Jobs(string? person, string hostId, CancellationToken ct) => Reader(person).Jobs(hostId, ct);
 
+    public ValueTask<RestartOrder> Restart(string? person, string hostId, string jobId, bool kernel, CancellationToken ct) =>
+        Restarting(person, hostId, "/v1/host/restart", new { job = jobId, kernel }, ct);
+
+    // the agent answers a repair only at its end: no answer in time is unknown, and its state is read
+    public ValueTask<RestartOrder> RepairRestart(string? person, string hostId, string jobId, CancellationToken ct) =>
+        Restarting(person, hostId, "/v1/host/restart/repair", new { job = jobId }, ct);
+
+    private async ValueTask<RestartOrder> Restarting(string? person, string hostId, string path, object body, CancellationToken ct)
+    {
+        var order = await Reader(person).OrderWithCode(hostId, path, body, InstallSeconds, ct);
+        if (order.Result is OrderResult.Taken or OrderResult.Pending || order.Code is not null) Forget(hostId);
+        return order;
+    }
+
     public ValueTask<RestartReading?> ReadRestart(string? person, string hostId, CancellationToken ct) => Reader(person).Restart(hostId, ct);
-
-    public ValueTask<OrderResult> Restart(string? person, string hostId, string jobId, bool kernel, CancellationToken ct) =>
-        Writing(person, hostId, "/v1/host/restart", new { job = jobId, kernel }, ct, onlyBusy: true);
-
-    public ValueTask<OrderResult> RepairRestart(string? person, string hostId, string jobId, CancellationToken ct) =>
-        Writing(person, hostId, "/v1/host/restart/repair", new { job = jobId }, ct, onlyBusy: true);
 
     // the kept packages of a machine are dropped for everybody who has it
     private void Forget(string hostId)
@@ -392,34 +400,35 @@ internal sealed class JulosReader : IDisposable
     // ---- orders and jobs ----------------------------------------------------------------------------------------------------------------------------
 
     /// <summary>One writing order to the agent of one of the person's own machines.</summary>
-    /// <param name="onlyBusy">A 409 of the agent means "another job" only with the code <c>busy</c>; any other (a Proxmox machine, a blocked package system) is a refusal.</param>
-    public async ValueTask<OrderResult> Order(string hostId, string agentPath, object body, int seconds, CancellationToken ct, bool onlyBusy = false)
+    public async ValueTask<OrderResult> Order(string hostId, string agentPath, object body, int seconds, CancellationToken ct) => (await OrderWithCode(hostId, agentPath, body, seconds, ct)).Result;
+
+    /// <summary>The same, with the word the agent gave for a refusal of its own.</summary>
+    public async ValueTask<RestartOrder> OrderWithCode(string hostId, string agentPath, object body, int seconds, CancellationToken ct)
     {
         var snap = await Current(ct);
-        if (Find(snap, hostId) is not { } m) return OrderResult.Refused;
-        if (m.Problem is HostProblem.Offline or HostProblem.NoAgent) return OrderResult.Offline;
+        if (Find(snap, hostId) is not { } m) return new(OrderResult.Refused);
+        if (m.Problem is HostProblem.Offline or HostProblem.NoAgent) return new(OrderResult.Offline);
         var (door, sub, _) = await Connection(ct);
-        if (door is null || sub is null) return OrderResult.Refused;
+        if (door is null || sub is null) return new(OrderResult.Refused);
         var reply = await Send(door, sub, HttpMethod.Post, "/api/agent/v1/hosts/" + hostId + "/request", new { method = "POST", path = agentPath, body, timeout = seconds }, TimeSpan.FromSeconds(seconds + 5), ct);
-        if (!reply.Reached) return OrderResult.Pending;
+        if (!reply.Reached) return new(OrderResult.Pending);
         switch (reply.Status)
         {
             case 200: break;
             // no_agent proves nothing was sent; agent_offline may be the link breaking after the order went out
-            case 409: return reply.Code == "no_agent" ? OrderResult.Offline : OrderResult.Pending;
-            case 429: return OrderResult.Busy;
-            case >= 500: return OrderResult.Pending;       // agent_timeout, agent_bad_answer: the order may run
-            default: return OrderResult.Refused;           // 401, 403, 404 of JulOS itself
+            case 409: return new(reply.Code == "no_agent" ? OrderResult.Offline : OrderResult.Pending);
+            case 429: return new(OrderResult.Busy);
+            case >= 500: return new(OrderResult.Pending);       // agent_timeout, agent_bad_answer: the order may run
+            default: return new(OrderResult.Refused);           // 401, 403, 404 of JulOS itself
         }
-        if (reply.Body.ValueKind != JsonValueKind.Object || !reply.Body.TryGetProperty("status", out var st) || st.ValueKind != JsonValueKind.Number || !st.TryGetInt32(out var inner)) return OrderResult.Pending;
-        if (onlyBusy && inner == 409 && !(reply.Body.TryGetProperty("body", out var said) && said.ValueKind == JsonValueKind.Object && said.TryGetProperty("error", out var why) && why.ValueKind == JsonValueKind.String && why.GetString() == "busy"))
-            return OrderResult.Refused;
+        if (reply.Body.ValueKind != JsonValueKind.Object || !reply.Body.TryGetProperty("status", out var st) || st.ValueKind != JsonValueKind.Number || !st.TryGetInt32(out var inner)) return new(OrderResult.Pending);
+        var said = reply.Body.TryGetProperty("body", out var told) && told.ValueKind == JsonValueKind.Object && told.TryGetProperty("error", out var why) && why.ValueKind == JsonValueKind.String ? why.GetString() : null;
         return inner switch
         {
-            403 => OrderResult.NotPermitted,
-            409 or 429 => OrderResult.Busy,
-            400 or 404 => OrderResult.Refused,
-            _ => OrderResult.Taken,                        // 200, or a failure of the job itself: it is in the job list
+            403 => new(OrderResult.NotPermitted, said),
+            409 or 429 => new(OrderResult.Busy, said),
+            400 or 404 => new(OrderResult.Refused, said),
+            _ => new(OrderResult.Taken),                        // 200, or a failure of the job itself: it is in the job list
         };
     }
 

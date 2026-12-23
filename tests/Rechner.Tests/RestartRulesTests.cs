@@ -74,6 +74,31 @@ public sealed class RestartRulesTests
     }
 
     [Fact]
+    public void A_failed_upgrade_with_containers_down_can_be_fixed_and_without_says_why()
+    {
+        var run = Run(TimeSpan.FromMinutes(3));
+        var down = Reading with { Phase = RestartPhases.Failed, Job = run.Job, Code = "apt_locked", Missing = [new("Caddy", "start_failed")] };
+        Assert.Equal((RestartStates.Partial, "apt_locked"), RestartRules.Judge(run, down, null, Now));
+        var ended = run with { State = RestartStates.Partial, Code = "apt_locked", EndedAt = Now };
+        Assert.Equal((RestartStage.NotOk, true), Shown(down, ended, r => (r.Stage, r.Fixable)));
+        Assert.False(Shown(down with { Missing = [new("Caddy", "not_permitted")] }, ended, r => r.Fixable));
+        var failed = run with { State = RestartStates.Failed, Code = "too_many", EndedAt = Now };
+        Assert.Equal((RestartStage.Failed, "upd.restart_why_too_many", true), Shown(Reading, failed, r => (r.Stage, r.Reason, r.Offered)));
+        Assert.Null(Shown(Reading, failed with { Code = "something_new" }, r => r.Reason));
+    }
+
+    [Fact]
+    public void A_done_one_that_was_not_checked_says_so()
+    {
+        var run = Run(TimeSpan.FromMinutes(3));
+        Assert.Equal((RestartStates.Done, "not_checked"), RestartRules.Judge(run, Reading with { Phase = RestartPhases.Done, Job = run.Job, Code = "not_checked" }, null, Now));
+        var ended = run with { State = RestartStates.Done, Code = "not_checked", EndedAt = Now };
+        Assert.True(Shown(new RestartReading(HostProblem.Offline), ended, r => r.NotChecked));
+    }
+
+    static T Shown<T>(RestartReading reading, RestartRun run, Func<RestartRow, T> pick) => pick(RestartRules.Row(Machine(), reading, run, Now)!);
+
+    [Fact]
     public void A_name_of_a_container_is_cut_to_60_characters()
     {
         using var body = JsonDocument.Parse("{\"phase\":\"partial\",\"missing\":[{\"name\":\"" + new string('x', 200) + "\",\"code\":\"stops\"}]}");

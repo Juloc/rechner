@@ -21,6 +21,9 @@ public sealed record RestartReading(
     HostProblem Problem = HostProblem.None, bool Needed = false, string? NewKernel = null, bool KernelWaits = false, string? Blocked = null, string Phase = RestartPhases.Idle, string? Job = null,
     IReadOnlyList<RestartItem>? Fixed = null, IReadOnlyList<RestartItem>? Missing = null, bool CanReboot = false, bool CanUpdate = false, string? Code = null);
 
+/// <summary>What became of an order to restart or repair, with the agent's own code when it refused (<c>busy</c>, <c>docker_unavailable</c>, <c>not_partial</c> ...).</summary>
+public sealed record RestartOrder(OrderResult Result, string? Code = null);
+
 /// <summary>The words of the state of a restart in the table <c>restarts</c>.</summary>
 public static class RestartStates
 {
@@ -28,7 +31,7 @@ public static class RestartStates
 }
 
 /// <summary>
-/// One restart Rechner ordered (the table <c>restarts</c>). <paramref name="Id"/> without dashes is the job number at the agent. <paramref name="Code"/>: <c>ok</c>, <c>repair</c> (the way back runs again), <c>repaired</c>, <c>away</c>,
+/// One restart Rechner ordered (the table <c>restarts</c>). <paramref name="Id"/> without dashes is the job number at the agent. <paramref name="Code"/>: <c>ok</c>, <c>not_checked</c>, <c>repair</c> (the way back runs again), <c>repaired</c>, <c>away</c>,
 /// <c>timeout</c>, <c>not_started</c>, <c>failed</c>, <c>not_permitted</c>, <c>offline</c>, <c>refused</c> or the agent's own word.
 /// </summary>
 public sealed record RestartRun(Guid Id, string HostId, string Sub, Guid StartedBy, DateTimeOffset StartedAt, DateTimeOffset? EndedAt, string State, string? Code)
@@ -38,13 +41,15 @@ public sealed record RestartRun(Guid Id, string HostId, string Sub, Guid Started
 }
 
 /// <summary>Where the restart row of a machine stands.</summary>
-public enum RestartStage { Need, Running, Done, NotOk }
+public enum RestartStage { Need, Running, Done, NotOk, Failed }
 
 /// <summary>
 /// The one restart row of a machine, made by <see cref="RestartRules.Row"/>. <paramref name="Word"/> is the key of the words of a running one, <paramref name="Name"/> a container it names (data), <paramref name="Count"/> how many are missing,
-/// <paramref name="Repaired"/> that "Fix" brought it back.
+/// <paramref name="Repaired"/> that "Fix" brought it back, <paramref name="NotChecked"/> that the agent could not look at the containers, <paramref name="Reason"/> the key of why it did not work (none for an unknown code),
+/// <paramref name="Offered"/> that a restart can be asked for again, <paramref name="Fixable"/> that "Fix" can help.
 /// </summary>
-public sealed record RestartRow(string HostId, string Machine, RestartStage Stage, bool Kernel = false, string? Word = null, int Percent = 0, string? Name = null, int Count = 0, bool Repaired = false);
+public sealed record RestartRow(string HostId, string Machine, RestartStage Stage, bool Kernel = false, string? Word = null, int Percent = 0, string? Name = null, int Count = 0, bool Repaired = false,
+    bool NotChecked = false, string? Reason = null, bool Offered = false, bool Fixable = false);
 
 /// <summary>What the question page shows: the machine's name, whether a restart is offered and whether one runs already.</summary>
 public sealed record RestartQuestion(string Name, bool Offered, bool Running);

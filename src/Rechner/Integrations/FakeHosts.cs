@@ -306,20 +306,20 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
         return new(reading);
     }
 
-    public async ValueTask<OrderResult> Restart(string? person, string hostId, string jobId, bool kernel, CancellationToken ct)
+    public async ValueTask<RestartOrder> Restart(string? person, string hostId, string jobId, bool kernel, CancellationToken ct)
     {
-        if (await ReadRestart(person, hostId, ct) is not { } now) return OrderResult.Refused;
-        if (now.Problem != HostProblem.None) return OrderResult.Offline;
-        if (!Waits(hostId)) return OrderResult.Refused;
+        if (await ReadRestart(person, hostId, ct) is not { } now) return new(OrderResult.Refused);
+        if (now.Problem != HostProblem.None) return new(OrderResult.Offline);
+        if (!Waits(hostId)) return new(OrderResult.Refused);
         _restarts[hostId] = (jobId, time.GetUtcNow(), kernel, false);
-        return OrderResult.Taken;
+        return new(OrderResult.Taken);
     }
 
-    public ValueTask<OrderResult> RepairRestart(string? person, string hostId, string jobId, CancellationToken ct)
+    public ValueTask<RestartOrder> RepairRestart(string? person, string hostId, string jobId, CancellationToken ct)
     {
-        if (!_restarts.ContainsKey(hostId)) return new(OrderResult.Refused);
+        if (!_restarts.ContainsKey(hostId)) return new(new RestartOrder(OrderResult.Refused));
         _restarts[hostId] = (jobId, time.GetUtcNow(), false, true);
-        return new(OrderResult.Taken);
+        return new(new RestartOrder(OrderResult.Taken));
     }
 
     private int Elapsed(DateTimeOffset at) => (int)Math.Max(0, (time.GetUtcNow() - at).TotalSeconds);

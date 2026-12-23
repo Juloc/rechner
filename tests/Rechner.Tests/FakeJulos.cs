@@ -26,6 +26,10 @@ internal sealed class FakeJulos : IAsyncDisposable
     private readonly Dictionary<string, (int Status, string Code)> _machineFails = [];
 
     private readonly Dictionary<(string Host, string Path), (int Status, string Code)> _pathFails = [];
+    private readonly Dictionary<(string Host, string Path), (int Status, string Body)> _orderAnswers = [];
+
+    /// <summary>What the agent answers to a writing request of this path, when it differs from what it says to a read.</summary>
+    public void SetOrder(string host, string path, int status, string body) { lock (_seen) _orderAnswers[(host, path)] = (status, body); }
 
     /// <summary>The writing requests that reached an agent, in order: the machine, the path and the body.</summary>
     public List<(string Host, string Path, JsonElement Body)> Orders { get; } = [];
@@ -233,7 +237,8 @@ internal sealed class FakeJulos : IAsyncDisposable
         }
         (int Status, string Code)? fail;
         (int Status, string Body) answer;
-        lock (_seen) { fail = _machineFails.TryGetValue(id, out var f) ? f : null; _agent.TryGetValue((id, path), out answer); }
+        var writes = doc.RootElement.GetProperty("method").GetString() == "POST";
+        lock (_seen) { fail = _machineFails.TryGetValue(id, out var f) ? f : null; if (!writes || !_orderAnswers.TryGetValue((id, path), out answer)) _agent.TryGetValue((id, path), out answer); }
         if (fail is { } ff) return Error(ff.Status, ff.Code);
         if (answer.Body is null) return Results.Json(new { status = 404, body = new { error = "unbekannt" } });
         return Results.Content("{\"status\":" + answer.Status + ",\"body\":" + answer.Body + "}", "application/json");

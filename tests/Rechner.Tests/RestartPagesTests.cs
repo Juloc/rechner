@@ -168,4 +168,81 @@ public sealed class RestartPagesTests : IAsyncLifetime
         Assert.Equal(1, Ordered(Repair));
         Assert.Equal(["running repair"], await States());
     }
+
+    [Theory]
+    [InlineData("busy", "Another job is running")]
+    [InlineData("docker_unavailable", "Docker does not answer")]
+    [InlineData("too_many", "Too many containers")]
+    public async Task A_refused_order_ends_the_run_and_the_row_says_why(string code, string words)
+    {
+        NewAgent(Reading("idle"));
+        _julos.SetOrder(FakeJulos.Heim, Path, 409, "{\"error\":\"" + code + "\"}");
+        var answer = await Post(Question, ("confirm", "1"));
+        Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
+        Assert.Equal(["failed " + code], await States());
+        var (_, list) = await Get("/updates");
+        Assert.Contains("Restart not possible", list);
+        Assert.Contains(words, list);
+        Assert.Contains("href=\"" + Question + "\"", list);
+    }
+
+    [Fact]
+    public async Task A_failed_upgrade_that_left_a_container_down_can_be_fixed()
+    {
+        NewAgent(Reading("idle"));
+        await Post(Question, ("confirm", "1"));
+        NewAgent(Reading("failed", await Job(), ",\"code\":\"apt_locked\",\"missing\":[{\"name\":\"Caddy\",\"code\":\"start_failed\"}]"));
+        _julos.SetOrder(FakeJulos.Heim, Repair, 200, """{"phase":"returning"}""");
+        await Tick();
+        Assert.Equal(["partial apt_locked"], await States());
+        var (_, list) = await Get("/updates");
+        Assert.Contains("Caddy does not start", list);
+        await Post("/updates", ("fix", FakeJulos.Heim));
+        Assert.Equal(1, Ordered(Repair));
+        Assert.Equal(["running repair"], await States());
+    }
+
+    [Fact]
+    public async Task Without_the_right_to_start_containers_fix_orders_nothing()
+    {
+        NewAgent(Reading("idle"));
+        await Post(Question, ("confirm", "1"));
+        NewAgent(Reading("partial", await Job(), ",\"missing\":[{\"name\":\"Caddy\",\"code\":\"not_permitted\"}]"));
+        await Tick();
+        await Post("/updates", ("fix", FakeJulos.Heim));
+        Assert.Equal(0, Ordered(Repair));
+        Assert.Equal(["partial partial"], await States());
+    }
+
+    [Theory]
+    [InlineData(409, "not_partial")]
+    [InlineData(0, "agent_timeout")]
+    public async Task A_repair_without_a_word_of_an_end_is_read_from_the_state(int status, string code)
+    {
+        NewAgent(Reading("idle"));
+        await Post(Question, ("confirm", "1"));
+        var job = await Job();
+        NewAgent(Reading("partial", job, ",\"missing\":[{\"name\":\"Caddy\",\"code\":\"stops\"}]"));
+        await Tick();
+        if (status == 0) _julos.FailPath(FakeJulos.Heim, Repair, 504, code);
+        else _julos.SetOrder(FakeJulos.Heim, Repair, status, "{\"error\":\"" + code + "\"}");
+        await Post("/updates", ("fix", FakeJulos.Heim));
+        Assert.Equal(["running repair"], await States());
+        NewAgent(Reading("done", job));
+        await Tick();
+        Assert.Equal(["done repaired"], await States());
+    }
+
+    [Fact]
+    public async Task Containers_that_were_not_checked_are_not_said_to_run()
+    {
+        NewAgent(Reading("idle"));
+        await Post(Question, ("confirm", "1"));
+        NewAgent(Reading("done", await Job(), ",\"code\":\"not_checked\""));
+        await Tick();
+        var (_, list) = await Get("/updates");
+        Assert.Contains("Server is back", list);
+        Assert.Contains("Containers not checked", list);
+        Assert.DoesNotContain("All apps are running", list);
+    }
 }
