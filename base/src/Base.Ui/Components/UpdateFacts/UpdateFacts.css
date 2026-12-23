@@ -12,3 +12,9 @@
 @media (max-width: 479px) {
   .ur-facts > .ur-tagrow { flex: 0 0 100%; flex-wrap: nowrap; align-items: center; height: 44px; padding: 0 2px; margin: -4px -2px; }
 }
+/* the soft edge where more tags follow, drawn by the row's own scroll position (the fades of the phone's bar, Dock.css), so it is there also after a part of the page was swapped in; Swipe.js stays for browsers without it */
+@supports (animation-timeline: scroll()) {
+  @media (max-width: 479px) {
+    .ur-facts > .ur-tagrow.swipe { animation: fade-l linear both, fade-r linear both; animation-timeline: scroll(self inline), scroll(self inline); animation-range: 0 var(--s5), calc(100% - var(--s5)) 100%; }
+  }
+}

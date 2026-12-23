@@ -886,6 +886,7 @@ updatenotes.kind_security = Security
 updaterow.go = Update
 updaterow.skip = Skip
 updaterow.skip_title = Skip this version
+updaterow.undo_short = Show
 updaterow.undo = Show it again
 updaterow.version = Version {to}
 updaterow.tag_security = Security
