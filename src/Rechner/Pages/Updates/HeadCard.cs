@@ -20,7 +20,7 @@ public sealed class HeadCard(BoardRow row) : IComponent
             RingState = row.Job?.Outcome switch { null or RunStates.Unknown => "", UpdateStates.Done => "ok", _ => "danger" },
             RingText = TimeLeft(w, h.Context.Now) ?? w["updring." + BoardRules.RingWord(row)],
         }.Write(ref h);
-        PillData.Write(ref h, row.State == UpdateStates.Running ? w.With("upd.running_pct", ("n", (percent ?? 0).ToString(CultureInfo.InvariantCulture))) : "", row.State == UpdateStates.Running);
+        PillData.Write(ref h, row.State == UpdateStates.Running ? w.With("upd.running_pct", ("n", (percent ?? 0).ToString(CultureInfo.InvariantCulture))) : "", row.State == UpdateStates.Running, system ? w["upd.ended"] : null);
     }
 
     // "0:18 left", only when the door says how long the update takes and that is not over

@@ -10,27 +10,30 @@ namespace Rechner.Updates;
 /// that what runs on the machine is away for a moment. Only the post of this question's own form starts anything; it works without script.
 /// </summary>
 [Page("/updates/{id}/install", RechnerPermissions.Update)]
-public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) : Page
+public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start, TextCatalog texts) : Page
 {
     private UpdateDetail _detail = null!;
+    private Words _words;
     private string _id = "";
     private bool _changed;
 
     public static string Address(string id) => "/updates/" + id + "/install";
 
     /// <summary>Why the button is missing on a machine that answered, as a warning; null when there is nothing to add.</summary>
-    public static IComponent? Blocked(UpdateDetail detail) =>
-        detail.Program is { } program ? Notice.Warn(Seen(program)) : detail.Wait ? Notice.Warn("err.sys.wait") : Blocked(detail.Host!);
+    public static IComponent? Blocked(UpdateDetail detail, string system, Words w) =>
+        detail.Program is { } program ? Notice.Warn(Seen(program)) : detail.Wait ? Notice.Warn("err.sys.wait") : Blocked(detail.Host!, system, w);
 
     // which program holds the lock, and since when when the list says it
     internal static Say Seen(PackageProgram p) => new((p.Name == PackagePrograms.Script ? "sys.script" : "sys.program") + (p.Minutes is null ? "" : "_since"),
         ("name", p.Name), ("n", (p.Minutes ?? 0).ToString(CultureInfo.InvariantCulture)));
 
-    private static IComponent? Blocked(HostUpdates host) =>
+    private static IComponent? Blocked(HostUpdates host, string system, Words w) =>
         SystemRunRules.Why(host) switch
         {
             "removals" => Notice.Warn(new Say(host.Removals == 1 ? "sys.removals_one" : "sys.removals", ("n", host.Removals.ToString(CultureInfo.InvariantCulture)))),
             "all_kept" or "space" or "space_boot" => Notice.Warn("err.sys." + SystemRunRules.Why(host)),
+            "lists_old" => null,      // the page says since when
+
             _ => null,
         };
 
@@ -39,6 +42,7 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) 
         _id = c.Route("id") ?? "";
         if (!_id.StartsWith("system:", StringComparison.Ordinal)) { c.Fail(Error.NotFound()); return; }
         _changed = c.Query("changed") == "1";
+        _words = new Words(texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage));
         var result = await c.Run(read, new UpdateDetailQuery(_id));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _detail = result.Value;
@@ -67,8 +71,8 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) 
             page.Title("upd.system");
             if (Form.Problem is { } problem) page.Add(Notice.Danger(new ProblemText(problem)));
             else if (row is null) page.Add(_detail.Problem != HostProblem.None ? ProblemView.For(_detail.Problem, false) : BoardView.SourceNotice(_detail.Source));
-            else if (row.State != UpdateStates.Running && host is not null && Blocked(_detail) is { } blocked) page.Add(blocked);
-            else page.Add(Notice.Info(new Say("err.sys." + (row.State == UpdateStates.Running ? "running" : (host is null ? null : SystemRunRules.Why(host)) ?? "nothing"))));
+            else if (row.State != UpdateStates.Running && host is not null && Blocked(_detail, row.Name, _words) is { } blocked) page.Add(blocked);
+            else page.Add(Notice.Info(new Say(_words.Key(row?.Name, "err.sys." + (row?.State == UpdateStates.Running ? "running" : (host is null ? null : SystemRunRules.Why(host)) ?? "nothing")))));
             return;
         }
         var goes = SystemRunRules.Goes(host).ToList();
@@ -77,17 +81,17 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) 
         static string N(int n) => n.ToString(CultureInfo.InvariantCulture);
         var question = new List<IComponent>
         {
-            new Muted(new Say(goes.Count == 1 ? "sys.q_count_one" : "sys.q_count", ("n", N(goes.Count)), ("name", host.Name))),
+            new Muted(new Say(_words.Key(row.Name, goes.Count == 1 ? "sys.q_count_one" : "sys.q_count"), ("n", N(goes.Count)), ("name", host.Name))),
             new Muted(new Say(security == 0 ? "sys.q_security_none" : security == 1 ? "sys.q_security_one" : "sys.q_security", ("n", N(security)))),
-            new Muted("sys.q_together"),
+            new Muted(_words.Key(row.Name, "sys.q_together")),
             new Muted(_detail.RebootExpected ? "sys.q_reboot" : "sys.q_maybe_reboot"),
         };
         if (kept.Count > 0)
             question.Insert(1, new Muted(new Say(kept.Count == 1 ? "sys.q_kept_one" : "sys.q_kept", ("n", N(kept.Count)), ("names", string.Join(", ", kept.Take(8)) + (kept.Count > 8 ? ", \u2026" : "")))));
-        if (_detail.Blind) question.Add(new Muted("sys.blind"));
+        if (_detail.Blind) question.Add(new Muted(_words.Key(row.Name, "sys.blind")));
         var containers = SystemRunRules.TouchesContainers(goes);
         if (containers) question.Add(new Muted("sys.q_containers"));
-        page.Title("sys.confirm_title").AddDialog(new ConfirmDialog("sys.confirm_title", [.. question], "sys.confirm_go", Address(_id), "/updates/" + _id, danger: false, icon: "upload", problem: Form.Problem ?? (_changed ? StartSystemUpdate.Refused("changed") : null))
+        page.Title(_words.Key(row.Name, "sys.confirm_title")).AddDialog(new ConfirmDialog(_words.Key(row.Name, "sys.confirm_title"), [.. question], "sys.confirm_go", Address(_id), "/updates/" + _id, danger: false, icon: "upload", problem: Form.Problem ?? (_changed ? StartSystemUpdate.Refused("changed") : null))
         {
             // what the question showed travels with the answer
             Fields =

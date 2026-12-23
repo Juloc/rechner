@@ -15,23 +15,35 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
 
     public static string DetailHref(string id) => "/updates/" + id;
 
+    // the place a key posts from, so without script the page comes back there ("g2": the third machine, "ga": the apps of no machine, "gs": the skipped)
+    private string Anchor(string? machine)
+    {
+        var at = -1;
+        for (var i = 0; i < board.Machines.Rows.Count; i++) if (board.Machines.Rows[i].Name == machine) { at = i; break; }
+        return at < 0 ? "ga" : "g" + N(at);
+    }
+
     public void Write(ref Html h)
     {
         var w = new Words(h.Texts);
         h.Open(Tag.Div); h.Class("stack"u8);
         WriteFacts(ref h, w);
         PillData.Write(ref h, canUpdate ? PillLabel(w) : "", board.Rows.Any(r => r.State == UpdateStates.Running));
+        var reboot = BoardRules.Rebooting(board.Machines.Rows);
         if (board.Source != UpdateProblem.None) SourceNotice(board.Source).Write(ref h);
         foreach (var group in board.Groups)
         {
             var rows = new List<UpdateRow>();
-            foreach (var r in group.Rows) rows.Add(Row(ref h, w, r));
+            foreach (var r in group.Rows) rows.Add(Row(ref h, w, r, Anchor(group.Machine)));
+            Open(ref h, Anchor(group.Machine));
             new UpdateList(rows)
             {
-                Title = group.Machine ?? w["upd.apps"], Subtitle = group.Machine is null ? w["upd.apps_sub"] : Subtitle(w, group.Os, group.Docker, group.RefreshDenied), Symbol = group.Machine is null ? "grid" : "monitor",
+                Title = group.Machine ?? w["upd.apps"], Symbol = group.Machine is null ? "grid" : "monitor",
+                Subtitle = group.Machine is null ? w["upd.apps_sub"] : Subtitle(ref h, w, group, reboot.Contains(group.Machine)),
             }.Write(ref h);
+            h.Close(Tag.Div);
         }
-        WriteQuiet(ref h, w);
+        WriteQuiet(ref h, w, reboot);
         WriteSkipped(ref h, w);
         if (board.Groups.Count > 0) new UpdateNote(w["upd.note"]).Write(ref h);
         WriteHistory(ref h, w);
@@ -39,14 +51,31 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         h.Close(Tag.Div);
     }
 
-    // the system of a machine ("Debian 13 · Docker"), and that it does not let Rechner refresh its lists
-    private static string? Subtitle(Words w, string? os, bool docker, bool refreshDenied)
+    private static void Open(ref Html h, string anchor)
+    {
+        h.Open(Tag.Div); h.Set(Attr.Id, anchor);
+    }
+
+    // the system of a machine ("Debian 13 · Docker"), and everything else its head has to say: the restart it needs, lists that are old, that it cannot be asked, that it does not let Rechner refresh
+    private static string? Subtitle(ref Html h, Words w, BoardGroup g, bool restart)
     {
         var parts = new List<string>();
-        if (os is { Length: > 0 }) parts.Add(os);
-        if (docker) parts.Add(w["upd.docker"]);
-        if (refreshDenied) parts.Add(w["upd.refresh_denied"]);
+        if (g.Os is { Length: > 0 } os) parts.Add(os);
+        if (g.Docker) parts.Add(w["upd.docker"]);
+        if (restart) parts.Add(w["upd.tag_restart"]);
+        if (g.ListsOld) parts.Add(Old(ref h, w, g.ListsCheckedAt));
+        if (g.Off) parts.Add(w["upd.tag_off"]);
+        else if (g.Problem != HostProblem.None) parts.Add(w["upd.tag_silent"]);
+        if (g.RefreshDenied) parts.Add(w.For(g.Os, "upd.refresh_denied"));
         return parts.Count > 0 ? string.Join(" \u00b7 ", parts) : null;
+    }
+
+    // "list is 9 days old"
+    private static string Old(ref Html h, Words w, DateTimeOffset? checkedAt)
+    {
+        if (checkedAt is not { } at) return w["upd.old_unknown"];
+        var days = Math.Max(1, (int)(h.Context.Now - at).TotalDays);
+        return w.With(days == 1 ? "upd.old_day" : "upd.old_days", ("n", N(days)));
     }
 
     private void WriteFacts(ref Html h, Words w)
@@ -54,25 +83,43 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         var hero = BoardRules.HeroOf(board);
         new UpdateFacts
         {
-            Security = hero?.Security ?? 0, Restart = hero?.Restart ?? 0, PutBack = board.Rows.Count(r => r.State == UpdateStates.PutBack), Done = hero?.State == UpdateHeroState.Done,
+            Security = hero?.Security ?? 0, Restart = hero?.Restart ?? BoardRules.Restarts(board), PutBack = board.Rows.Count(r => r.State == UpdateStates.PutBack), Done = hero?.State == UpdateHeroState.Done,
             Checked = board.CheckedAt is { } at ? Looked(ref h, w, at) : null,
         }.Write(ref h);
     }
 
-    // "Gesucht heute um 01:30"; another day in the family's one way
+    // "Last looked today at 01:30", "... yesterday at 02:30", else with the date
     private static string Looked(ref Html h, Words w, DateTimeOffset at)
     {
         var local = TimeZoneInfo.ConvertTime(at, h.Context.Zone);
-        return local.Date == TimeZoneInfo.ConvertTime(h.Context.Now, h.Context.Zone).Date
-            ? w.With("upd.checked_today", ("time", local.ToString("HH:mm", CultureInfo.InvariantCulture)))
-            : w.With("upd.why_checked", ("time", h.StampText(at)));
+        var days = DaysAgo(ref h, local);
+        var time = ("time", local.ToString("HH:mm", CultureInfo.InvariantCulture));
+        return days == 0 ? w.With("upd.checked_today", time) : days == 1 ? w.With("upd.checked_yesterday", time) : w.With("upd.why_checked", ("date", Date(ref h, local)), time);
+    }
+
+    private static int DaysAgo(ref Html h, DateTimeOffset local) => (TimeZoneInfo.ConvertTime(h.Context.Now, h.Context.Zone).Date - local.Date).Days;
+
+    // "20 Dec" (German "20. Dez.")
+    private static string Date(ref Html h, DateTimeOffset local)
+    {
+        Span<char> b = stackalloc char[Format.BufferSize];
+        return new string(b[..Format.Axis(b, DateOnly.FromDateTime(local.DateTime), h.Texts.Format)]);
+    }
+
+    /// <summary>A moment as these pages write it: "today, 04:12", "yesterday, 04:12", "20 Dec, 04:05".</summary>
+    public static string Day(ref Html h, Words w, DateTimeOffset at)
+    {
+        var local = TimeZoneInfo.ConvertTime(at, h.Context.Zone);
+        var days = DaysAgo(ref h, local);
+        var time = ("time", local.ToString("HH:mm", CultureInfo.InvariantCulture));
+        return days == 0 ? w.With("upd.day_today", time) : days == 1 ? w.With("upd.day_yesterday", time) : w.With("upd.day", ("date", Date(ref h, local)), time);
     }
 
     /// <summary>The words of the first key while the page stands: how far the run is, else how many "Update all" starts; empty when neither.</summary>
     public string PillLabel(Words w)
     {
         if (board.Rows.Any(r => r.State == UpdateStates.Running)) return w.With("upd.running_pct", ("n", N(Percent)));
-        return Startable > 0 ? w.With("upd.all", ("n", N(Startable))) : "";
+        return Startable > 0 ? w["upd.all"] : "";
     }
 
     /// <summary>"Update all" leaves the system packages out: they are installed per machine, after their own question; the skipped ones are not among the rows.</summary>
@@ -85,7 +132,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         if (board.History is not { Count: > 0 } past) return;
         var rows = new List<UpdatePast>(past.Count);
         foreach (var p in past)
-            rows.Add(new UpdatePast(DisplayName(w, p.Kind, p.Name), p.Version, h.StampText(p.At), p.PutBack) { ImageHref = Picture(p.Id), Symbol = Symbol(p.Kind) });
+            rows.Add(new UpdatePast(DisplayName(w, p.Kind, p.Name), p.Version, (p.Machine.Length > 0 ? p.Machine + " \u00b7 " : "") + Day(ref h, w, p.At), p.PutBack) { ImageHref = Picture(p.Id), Symbol = Symbol(p.Kind) });
         new UpdateHistory(rows).Write(ref h);
     }
 
@@ -114,7 +161,14 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
     public static string Packages(Words w, BoardRow r) =>
         w.With((r.Name == "Windows" ? "upd.n_updates" : "upd.n_packages") + (r.Packages == 1 ? "_one" : ""), ("n", N(r.Packages)));
 
-    private UpdateRow Row(ref Html h, Words w, BoardRow r)
+    // why a waiting row has no update key, in its second line
+    private static string Why(ref Html h, Words w, BoardRow r)
+    {
+        var code = r.Kind == BoardRow.System ? r.Why : null;
+        return code == "lists_old" ? w.With("upd.search_first", ("why", Old(ref h, w, r.ListsCheckedAt))) : w.Or("upd.why_not." + code, w["upd.why_not.other"]);
+    }
+
+    private UpdateRow Row(ref Html h, Words w, BoardRow r, string at)
     {
         // a running one without a readable job shows no meter: it only says that it runs
         var state = r.State switch
@@ -136,16 +190,18 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         var update = canUpdate && (BoardRules.CanStart(r) || (held && (r.Startable || r.Kind == BoardRow.System)));
         var skip = canUpdate && r.Mark.Length > 0 && !r.Broken && (held || SkipRules.CanSkip(r));
         var title = Name(w, r) + " " + (r.To ?? "");
+        var size = r.State == UpdateStates.Unknown ? null : r.SizeBytes;
+        if (canUpdate && !update && r.State == UpdateStates.Ready) (from, to, size) = (Why(ref h, w, r), null, null);
         return new UpdateRow(Name(w, r), DetailHref(r.Id))
         {
-            Id = r.Id, State = state, From = from, To = to, SizeBytes = r.State == UpdateStates.Unknown ? null : r.SizeBytes, Symbol = Symbol(r.Kind), ImageHref = Picture(r.Id), Security = r.Security && state != UpdateRowState.Done, Restart = r.Restart,
+            Id = r.Id, State = state, From = from, To = to, SizeBytes = size, Symbol = Symbol(r.Kind), ImageHref = Picture(r.Id), Security = r.Security && state != UpdateRowState.Done, Restart = r.Restart,
             Step = progress.Step, StepPercent = progress.StepPercent, Percent = progress.Percent,
             Now = state is UpdateRowState.Running or UpdateRowState.Failed ? BoardRules.Now(w, r) : null,
             Note = state == UpdateRowState.Done ? w.With("upd.runs", ("to", r.To ?? "")) : null,
             ActionAddress = update ? "/updates" : null,
-            ActionFields = update ? [("id", r.Id)] : [],
+            ActionFields = update ? [("id", r.Id), ("at", at)] : [],
             SkipAddress = skip ? "/updates" : null,
-            SkipFields = skip ? [("skip", r.Id), ("mark", r.Mark)] : [],
+            SkipFields = skip ? [("skip", r.Id), ("mark", r.Mark), ("at", at)] : [],
             Notes = NotesView.Of(ref h, w, r, title.Trim()),
         };
     }
@@ -155,36 +211,55 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
     {
         if (board.Skipped is not { Count: > 0 } skipped) return;
         var rows = new List<UpdateRow>(skipped.Count);
+        var apps = board.Groups.FirstOrDefault(g => g.Rows.Any(r => r.Kind is UpdateStates.App or UpdateStates.Julos));
+        var appsAt = Anchor(apps?.Machine ?? BoardRules.DockerMachine(board.Machines.Rows)?.Name);
         foreach (var r in skipped)
         {
             var system = r.Kind == BoardRow.System;
+            // the second line of an agent and of system packages names the machine
+            var named = system || r.Kind == UpdateStates.Agent;
+            var what = system ? Packages(w, r) : r.To;
             rows.Add(new UpdateRow(Name(w, r), DetailHref(r.Id))
             {
-                Id = r.Id, Undo = true, From = system ? Packages(w, r) : null, To = system ? null : r.To, Symbol = Symbol(r.Kind), ImageHref = Picture(r.Id), Security = r.Security, Restart = r.Restart,
+                Id = r.Id, Undo = true, From = named ? r.Machine + " \u00b7 " + what : null, To = named ? null : r.To, Symbol = Symbol(r.Kind), ImageHref = Picture(r.Id), Security = r.Security, Restart = r.Restart,
                 SkipAddress = canUpdate ? "/updates" : null,
-                SkipFields = canUpdate ? [("unskip", r.Id)] : [],
+                SkipFields = canUpdate ? [("unskip", r.Id), ("at", system || r.Kind == UpdateStates.Agent ? Anchor(r.Machine) : appsAt)] : [],
                 Notes = NotesView.Of(ref h, w, r, (Name(w, r) + " " + (r.To ?? "")).Trim()),
             });
         }
+        Open(ref h, "gs");
         new UpdateList(rows) { Title = w["upd.skipped"], Subtitle = w["upd.skipped_sub"], Symbol = "skip-next" }.Write(ref h);
+        h.Close(Tag.Div);
     }
 
-    private void WriteQuiet(ref Html h, Words w)
+    // a machine with nothing to update: up to date, or a quiet card that says why that cannot be said (it needs a restart, only skipped ones, old lists, it is off or does not answer)
+    private void WriteQuiet(ref Html h, Words w, IReadOnlySet<string> reboot)
     {
-        // up to date: it answered, it is on and its lists are not old (a machine with old lists is never called so)
-        foreach (var q in board.Quiet.Where(BoardRules.IsCurrent))
-            new UpdateList([]) { Title = q.Name, Subtitle = Subtitle(w, q.Os, q.Docker, q.RefreshDenied), Symbol = "monitor", Current = true }.Write(ref h);
-        foreach (var q in board.Quiet.Where(q => q.ListsOld && !q.Off))
+        var shown = board.Groups.Select(g => g.Machine).ToHashSet(StringComparer.Ordinal);
+        foreach (var q in board.Quiet.Where(q => !shown.Contains(q.Name)))
         {
-            Notice.Warn(new Text(q.Name + " \u00b7 " + OldLists(ref h, w, q.ListsCheckedAt))).Write(ref h);
-            if (q.RefreshDenied) new Muted(new Text(q.Name + " \u00b7 " + w["upd.refresh_denied"])).Write(ref h);
-        }
-        foreach (var q in board.Quiet.Where(q => q.Problem != HostProblem.None || q.Off))
-        {
-            new Muted(new Text(q.Name + " \u00b7 " + w[q.Problem != HostProblem.None ? "upd.m_" + ProblemView.Word(q.Problem) : "upd.m_off"])).Write(ref h);
+            var restart = reboot.Contains(q.Name);
+            var group = new BoardGroup(q.Name, q.Os, [], q.ListsCheckedAt, q.RefreshDenied, q.Docker, q.ListsOld, q.Problem, q.Off);
+            if (BoardRules.IsCurrent(q) && !restart && q.Skipped == 0)
+            {
+                new UpdateList([]) { Title = q.Name, Subtitle = Subtitle(ref h, w, group, false), Symbol = "monitor", Current = true }.Write(ref h);
+                continue;
+            }
+            var head = new List<IComponent> { new El(Tag.B, new Text(q.Name)) };
+            if (q.Off) head.Add(Badge.OfText(w["upd.tag_off"], BadgeKind.No));
+            else if (q.Problem != HostProblem.None) head.Add(Badge.OfText(w["upd.tag_silent"], BadgeKind.No));
+            if (restart) head.Add(Badge.OfText(w["upd.tag_restart"], BadgeKind.Info));
+            if (q.Skipped > 0) head.Add(Badge.OfText(w.With("upd.tag_skipped", ("n", N(q.Skipped))), BadgeKind.No));
+            var lines = new List<IComponent> { new El(Tag.Div, [.. head]).Class("cluster") };
+            var words = Subtitle(ref h, w, group with { Off = false, Problem = HostProblem.None }, false);
+            if (!q.Off && q.Problem != HostProblem.None) words = (words is null ? "" : words + " \u00b7 ") + w["upd.m_" + ProblemView.Word(q.Problem)];
+            if (words is not null) lines.Add(new Muted(new Text(words)));
+            Open(ref h, Anchor(q.Name));
+            new Card(null, [.. lines]).Write(ref h);
+            h.Close(Tag.Div);
         }
     }
 
-    public static string OldLists(ref Html h, Words w, DateTimeOffset? checkedAt) =>
-        checkedAt is { } at ? w.With("upd.lists_old", ("time", h.StampText(at))) : w["upd.lists_unknown"];
+    public static string OldLists(ref Html h, Words w, string system, DateTimeOffset? checkedAt) =>
+        checkedAt is { } at ? w.With(w.Key(system, "upd.lists_old"), ("time", Day(ref h, w, at))) : w.For(system, "upd.lists_unknown");
 }

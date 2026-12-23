@@ -77,7 +77,7 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
     public async Task The_list_shows_every_update_by_machine_with_buttons_only_where_one_may_start()
     {
         var html = await Page("/updates");
-        foreach (var words in new[] { "Todo", "Notes", "JulOS agent", "Debian system", "3 packages", "Update all (3)", "Check for updates" })
+        foreach (var words in new[] { "Todo", "Notes", "JulOS agent", "Debian system", "3 packages", "Update all apps", "Check for updates" })
             Assert.Contains(words, html);
         Assert.DoesNotContain("name=\"id\" value=\"julos\"", html);
         Assert.Contains("name=\"id\" value=\"app:todo\"", html);
@@ -110,7 +110,7 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
         var list = await Page("/updates");
         Assert.Contains("Install", list);
         var detail = await Page("/updates/app:todo");
-        foreach (var words in new[] { "Back up", "Download", "Restart", "Save the new version of the stack", "Safety net", "data-poll=\"/updates/app:todo/steps\"" }) Assert.Contains(words, detail);
+        foreach (var words in new[] { "Back up", "Download", "Restart", "Enter the new version", "Safety net", "data-src=\"/updates/flow?id=app%3Atodo" }) Assert.Contains(words, detail);
         var (status, json) = await Get("/updates/app:todo/steps");
         Assert.Equal(HttpStatusCode.OK, status);
         var view = StepTimelineView.FromJson(json);

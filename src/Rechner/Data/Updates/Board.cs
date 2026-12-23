@@ -5,19 +5,20 @@ namespace Rechner.Updates;
 
 /// <summary>One row of the updates page: an app, the agents of a machine, JulOS, or (kind <c>system</c>) the system packages of a machine. <c>Mark</c> is what a skip remembers: the version that waits, for system packages the fingerprint of the set.</summary>
 public sealed record BoardRow(
-    string Id, string Kind, string Name, string Machine, string? From, string? To, long? SizeBytes, bool Security, bool Restart, string State, bool Startable, int Packages = 0, UpdateJob? Job = null, bool Broken = false, IReadOnlyList<string>? Notes = null, int? Seconds = null, string Mark = "", DateOnly? NotesDate = null)
+    string Id, string Kind, string Name, string Machine, string? From, string? To, long? SizeBytes, bool Security, bool Restart, string State, bool Startable, int Packages = 0, UpdateJob? Job = null, bool Broken = false, IReadOnlyList<string>? Notes = null, int? Seconds = null, string Mark = "", DateOnly? NotesDate = null,
+    string? Why = null, DateTimeOffset? ListsCheckedAt = null)
 {
     public const string System = "system";
 }
 
 /// <summary>The rows of one machine, or (<paramref name="Machine"/> null) the apps and JulOS. <paramref name="Os"/> is the machine's system.</summary>
-public sealed record BoardGroup(string? Machine, string? Os, IReadOnlyList<BoardRow> Rows, DateTimeOffset? ListsCheckedAt = null, bool RefreshDenied = false, bool Docker = false);
+public sealed record BoardGroup(string? Machine, string? Os, IReadOnlyList<BoardRow> Rows, DateTimeOffset? ListsCheckedAt = null, bool RefreshDenied = false, bool Docker = false, bool ListsOld = false, HostProblem Problem = HostProblem.None, bool Off = false);
 
 /// <summary>A machine with nothing to update, one that could not be asked (a problem, or it is off), or one whose package lists are old.</summary>
-public sealed record QuietMachine(string Name, HostProblem Problem, bool Off = false, DateTimeOffset? ListsCheckedAt = null, bool ListsOld = false, bool RefreshDenied = false, string Os = "", bool Docker = false);
+public sealed record QuietMachine(string Name, HostProblem Problem, bool Off = false, DateTimeOffset? ListsCheckedAt = null, bool ListsOld = false, bool RefreshDenied = false, string Os = "", bool Docker = false, int Skipped = 0);
 
 /// <summary>A finished update the app knows of: an item of the door that was done or put back, or an install of system packages that worked. <paramref name="Id"/> is the item's id (its picture).</summary>
-public sealed record PastUpdate(string Id, string Kind, string Name, string? Version, DateTimeOffset At, bool PutBack);
+public sealed record PastUpdate(string Id, string Kind, string Name, string? Version, DateTimeOffset At, bool PutBack, string Machine = "");
 
 public sealed record UpdateBoard(Machines Machines, UpdateProblem Source, DateTimeOffset? CheckedAt, IReadOnlyList<BoardGroup> Groups, IReadOnlyList<QuietMachine> Quiet, IReadOnlyList<PastUpdate>? History = null, IReadOnlyList<BoardRow>? Skipped = null)
 {

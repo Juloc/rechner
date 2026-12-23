@@ -77,7 +77,7 @@ public sealed class SkipPagesTests : IAsyncLifetime
         await Skip(Todo);
         var html = await Page("/updates");
         Assert.Contains("Skipped", html);
-        Assert.Contains("Update all (2)", html);
+        Assert.Contains("Update all apps", html);
         Assert.Contains("name=\"unskip\" value=\"app:todo\"", html);
         Assert.DoesNotContain("name=\"id\" value=\"app:todo\"", html);
         Assert.Matches("class=\"nav-badge count nv-(amber|accent)\"[^>]*>(<[^>]+>)*4<", html);

@@ -37,7 +37,7 @@ public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IH
         var (shown, skipped) = SkipRules.Apply(groups, SkipRules.Merge(own.Items, list.Skipped));
         var history = BoardRules.History(list.Items, jobs, done.Items, read.Rows);
         if (list.Items.Any(i => i.State == UpdateStates.Running) || runs.Values.Any(r => r.State == RunStates.Running)) ticker.Watch(c.Caller.UserId);
-        var board = new UpdateBoard(new(read.Rows, null), list.Problem, list.CheckedAt, shown, quiet, history, skipped);
+        var board = new UpdateBoard(new(read.Rows, null), list.Problem, list.CheckedAt, shown, SkipRules.Left(quiet, groups, shown, skipped, read.Rows), history, skipped);
         var waiting = board.Rows.Where(r => r.State is UpdateStates.Ready or UpdateStates.Running).ToList();
         counts.Set(person, waiting.Count, waiting.Any(r => r.Security), skipped.Count(r => r.State == UpdateStates.Ready));
         return board;

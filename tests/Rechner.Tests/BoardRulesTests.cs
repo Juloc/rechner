@@ -182,4 +182,69 @@ public sealed class BoardRulesTests
         var row = BoardRules.SystemRow(new HostUpdates("heim", "Heimserver", HostState.On, CopyKind.Unknown, 0, 0, false, [], ListsCheckedAt: at), Run(RunStates.Done, 2), at);
         Assert.Equal((UpdateStates.Done, true, 2), (row.State, row.Security, row.Packages));
     }
+
+    static UpdateBoard Of(IReadOnlyList<HostSummary> hosts, IReadOnlyList<UpdateItem> items, IReadOnlyList<BoardRow>? skipped = null)
+    {
+        var (groups, quiet) = BoardRules.Group(hosts, [], items);
+        return new UpdateBoard(new(hosts, null), UpdateProblem.None, null, groups, quiet, Skipped: skipped);
+    }
+
+    [Fact]
+    public void All_is_up_to_date_only_with_nothing_waiting_nothing_skipped_and_no_restart_needed()
+    {
+        Assert.Equal(UpdateHeroState.Done, BoardRules.HeroOf(Of([Host("a")], []))!.Value.State);
+        var reboot = BoardRules.HeroOf(Of([Host("a") with { NeedsReboot = true }], []))!.Value;
+        Assert.Equal((UpdateHeroState.Ready, 0, 1), (reboot.State, reboot.Count, reboot.Restart));
+        var put = BoardRules.HeroOf(Of([Host("a")], [], [BoardRules.Row(Item("app:x", "app"))]))!.Value;
+        Assert.Equal(UpdateHeroState.Ready, put.State);
+    }
+
+    [Fact]
+    public void A_restart_counts_once_for_a_machine_as_long_as_it_needs_one()
+    {
+        var julos = Item("julos", "julos") with { Restart = true };
+        Assert.Equal(1, BoardRules.Restarts(Of([Host("a")], [julos])));
+        // the machine already needs one: its updates that bring a restart add none
+        Assert.Equal(1, BoardRules.Restarts(Of([Host("a") with { Docker = true, NeedsReboot = true }], [julos])));
+        Assert.Equal(1, BoardRules.Restarts(Of([Host("a") with { NeedsReboot = true }], [Item("app:x", "app", "done")])));
+    }
+
+    [Fact]
+    public void A_machine_with_only_skipped_updates_stays_in_sight_with_their_number()
+    {
+        HostSummary[] hosts = [Host("a")];
+        var (before, quiet) = BoardRules.Group(hosts, [], [Item("agent:a", "agent", machine: "a")]);
+        var (after, skipped) = SkipRules.Apply(before, new Dictionary<string, string> { ["agent:a"] = "2" });
+        var left = Assert.Single(SkipRules.Left(quiet, before, after, skipped, hosts));
+        Assert.Equal(("a box", 1), (left.Name, left.Skipped));
+    }
+
+    [Theory]
+    [InlineData("ready", null, 0)]
+    [InlineData("running", "wait", 0)]
+    [InlineData("running", "running", 0)]
+    [InlineData("running", "done", 84)]
+    public void The_download_keeps_its_meter_in_every_state(string state, string? step, long done)
+    {
+        var texts = new Words(Base.Ui.Texts.Load(["de", "en"], typeof(Base.Ui.Page).Assembly, typeof(BoardRules).Assembly)["de"]);
+        var job = step is null ? null : new UpdateJob(Guid.NewGuid(), "x", [.. BoardRules.StepKeys.Select(k => new JobStep(k, k == "download" ? step : "wait", [], null, null, null, null, null))], null, null, 0);
+        var row = BoardRules.Row(Item("app:x", "app", state), job) with { SizeBytes = 84_000_000 };
+        var meter = BoardRules.Timeline(row, job, texts, DateTimeOffset.UtcNow).Steps[1].Meter!.Value;
+        Assert.Equal((done, 84L), (meter.Done, meter.Total));
+    }
+
+    [Fact]
+    public void Both_languages_have_the_same_keys()
+    {
+        static string[] Keys(string language) => [.. File.ReadAllLines(Path.Combine(Root(), "src", "Rechner", "Texts", language + ".txt"))
+            .Where(l => !l.StartsWith('#') && l.Contains(" = ", StringComparison.Ordinal)).Select(l => l[..l.IndexOf(" = ", StringComparison.Ordinal)]).Order(StringComparer.Ordinal)];
+        Assert.Equal(Keys("de"), Keys("en"));
+    }
+
+    static string Root()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "src", "Rechner", "Texts", "de.txt"))) dir = dir.Parent;
+        return dir!.FullName;
+    }
 }

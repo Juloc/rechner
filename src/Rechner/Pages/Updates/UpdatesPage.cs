@@ -44,19 +44,27 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
         if (form.Get("skip") is { Length: > 0 } put)
         {
             var skipped = await c.Run(skip, new SkipInput(put, form.Get("mark") ?? ""));
-            return skipped.Ok ? PageResult.Redirect("/updates") : Answer(skipped.Error!);
+            return skipped.Ok ? Back(form) : Answer(skipped.Error!);
         }
         if (form.Get("unskip") is { Length: > 0 } back)
         {
             var shown = await c.Run(unskip, back);
-            return shown.Ok ? PageResult.Redirect("/updates") : Answer(shown.Error!);
+            return shown.Ok ? Back(form) : Answer(shown.Error!);
         }
         var id = form.Get("id") ?? "";
         // system packages are never started from the list: the button leads to the question, which starts them
         if (id.StartsWith("system:", StringComparison.Ordinal))
             return c.Allows(RechnerPermissions.Update) ? PageResult.Redirect(SystemInstallPage.Address(id)) : PageResult.Fail(Error.Forbidden());
         var one = await c.Run(start, new UpdateOrder(id));
-        return one.Ok ? PageResult.Redirect("/updates") : Answer(one.Error!);
+        return one.Ok ? Back(form) : Answer(one.Error!);
+    }
+
+    // back to the machine the key stands at: without script the page opens there (with script it keeps its exact place)
+    private static PageResult Back(FormData form)
+    {
+        var at = form.Get("at");
+        var known = at is { Length: >= 2 and <= 4 } && at[0] == 'g' && (at[1..] is "a" or "s" || at[1..].All(char.IsAsciiDigit));
+        return PageResult.Redirect(known ? "/updates#" + at : "/updates");
     }
 
     // a refusal shows above the list; an id that is not theirs or a missing right is the usual answer
@@ -76,7 +84,7 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
         else if (view.Startable > 0)
         {
             page.Add(new Form("/updates", new HiddenField("all", "1")) { Id = "upd-all", Layout = "" });
-            actions.Add(new Button("upd.all", ButtonKind.Primary) { FormId = "upd-all", IconName = "upload", Words = [("n", view.Startable.ToString(CultureInfo.InvariantCulture))] });
+            actions.Add(new Button("upd.all", ButtonKind.Primary) { FormId = "upd-all", IconName = "upload" });
         }
         page.Add(new Form("/updates", new HiddenField("search", "1")) { Id = "upd-search", Layout = "" });
         // both stand there, none behind a "⋮"; with nothing to start "Check for updates" is the main key

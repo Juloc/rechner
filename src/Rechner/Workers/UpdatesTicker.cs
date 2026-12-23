@@ -10,7 +10,7 @@ namespace Rechner.Updates;
 public sealed class UpdatesTicker(LiveHub live, TimeProvider time) : BackgroundService
 {
     public const string Region = "updates", Stream = "/api/live/updates";
-    public static readonly TimeSpan Every = TimeSpan.FromSeconds(3), Keep = TimeSpan.FromSeconds(15);
+    public static readonly TimeSpan Every = TimeSpan.FromSeconds(2), Keep = TimeSpan.FromSeconds(15);
 
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> _until = new();
 

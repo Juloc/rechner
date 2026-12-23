@@ -38,12 +38,12 @@ public static class Tags
         }
     }
 
-    /// <summary>The kind of an update: security is red, the kernel amber (it needs a restart), the rest quiet. A kind tag has no icon of its own: its word is the state.</summary>
+    /// <summary>The kind of an update: security is amber like everywhere, the kernel amber too (it needs a restart), the rest quiet. A kind tag has no icon of its own: its word is the state.</summary>
     public static void Kind(ref Html h, PackageKind k)
     {
         switch (k)
         {
-            case PackageKind.Security: Badge.Write(ref h, "kind.security", "danger", "", true); break;
+            case PackageKind.Security: Badge.Write(ref h, "kind.security", "warn", "", true); break;
             case PackageKind.Kernel: Badge.Write(ref h, "kind.kernel", "warn", "", true); break;
             default: Badge.Write(ref h, "kind.normal", "no", "", true); break;
         }

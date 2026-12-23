@@ -15,7 +15,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
     private UpdateDetail _detail = null!;
     private Words _words;
     private string _id = "", _search = "", _filter = "all";
-    private bool _canUpdate;
+    private bool _canUpdate, _all;
 
     public override async ValueTask Load(PageContext c)
     {
@@ -25,6 +25,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         _search = (c.Query("q") ?? "").Trim();
         if (_search.Length > 100) _search = _search[..100];
         _filter = UpdateRules.FilterKey(c.Query("f"));
+        _all = c.Query("all") == "1";
         var result = await c.Run(read, new UpdateDetailQuery(_id, _filter, _search));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _detail = result.Value;
@@ -67,7 +68,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         var running = row.State == UpdateStates.Running;
         page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);
         page.Add(new NotesCard(row));
-        page.Add(new Card("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow())));
+        page.Add(Flow(row, time));
         page.Add(new Card("upd.safety", new SafetyNet(row)));
         // no button yet: one quiet line where the button would be
         if (row is { State: UpdateStates.Ready, Startable: false }) page.Add(new Muted(new Say("err.upd.not_yet")));
@@ -84,6 +85,17 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         }
         Actions(page, row, actions);
     }
+
+    // the steps follow the run with the head, in the same moment; the size the page was opened with travels along, so the download keeps its meter and its numbers when the packages are gone
+    private static IComponent Flow(BoardRow row, TimeProvider time)
+    {
+        var card = FlowCard(row, time);
+        return row.State == UpdateStates.Running
+            ? new LiveRegion(UpdatesTicker.Region, "/updates/flow?id=" + Uri.EscapeDataString(row.Id) + (row.SizeBytes is > 0 and var size ? "&size=" + size.ToString(CultureInfo.InvariantCulture) : ""), UpdatesTicker.Stream, card)
+            : card;
+    }
+
+    internal static Card FlowCard(BoardRow row, TimeProvider time) => new("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow()));
 
     // beside the page's main key: skip this version, or show a skipped one again
     private void Actions(PageBody page, BoardRow row, List<IComponent> actions)
@@ -131,7 +143,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
             {
                 UpdateStates.App => (new Say("upd.safe_app_before", from), new Say("upd.safe_app_wrong", from)),
                 UpdateStates.Agent => (new Say("upd.safe_agent_before"), new Say("upd.safe_agent_wrong")),
-                _ => (new Say("upd.safe_sys_before"), new Say("upd.safe_sys_wrong")),
+                _ => (new Say(new Words(h.Texts).Key(row.Name, "upd.safe_sys_before")), new Say("upd.safe_sys_wrong")),
             };
             var facts = new List<(string, IComponent)> { ("upd.safe_before", before), ("upd.safe_wrong", wrong) };
             // size and time only when a source says them
@@ -144,38 +156,47 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
     // the timeline with the words of this person
     private sealed class Timeline(BoardRow row, string poll, DateTimeOffset now) : IComponent
     {
-        public void Write(ref Html h) => new StepTimeline(BoardRules.Timeline(row, row.Job, new Words(h.Texts), now), poll).Write(ref h);
+        public void Write(ref Html h) => new StepTimeline(BoardRules.Timeline(row, row.Job, new Words(h.Texts), now), poll) { Live = false }.Write(ref h);
     }
 
     // when the package lists were last read: a warning when that is long ago; beside it that the machine does not let Rechner refresh them
-    private sealed class Lists(HostUpdates host, bool denied) : IComponent
+    private sealed class Lists(HostUpdates host, string system, bool denied) : IComponent
     {
         public void Write(ref Html h)
         {
             var w = new Words(h.Texts);
-            if (host.ListsOld) Notice.Warn(new Text(BoardView.OldLists(ref h, w, host.ListsCheckedAt))).Write(ref h);
-            else if (host.ListsCheckedAt is { } at) new Muted(new Text(w.With("upd.lists_checked", ("time", h.StampText(at))))).Write(ref h);
-            if (denied) new Muted(new Text(w["upd.refresh_denied"])).Write(ref h);
+            if (host.ListsOld) Notice.Warn(new Text(BoardView.OldLists(ref h, w, system, host.ListsCheckedAt))).Write(ref h);
+            else if (host.ListsCheckedAt is { } at) new Muted(new Text(w.With(w.Key(system, "upd.lists_checked"), ("time", BoardView.Day(ref h, w, at))))).Write(ref h);
+            if (denied) new Muted(new Text(w.For(system, "upd.refresh_denied"))).Write(ref h);
         }
     }
 
     // ---- the system packages of one machine ------------------------------------------------------------------------------------------------------
 
-    private string With(string filter) => "/updates/" + _id + (filter == "all" ? "" : "?f=" + filter) + (_search.Length > 0 ? (filter == "all" ? "?" : "&") + "q=" + Uri.EscapeDataString(_search) : "");
+    private const int FirstRows = 20;
 
-    private IComponent Bar()
+    private string With(string filter, bool all = false)
+    {
+        var query = new List<string>();
+        if (filter != "all") query.Add("f=" + filter);
+        if (_search.Length > 0) query.Add("q=" + Uri.EscapeDataString(_search));
+        if (all) query.Add("all=1");
+        return "/updates/" + _id + (query.Count > 0 ? "?" + string.Join('&', query) : "");
+    }
+
+    private IComponent Bar(string system)
     {
         var c = _detail.Counts!;
         return new El(Tag.Div,
-            new Toolbar("upd.search", "/updates/" + _id) { SearchValue = _search, SearchPlaceholderKey = "upd.search_ph", Keep = _filter == "all" ? [] : [("f", _filter)] },
+            new Toolbar(_words.Key(system, "upd.search"), "/updates/" + _id) { SearchValue = _search, SearchPlaceholderKey = _words.Key(system, "upd.search_ph"), Keep = _filter == "all" ? [] : [("f", _filter)] },
             new FilterChips("upd.filter",
                 new CountChip(With("all"), "upd.f_all", c.All, _filter == "all"), new CountChip(With("security"), "upd.f_security", c.Security, _filter == "security"),
                 new CountChip(With("kernel"), "upd.f_kernel", c.Kernel, _filter == "kernel"), new CountChip(With("normal"), "upd.f_normal", c.Normal, _filter == "normal"))).Class("table-bar-head");
     }
 
-    private static readonly Column<PackageUpdate>[] Columns =
+    private Column<PackageUpdate>[] Columns(string system) =>
     [
-        new("upd.col.package", static (ref Html h, PackageUpdate p) => h.Text(p.Name)) { Width = ColumnWidth.Medium },
+        new(_words.Key(system, "upd.col.package"), static (ref Html h, PackageUpdate p) => h.Text(p.Name)) { Width = ColumnWidth.Medium },
         new("upd.col.kind", static (ref Html h, PackageUpdate p) => Tags.Kind(ref h, p.Kind)) { State = true },
         new("upd.col.installed", static (ref Html h, PackageUpdate p) => h.Text(p.Installed)) { From = ColumnFrom.L, PhoneHide = true },
         new("upd.col.new", static (ref Html h, PackageUpdate p) => { h.Text("\u2192 "); h.Open(Tag.B); h.Text(p.New); h.Close(Tag.B); }) { From = ColumnFrom.M, OwnLine = true, Width = ColumnWidth.Medium },
@@ -192,19 +213,23 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);
         if (_detail.Problem != HostProblem.None) { page.Add(ProblemView.For(_detail.Problem, true)); return; }
         if (host.Broken && !running) page.Add(Notice.Warn(host.Unsettled ? "err.sys.checking" : "err.sys.broken"));
-        if (!running && SystemInstallPage.Blocked(_detail) is { } blocked) page.Add(blocked);
+        if (!running && SystemInstallPage.Blocked(_detail, row.Name, _words) is { } blocked) page.Add(blocked);
         if (row is { Job.Outcome: RunStates.Done, Restart: true }) page.Add(new Muted("sys.old_libs"));
         if (_detail.Blind) page.Add(new Muted("sys.blind"));
         if (row is { Job.Outcome: RunStates.Done or RunStates.Unknown } && host.AuditUnknown) page.Add(new Muted("sys.no_audit"));
-        page.Add(new Lists(host, _detail.RefreshDenied));
+        page.Add(new Lists(host, row.Name, _detail.RefreshDenied));
         if (Contents(_words, host, row) is { } lines) page.Add(new Card("upd.contents", new News(lines)));
-        if (row.Job is not null || row.Startable) page.Add(new Card("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow())));
+        if (row.Job is not null || row.Startable) page.Add(Flow(row, time));
         page.Add(new Card("upd.safety", new SafetyNet(row)));
-        page.Add(new Table<PackageUpdate>(host.Packages, Columns, host.Broken ? "upd.sys_broken" : host.ListsOld ? "upd.none_old" : "upd.none")
+        var all = _all || _search.Length > 0 || host.Packages.Count <= FirstRows;
+        var key = (string k) => _words.Key(row.Name, k);
+        page.Add(new Table<PackageUpdate>(all ? host.Packages : [.. host.Packages.Take(FirstRows)], Columns(row.Name), host.Broken ? "upd.sys_broken" : host.ListsOld ? key("upd.none_old") : "upd.none")
         {
-            LabelKey = "upd.system", Explorer = true, Head = Bar(),
-            Foot = new Say("upd.shown", ("n", host.Packages.Count.ToString(CultureInfo.InvariantCulture)), ("all", _detail.Counts!.All.ToString(CultureInfo.InvariantCulture))),
+            LabelKey = "upd.system", Explorer = true, Head = Bar(row.Name),
+            Foot = new Say(key("upd.shown"), ("n", (all ? host.Packages.Count : FirstRows).ToString(CultureInfo.InvariantCulture)), ("all", _detail.Counts!.All.ToString(CultureInfo.InvariantCulture))),
         });
+        // the first rows, the rest behind one link
+        if (!all) page.Add(new LinkButton(With(_filter, true), "upd.pkg_all", ButtonKind.Quiet) { Words = [("n", host.Packages.Count.ToString(CultureInfo.InvariantCulture))] });
         if (!_canUpdate) return;
         var actions = new List<IComponent>();
         if (running) actions.Add(UpdatesPage.RunningKey("/updates/" + row.Id, row.Job is { } job ? BoardRules.ProgressOf(job).Percent : 0));
@@ -245,4 +270,22 @@ public sealed class UpdateHeadPart(ReadUpdate read) : Base.Ui.Part
     }
 
     public override IComponent Define() => new HeadCard(_row);
+}
+
+/// <summary>The steps again while the update runs, for the region of the page.</summary>
+[Part("/updates/flow", RechnerPermissions.Read)]
+public sealed class UpdateFlowPart(ReadUpdate read, TimeProvider time) : Base.Ui.Part
+{
+    private BoardRow _row = null!;
+
+    public override async ValueTask Load(PageContext c)
+    {
+        var result = await c.Run(read, new UpdateDetailQuery(c.Query("id") ?? ""));
+        if (!result.Ok) { c.Fail(result.Error!); return; }
+        if (result.Value.Row is not { } row) { c.Fail(Error.NotFound()); return; }
+        // the size of the page that asks, when the machine names none any more
+        _row = row.SizeBytes is null && long.TryParse(c.Query("size"), NumberStyles.None, CultureInfo.InvariantCulture, out var size) && size is > 0 and < 1_000_000_000_000 ? row with { SizeBytes = size } : row;
+    }
+
+    public override IComponent Define() => UpdateDetailPage.FlowCard(_row, time);
 }

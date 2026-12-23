@@ -34,6 +34,22 @@ public static class SkipRules
         return (left, skipped);
     }
 
+    /// <summary>A machine whose rows are all skipped stays in sight, with how many it has put aside: it is not up to date.</summary>
+    public static IReadOnlyList<QuietMachine> Left(IReadOnlyList<QuietMachine> quiet, IReadOnlyList<BoardGroup> before, IReadOnlyList<BoardGroup> after, IReadOnlyList<BoardRow> skipped, IReadOnlyList<HostSummary> hosts)
+    {
+        if (skipped.Count == 0) return quiet;
+        var all = quiet.ToList();
+        foreach (var g in before)
+        {
+            if (g.Machine is null || after.Any(a => a.Machine == g.Machine)) continue;
+            var n = g.Rows.Count;
+            var at = all.FindIndex(q => q.Name == g.Machine);
+            if (at >= 0) all[at] = all[at] with { Skipped = n };
+            else all.Add(new QuietMachine(g.Machine, g.Problem, g.Off, g.ListsCheckedAt, g.ListsOld, false, hosts.FirstOrDefault(h => h.Name == g.Machine)?.Os ?? "", g.Docker, n));
+        }
+        return all;
+    }
+
     /// <summary>
     /// The rows of the table that say nothing any more: the list now names another version (<paramref name="marks"/> is what it names, by item id), or the list no longer names the update and the skip is older than <see cref="Keep"/>.
     /// </summary>
