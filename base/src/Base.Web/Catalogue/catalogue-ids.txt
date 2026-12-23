@@ -117,6 +117,7 @@ hub-sign-in-in-its-own-window
 icons
 icons-of-the-machine-and-the-day
 inline-change
+install-question
 item-bar-over-the-pages-of-one-thing
 item-page
 job-panel
@@ -136,6 +137,8 @@ live-table--list-changed
 live-terminal
 locked-frame
 log
+long-list-in-an-area
+long-list-with-page-numbers
 main-and-side-column
 mark-choice
 mark-of-an-app

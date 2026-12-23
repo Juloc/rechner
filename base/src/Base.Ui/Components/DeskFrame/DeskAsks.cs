@@ -5,7 +5,7 @@ public static class DeskAsks
 {
     public const string Microphone = "microphone", ClipboardRead = "clipboard-read", Autoplay = "autoplay";
 
-    /// <summary>Ctrl+W, Alt+Tab, the Windows key and Esc go to the program while it is in full screen (a remote computer). Not a right of the frame: the desk holds the keys for it, and only then.</summary>
+    /// <summary>All keys, also Ctrl+W, Alt+Tab, the Windows key and Esc, may go to the program while it is in front and in full screen (a remote computer), when it says that it wants them (<c>baseDesk.keys</c>, decision 967). Not a right of the frame: the desk holds the keys for it, and only then.</summary>
     public const string Keys = "keys";
 
     private static readonly string[] Known = [Microphone, ClipboardRead, Autoplay, Keys];

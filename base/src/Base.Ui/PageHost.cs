@@ -98,6 +98,8 @@ public static class PageHost
     public static IEndpointRouteBuilder MapPages(this IEndpointRouteBuilder endpoints, Func<Type, bool>? include, params Assembly[] assemblies)
     {
         include ??= static _ => true;
+        var given = endpoints;
+        endpoints = endpoints.MapGroup("").WithMetadata(BaseEndpoint.Mark);      // what is mapped here is one of base's endpoints
         var sp = endpoints.ServiceProvider;
         sp.VerifyServices();
         var assets = sp.GetRequiredService<Assets>();
@@ -131,7 +133,7 @@ public static class PageHost
             var runner = new PageRunner((sp, _) => new PartPage((Part)make(sp, null)), OwnFiles(assets, type), info, type.GetCustomAttribute<BudgetAttribute>() ?? new BudgetAttribute { IsDefault = true }, assets, texts, app, log, shell, errors, isPart: true, isWidget: type.IsAssignableTo(typeof(Widget)));
             endpoints.MapGet(info.Route, runner.GetAsync).ExcludeFromDescription();
         }
-        return endpoints;
+        return given;
     }
 
     /// <summary>

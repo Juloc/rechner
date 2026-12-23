@@ -125,6 +125,7 @@ public static class SecurityHeaders
     {
         List<string> who = self ? ["self"] : [];
         foreach (var o in origins ?? []) if (Uri.TryCreate(o, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.IsLoopback) && u.GetLeftPart(UriPartial.Authority) == o) who.Add("\"" + o + "\"");
+        if (who.Count > 0 && !self) who.Insert(0, "self");          // a page can only hand on to a frame what it may use itself: without self the browser refuses the frame too
         return Permissions.Replace("microphone=()", "microphone=(" + string.Join(' ', who) + ")", StringComparison.Ordinal);
     }
 
