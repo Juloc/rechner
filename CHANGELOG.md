@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Rights given in JulOS after the install ("Grant" on the tile) count at once: what the key may do is JulOS's answer to each call, no longer this app's record of the connect.
 - Agent 0.18.1: half set up packages are reported (read with `dpkg-query`; `dpkg --audit` needs root), and the update list says whether it knows (`brokenKnown`).
 - The updates pages look like the agreed design: the family's pictures, apps and JulOS under the machine they run on, a card for a machine that is up to date, what was updated lately, what is new and the safety net beside each other, and "Check for updates" behind the dots.
 - System packages of a machine can be installed from the app: one button, a question that says what happens, and the five steps while it runs. Rechner never restarts a machine; "Update all" leaves system packages out.

@@ -205,11 +205,11 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
 
 
     [Fact]
-    public async Task Without_the_right_the_packages_stay_and_one_notice_says_to_connect_again()
+    public async Task Without_the_right_the_packages_stay_and_one_notice_says_how_to_get_it()
     {
         _link.Scopes = [HubDoor.Hosts, HubDoor.Agent];
         var html = await Page("/updates");
-        Assert.Contains("Connect this app to JulOS again", html);
+        Assert.Contains("Apps and agents are still missing", html);
         Assert.Contains("System packages", html);
         Assert.DoesNotContain("Todo", html);
         Assert.DoesNotContain("Everything is up to date", html);
@@ -220,6 +220,6 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
     public async Task An_older_JulOS_reads_the_same()
     {
         _julos.UpdatesList = null;
-        Assert.Contains("Connect this app to JulOS again", await Page("/updates"));
+        Assert.Contains("Apps and agents are still missing", await Page("/updates"));
     }
 }

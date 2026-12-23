@@ -92,7 +92,7 @@ internal sealed class FakeJulos : IAsyncDisposable
     {
         lock (_seen) _seen.Add(new("GET", r.Path, null, r.Headers[PersonHeader], Authorised(r)));
         if (UpdatesList is null) return Results.StatusCode(404);
-        if (!Authorised(r)) return Results.StatusCode(401);
+        if (!Authorised(r) || !Granted.Contains(HubDoor.Updates)) return Results.StatusCode(401);
         if (ListFor(r.Headers[PersonHeader]) is null) return Error(404, "unknown_person");
         return Results.Content(r.Headers[PersonHeader] == Sub ? UpdatesList : "{\"items\":[],\"checkedAt\":null}", "application/json");
     }
@@ -102,7 +102,7 @@ internal sealed class FakeJulos : IAsyncDisposable
         using var doc = await JsonDocument.ParseAsync(r.Body);
         var id = doc.RootElement.GetProperty("id").GetString()!;
         lock (_seen) _seen.Add(new("POST", r.Path, id, r.Headers[PersonHeader], Authorised(r)));
-        if (!Authorised(r)) return Results.StatusCode(401);
+        if (!Authorised(r) || !Granted.Contains(HubDoor.Updates)) return Results.StatusCode(401);
         if (StartFails.TryGetValue(id, out var f)) return Error(f.Status, f.Code);
         lock (_seen) Started.Add(id);
         return Results.Content("{\"jobId\":\"" + JobId + "\"}", "application/json");
@@ -111,7 +111,7 @@ internal sealed class FakeJulos : IAsyncDisposable
     private IResult JobDoor(HttpRequest r, string id)
     {
         lock (_seen) _seen.Add(new("GET", r.Path, null, r.Headers[PersonHeader], Authorised(r)));
-        if (!Authorised(r)) return Results.StatusCode(401);
+        if (!Authorised(r) || !Granted.Contains(HubDoor.Updates)) return Results.StatusCode(401);
         return r.Headers[PersonHeader] == Sub && id == JobId ? Results.Content(Job, "application/json") : Error(404, "not_found");
     }
 
@@ -197,6 +197,9 @@ internal sealed class FakeJulos : IAsyncDisposable
 
     private static IResult Error(int status, string code) => Results.Json(new { error = new { code, message = "x" } }, statusCode: status);
 
+    /// <summary>The rights JulOS holds for the key NOW; the owner may add one after the connect. A door answers 401 without its right, as JulOS does.</summary>
+    public IReadOnlyList<string> Granted { get; set; } = [HubDoor.Hosts, HubDoor.Agent, HubDoor.Updates];
+
     private bool Authorised(HttpRequest r)
     {
         var ok = r.Headers.Authorization == "Bearer " + Key;
@@ -206,7 +209,7 @@ internal sealed class FakeJulos : IAsyncDisposable
     private IResult HostsDoor(HttpRequest r)
     {
         lock (_seen) _seen.Add(new("GET", r.Path, null, r.Headers[PersonHeader], Authorised(r)));
-        if (!Authorised(r)) return Results.StatusCode(401);
+        if (!Authorised(r) || !Granted.Contains(HubDoor.Hosts)) return Results.StatusCode(401);
         if (ListFor(r.Headers[PersonHeader]) is not { } list) return Error(404, "unknown_person");
         if (HostsFail is { } f) return f.Status == 401 ? Results.StatusCode(401) : Error(f.Status, f.Code);
         return Results.Content(list, "application/json");
@@ -217,7 +220,7 @@ internal sealed class FakeJulos : IAsyncDisposable
         using var doc = await JsonDocument.ParseAsync(r.Body);
         var path = doc.RootElement.GetProperty("path").GetString()!;
         lock (_seen) _seen.Add(new("POST", r.Path, path, r.Headers[PersonHeader], Authorised(r)));
-        if (!Authorised(r)) return Results.StatusCode(401);
+        if (!Authorised(r) || !Granted.Contains(HubDoor.Agent)) return Results.StatusCode(401);
         if (ListFor(r.Headers[PersonHeader]) is null) return Error(404, "unknown_person");
         if (!Owns(r.Headers[PersonHeader], id)) return Error(404, "unknown_host");
         if (doc.RootElement.GetProperty("method").GetString() == "POST")
@@ -242,12 +245,13 @@ internal sealed class FakeJulos : IAsyncDisposable
 /// <summary>The connection to the fake JulOS: ready (both rights) unless a test says otherwise; <c>Door = null</c> is no connection.</summary>
 internal sealed class FakeLink(FakeJulos julos) : IHubLink
 {
-    public IReadOnlyList<string> Scopes { get; set; } = [HubDoor.Hosts, HubDoor.Agent];
+    /// <summary>The rights of the key, held by JulOS and not by this app.</summary>
+    public IReadOnlyList<string> Scopes { get => julos.Granted; set => julos.Granted = value; }
     public bool Connected { get; set; } = true;
     public string Key { get; set; } = FakeJulos.Key;
     public string? BaseUrl { get; set; }
 
-    public ValueTask<HubDoor?> Open(CancellationToken ct = default) => new(Connected ? new HubDoor(BaseUrl ?? julos.Url, Key, Scopes) : null);
+    public ValueTask<HubDoor?> Open(CancellationToken ct = default) => new(Connected ? new HubDoor(BaseUrl ?? julos.Url, Key) : null);
 }
 
 /// <summary>The JulOS persons of the app's people: <see cref="Value"/> for everybody, or one <c>sub</c> per person in <see cref="ByUser"/> (null: signed in without JulOS).</summary>

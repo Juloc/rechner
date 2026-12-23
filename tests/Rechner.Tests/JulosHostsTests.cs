@@ -275,12 +275,22 @@ public sealed class JulosHostsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_connection_without_both_rights_is_not_permitted_and_asks_nothing()
+    public async Task Without_the_right_JulOS_refuses_and_that_is_not_permitted()
     {
-        _link.Scopes = [HubDoor.Hosts];
+        _link.Scopes = ["ai"];
         using var source = Source();
         Assert.Equal(HostProblem.NotPermitted, (await source.Hosts(FakeJulos.Sub)).Problem);
-        Assert.Empty(_julos.Requests);
+    }
+
+    [Fact]
+    public async Task Rights_the_owner_gives_after_the_connect_count_at_once_without_connecting_again()
+    {
+        _link.Scopes = ["ai", "signin"];             // an install from the store: linked, the strong rights still to be given
+        Assert.Equal(HostProblem.NotPermitted, (await Chosen(false).Hosts(FakeJulos.Sub)).Problem);
+        _julos.Granted = ["ai", "signin", HubDoor.Hosts, HubDoor.Agent];
+        var read = await Chosen(false).Hosts(FakeJulos.Sub);
+        Assert.Equal(HostProblem.None, read.Problem);
+        Assert.Equal("Server", read.Rows[0].Name);
     }
 
     [Fact]
@@ -454,10 +464,10 @@ public sealed class JulosHostsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_connection_without_the_rights_is_not_permitted_in_production_and_made_up_in_development()
+    public async Task A_connection_without_the_rights_is_not_permitted_also_in_development()
     {
         _link.Scopes = ["ai"];
         Assert.Equal(HostProblem.NotPermitted, (await Chosen(false).Hosts(FakeJulos.Sub)).Problem);
-        Assert.Equal("Heimserver", (await Chosen(true).Hosts(FakeJulos.Sub)).Rows[0].Name);
+        Assert.Equal(HostProblem.NotPermitted, (await Chosen(true).Hosts(FakeJulos.Sub)).Problem);
     }
 }

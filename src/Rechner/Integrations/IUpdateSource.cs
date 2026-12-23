@@ -21,8 +21,8 @@ public interface IUpdateSource
 }
 
 /// <summary>
-/// The one update source the app uses, chosen at every call like <see cref="ChosenHosts"/>: JulOS when the connection holds the right <c>updates</c>; a connection without it (hosts and agent only) shows no apps and agents and says to connect again;
-/// without a usable connection the made-up updates in development, else none.
+/// The one update source the app uses, chosen at every call like <see cref="ChosenHosts"/>: JulOS when this app is connected (without the right <c>updates</c> JulOS refuses, and the page shows no apps and agents and says how the right is given);
+/// without a connection the made-up updates in development, else none.
 /// </summary>
 public sealed class ChosenUpdates(IHubLink link, JulosUpdates julos, FakeUpdates fake, FakeAllowed allowed) : IUpdateSource
 {
@@ -33,10 +33,8 @@ public sealed class ChosenUpdates(IHubLink link, JulosUpdates julos, FakeUpdates
     private async ValueTask<(IUpdateSource? Source, UpdateProblem Problem)> Pick(CancellationToken ct)
     {
         var door = await link.Open(ct);
-        if (door is not null && door.Scopes.Contains(HubDoor.Updates)) return (_last = julos, UpdateProblem.None);
-        if (door is { Ready: true }) return (null, UpdateProblem.NoRight);
-        if (allowed.Value) return (_last = fake, UpdateProblem.None);
-        return (null, door is null ? UpdateProblem.NotConnected : UpdateProblem.NoRight);
+        if (door is not null) return (_last = julos, UpdateProblem.None);       // without the right, or an older JulOS, its answer says so (NoRight)
+        return allowed.Value ? (_last = fake, UpdateProblem.None) : (null, UpdateProblem.NotConnected);
     }
 
     public void Shown(string? person, string id) => _last?.Shown(person, id);

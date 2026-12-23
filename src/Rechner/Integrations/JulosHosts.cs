@@ -180,7 +180,6 @@ internal sealed class JulosReader : IDisposable
     {
         var door = await _link.Open(ct);
         if (door is null) return (null, null, HostProblem.NoJulos);
-        if (!door.Ready) return (null, null, HostProblem.NotPermitted);
         var sub = _sub;
         return sub is null ? (null, null, HostProblem.NoPerson) : (door, sub, HostProblem.None);
     }

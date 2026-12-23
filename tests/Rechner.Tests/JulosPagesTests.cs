@@ -102,7 +102,7 @@ public sealed class JulosPagesTests : IAsyncLifetime
     [Fact]
     public async Task A_connection_without_the_rights_is_not_permitted_on_every_page()
     {
-        _link.Scopes = [HubDoor.Hosts];
+        _link.Scopes = ["ai"];
         foreach (var url in Pages) Assert.Contains("Not permitted", await Page(url));
     }
 
