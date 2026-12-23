@@ -20,6 +20,9 @@ public sealed record UpdateItem(
 /// <summary><c>Skipped</c>: skips the source holds itself (item id to version); only the made-up source has any.</summary>
 public sealed record UpdateListing(IReadOnlyList<UpdateItem> Items, DateTimeOffset? CheckedAt, UpdateProblem Problem = UpdateProblem.None, IReadOnlyDictionary<string, string>? Skipped = null)
 {
+    /// <summary>What really runs could not be read: no app update is started from this list, it could be a step back.</summary>
+    public bool Unchecked { get; init; }
+
     public static UpdateListing Failed(UpdateProblem problem) => new([], null, problem);
 }
 

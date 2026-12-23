@@ -57,6 +57,9 @@ public interface IHostSource
     /// <summary>Orders the way back again for the containers a restart left missing.</summary>
     ValueTask<RestartOrder> RepairRestart(string? person, string hostId, string jobId, CancellationToken ct);
 
+    /// <summary>The containers of one machine; null when they cannot be read (no agent, no access to Docker, a cut list).</summary>
+    ValueTask<IReadOnlyList<HostContainer>?> Containers(string? person, string hostId, CancellationToken ct) => new((IReadOnlyList<HostContainer>?)null);
+
     /// <summary>What needs a look across the machines: must be done, and risky.</summary>
     ValueTask<OverviewData> Overview(string? person);
 }

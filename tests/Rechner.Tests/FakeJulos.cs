@@ -175,6 +175,7 @@ internal sealed class FakeJulos : IAsyncDisposable
         fake.SetAgent(Heim, "/v1/host/processes", 200, ProcessesJson);
         fake.SetAgent(Heim, "/v1/host/units", 200, UnitsJson);
         fake.SetAgent(Heim, "/v1/host/updates", 200, UpdatesJson);
+        fake.SetAgent(Heim, "/v1/host/docker", 200, """{"available":true,"containers":[],"truncated":false}""");
         fake.SetAgent(Old, "/v1/host/sysinfo", 200, SysinfoJson.Replace("\"cpuPercent\":42.5,\"cpuCores\":[10.0,20.0,70.5,69.5],", ""));
         fake.SetAgent(Old, "/v1/host/processes", 404, """{"error":"unbekannt"}""");
         fake.SetAgent(Old, "/v1/host/updates", 200, """{"manager":"apt","count":0,"security":0,"packages":[]}""");

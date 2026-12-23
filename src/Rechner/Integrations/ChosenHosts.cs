@@ -61,5 +61,7 @@ public sealed class ChosenHosts(IHubLink link, JulosHosts julos, FakeHosts fake,
 
     public async ValueTask<RestartOrder> RepairRestart(string? person, string hostId, string jobId, CancellationToken ct) => await Pick() is { } s ? await s.RepairRestart(person, hostId, jobId, ct) : new(OrderResult.Refused);
 
+    public async ValueTask<IReadOnlyList<HostContainer>?> Containers(string? person, string hostId, CancellationToken ct) => await Pick() is { } s ? await s.Containers(person, hostId, ct) : null;
+
     public async ValueTask<OverviewData> Overview(string? person) => await Pick() is { } s ? await s.Overview(person) : new([], [], [], -1, None());
 }

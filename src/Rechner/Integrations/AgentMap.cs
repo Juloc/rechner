@@ -135,6 +135,11 @@ public static class AgentMap
             List(body, "fixed"), List(body, "missing"), allow?.Contains("reboot") ?? true, allow?.Contains("updates") ?? true, Some(body, "code"));
     }
 
+    /// <summary>The running containers with a Compose project; null when Docker could not be read or the list was cut (then nobody can say what is not in it).</summary>
+    public static IReadOnlyList<HostContainer>? Containers(JsonElement body) =>
+        !Bool(body, "available") || Bool(body, "truncated") ? null
+            : [.. Items(body, "containers").Where(c => c.ValueKind == JsonValueKind.Object && Str(c, "state") == "running" && Str(c, "project").Length > 0).Select(c => new HostContainer(Str(c, "project"), Str(c, "image")))];
+
     // never in the middle of a pair of characters
     private static string Cut(string name) => name.Length <= MaxName ? name : name[..(char.IsHighSurrogate(name[MaxName - 1]) ? MaxName - 1 : MaxName)];
 

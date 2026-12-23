@@ -204,6 +204,29 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
     }
 
 
+    [Theory]
+    [InlineData("ghcr.io/example/todo:1.4.0-dev.2", false)]
+    [InlineData("ghcr.io/example/todo:1.3.1", false)]
+    [InlineData("ghcr.io/example/todo:1.3.0-dev.9", true)]
+    public async Task An_app_is_never_offered_or_started_a_version_that_is_not_newer_than_what_runs(string image, bool offered)
+    {
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/docker", 200, "{\"available\":true,\"truncated\":false,\"containers\":[{\"name\":\"x\",\"state\":\"running\",\"project\":\"todo\",\"image\":\"" + image + "\"}]}");
+        var html = await Page("/updates");
+        Assert.Equal(offered, html.Contains("data-id=\"app:todo\""));
+        if (offered) Assert.Contains("1.3.0-dev.9", html);
+        await Post("/updates", _token, ("id", "app:todo"));
+        Assert.Equal(offered ? 1 : 0, _julos.Started.Count);
+    }
+
+    [Fact]
+    public async Task When_what_runs_cannot_be_read_no_app_update_starts()
+    {
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/docker", 200, """{"available":false,"reason":"error"}""");
+        Assert.Contains("data-id=\"app:todo\"", await Page("/updates"));
+        await Post("/updates", _token, ("id", "app:todo"));
+        Assert.Empty(_julos.Started);
+    }
+
     [Fact]
     public async Task Without_the_right_the_packages_stay_and_one_notice_says_how_to_get_it()
     {

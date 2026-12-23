@@ -104,6 +104,8 @@ public sealed class JulosHosts : IHostSource, IDisposable
 
     public ValueTask<RestartReading?> ReadRestart(string? person, string hostId, CancellationToken ct) => Reader(person).Restart(hostId, ct);
 
+    public ValueTask<IReadOnlyList<HostContainer>?> Containers(string? person, string hostId, CancellationToken ct) => Reader(person).Containers(hostId, ct);
+
     // the kept packages of a machine are dropped for everybody who has it
     private void Forget(string hostId)
     {
@@ -446,6 +448,22 @@ internal sealed class JulosReader : IDisposable
     private static readonly TimeSpan RestartKeep = TimeSpan.FromSeconds(2), NoRestartKeep = TimeSpan.FromMinutes(10);
 
     /// <summary>What a machine says about its restart, kept for two seconds; that an agent is too old for it is kept longer.</summary>
+    public async ValueTask<IReadOnlyList<HostContainer>?> Containers(string hostId, CancellationToken ct)
+    {
+        var snap = await Current(ct);
+        if (Find(snap, hostId) is not { Problem: HostProblem.None }) return null;
+        lock (_state) if (_containers is { } kept && kept.Host == hostId && _time.GetUtcNow() < kept.Until) return kept.List;
+        var (door, sub, _) = await Connection(ct);
+        if (door is null || sub is null) return null;
+        var (p, body) = await Ask(door, sub, hostId, "/v1/host/docker", 10, ct);
+        var list = p == HostProblem.None ? AgentMap.Containers(body) : null;
+        // short: right before a start it must be what runs now
+        lock (_state) _containers = (hostId, _time.GetUtcNow() + TimeSpan.FromSeconds(3), list);
+        return list;
+    }
+
+    private (string Host, DateTimeOffset Until, IReadOnlyList<HostContainer>? List)? _containers;
+
     public async ValueTask<RestartReading?> Restart(string hostId, CancellationToken ct)
     {
         var snap = await Current(ct);

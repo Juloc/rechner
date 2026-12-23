@@ -25,6 +25,7 @@ public sealed class StartUpdate(IUpdateSource updates, IHubPerson people, Npgsql
         // every id a person sends is checked against their own list first
         if (list.Items.FirstOrDefault(i => i.Id == c.In.Id) is not { } item) return Error.NotFound();
         if (!item.Startable) return Refused("not_yet");
+        if (list.Unchecked && RunningVersions.Checked(item)) return Refused("unchecked");
         if (item.State == UpdateStates.Running) return Refused("running");
         if (item.State == UpdateStates.Done) return Refused("current");
         if (!c.In.Skipped && SkipRules.IsSkipped(BoardRules.Row(item), await Own(db, c.Caller.UserId, list, c.Ct))) return Refused("skipped");
@@ -50,6 +51,7 @@ public sealed class StartAllUpdates(IUpdateSource updates, IHubPerson people, Np
         var person = await people.SubOwn(c.Caller.UserId, c.Ct);
         var list = await updates.List(person, c.Ct);
         if (list.Problem != UpdateProblem.None) return StartUpdate.Refused(list.Problem == UpdateProblem.NoRight ? "not_permitted" : "away");
+        if (list.Unchecked) return StartUpdate.Refused("unchecked");
         int started = 0, refused = 0;
         var skips = await StartUpdate.Own(db, c.Caller.UserId, list, c.Ct);
         foreach (var item in BoardRules.StartOrder(list.Items).Where(i => !SkipRules.IsSkipped(BoardRules.Row(i), skips)))
