@@ -65,12 +65,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         return restart ? RestartTag(w) : null;
     }
 
-    private static Badge RestartTag(Words w)
-    {
-        var tag = Badge.OfText(w["upd.tag_restart"], BadgeKind.Info);
-        tag.IconName = "power";
-        return tag;
-    }
+    private static Badge RestartTag(Words w) => new("upd.tag_restart", BadgeKind.Info) { IconName = "power" };
 
     // the system of a machine ("Debian 13 · Docker"), and everything else its head has to say in words: a restart the tag has no room for, lists that are old, why it cannot be asked, that it does not let Rechner refresh
     private static string? Subtitle(ref Html h, Words w, BoardGroup g, bool restart)
