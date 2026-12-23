@@ -289,7 +289,7 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
         var restarted = _restarts.TryGetValue(hostId, out var r);
         var elapsed = restarted ? Elapsed(r.At) : 0;
         var kernel = hostId == Heim ? "6.12.119" : null;
-        RestartReading reading = new(Needed: Waits(hostId), NewKernel: Waits(hostId) ? kernel : null, CanReboot: true, CanUpdate: true);
+        RestartReading reading = new(Needed: Waits(hostId), NewKernel: Waits(hostId) ? kernel : null, KernelWaits: Waits(hostId) && hostId == Heim, CanReboot: true, CanUpdate: true);
         if (restarted && elapsed < 3600)
         {
             var caddy = new[] { new RestartItem("Caddy", "address") };
@@ -297,7 +297,7 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
             var phase = elapsed >= RestartSeconds ? missing ? RestartPhases.Partial : RestartPhases.Done
                 : elapsed >= RestartSeconds - 3 || r.Repair ? RestartPhases.Returning
                 : r.Kernel && elapsed < 2 ? RestartPhases.Installing : RestartPhases.Restarting;
-            reading = reading with { Needed = false, NewKernel = null, Phase = phase, Job = r.Job };
+            reading = reading with { Needed = false, NewKernel = null, KernelWaits = false, Phase = phase, Job = r.Job };
             if (phase == RestartPhases.Done) reading = reading with { Fixed = hostId == Heim || r.Repair ? caddy : [] };
             if (phase == RestartPhases.Partial) reading = reading with { Missing = [new RestartItem("Caddy", "stops")] };
             // the machine is off for a moment
@@ -334,7 +334,9 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
     }
 
     // a finished install: the machine has nothing to update for an hour, then the made-up packages wait again
-    private bool Installed(string hostId) => _installs.TryGetValue(hostId, out var i) && Elapsed(i.At) is >= InstallSeconds and < 3600;
+    private bool Installed(string hostId) => _installs.TryGetValue(hostId, out var i) && Elapsed(i.At) is >= InstallSeconds and < 3600
+        // a restart with the kernel puts everything in that waits
+        || _restarts.TryGetValue(hostId, out var r) && r.Kernel && Elapsed(r.At) is >= RestartSeconds and < 3600;
 
     // a made-up machine needs a restart only after an install with a new kernel went in, and keeps needing it: nothing restarts it
     private bool Rebooting(string hostId) => _installs.TryGetValue(hostId, out var i) && i.Restart && Elapsed(i.At) >= InstallSeconds;

@@ -150,7 +150,9 @@ public sealed class UpdateRow(string name, string detailHref) : IComponent
         var notes = Notes is { Any: true } ? Notes : null;
         var noteId = notes is null ? null : "nt-" + string.Concat(_detail.Select(c => char.IsAsciiLetterOrDigit(c) ? char.ToLowerInvariant(c) : '-')).Trim('-');
         h.Open(Tag.Span); h.Class("ur-nl"u8);
-        h.Open(Tag.A); h.Class("rn"u8); h.Class("ur-name"u8); h.Set(Attr.Href, _detail); h.Text(name); h.Close(Tag.A);
+        h.Open(Tag.A); h.Class("rn"u8); h.Class("ur-name"u8); h.Set(Attr.Href, _detail);
+        if (Key?.Question is { } asks && asks == _detail) { h.Use("c/DialogHost.js"); h.Flag(Attr.DataDialog); }      // the name leads where the key leads: the same dialog over the page
+        h.Text(name); h.Close(Tag.A);
         notes?.WriteKey(ref h, noteId!, _detail);
         h.Close(Tag.Span);
         h.Open(Tag.Span); h.Class("rm"u8); h.Class("ur-sub"u8); if (live) h.Flag(Attr.Hidden);

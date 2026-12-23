@@ -68,14 +68,16 @@ public static class RestartRules
     /// <summary>The words (a text key) and the share of a running restart. A machine that cannot be asked while it restarts is starting, not off.</summary>
     public static (string Word, int Percent) Live(RestartRun run, RestartReading? r, DateTimeOffset now)
     {
+        // without a kernel to put in the bar starts at the front too
+        var down = now - run.StartedAt < TimeSpan.FromSeconds(15) ? 5 : 40;
         var (word, from, to) = r is not { Problem: HostProblem.None } ? ("upd.restart_w_boot", 55, 79)
             : run.IsRepair ? ("upd.restart_w_one", 80, 97)
-            : r.Job != run.Job ? (InstallsKernel(r) ? ("upd.restart_w_kernel", 5, 35) : ("upd.restart_w_down", 40, 54))
+            : r.Job != run.Job ? (InstallsKernel(r) ? ("upd.restart_w_kernel", 5, 35) : ("upd.restart_w_down", down, 54))
             : r.Phase switch
             {
                 RestartPhases.Installing => ("upd.restart_w_kernel", 5, 35),
                 RestartPhases.Returning or RestartPhases.Done or RestartPhases.Partial => ("upd.restart_w_apps", 80, 97),
-                _ => ("upd.restart_w_down", 40, 54),
+                _ => ("upd.restart_w_down", down, 54),
             };
         var share = (int)Math.Clamp((now - run.StartedAt).TotalSeconds * 100 / UsualSeconds, from, to);
         return (word, share);

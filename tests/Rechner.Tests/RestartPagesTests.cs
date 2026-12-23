@@ -106,6 +106,7 @@ public sealed class RestartPagesTests : IAsyncLifetime
         var (_, question) = await Get(Question);
         Assert.Contains("Restart Server?", question);
         Assert.Contains("Everything on it is away for about 3 minutes.", question);
+        Assert.Contains("<title>Restart Server?", question);
         var first = await Post(Question, ("confirm", "1"));
         Assert.Equal(HttpStatusCode.SeeOther, first.StatusCode);
         var second = await Post(Question, ("confirm", "1"));
