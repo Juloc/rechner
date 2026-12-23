@@ -93,6 +93,16 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_put_back_update_keeps_a_key_to_try_again()
+    {
+        _julos.UpdatesList = FakeJulos.DefaultUpdates.Replace("\"state\":\"ready\",\"startable\":true},\n  {\"id\":\"app:notes\"", "\"state\":\"put_back\",\"startable\":true},\n  {\"id\":\"app:notes\"");
+        Assert.Contains("put_back", _julos.UpdatesList);
+        var html = await Page("/updates");
+        Assert.Contains("Try again", html);
+        Assert.Contains("name=\"id\" value=\"app:todo\"", html);
+    }
+
+    [Fact]
     public async Task With_nothing_to_start_looking_again_is_the_button_itself()
     {
         _julos.UpdatesList = FakeJulos.DefaultUpdates.Replace("\"startable\":true", "\"startable\":false").Replace("\"state\":\"ready\"}", "\"state\":\"ready\",\"startable\":false}");
