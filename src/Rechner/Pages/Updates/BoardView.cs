@@ -19,7 +19,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
     private string Anchor(string? machine)
     {
         var at = -1;
-        for (var i = 0; i < board.Machines.Rows.Count; i++) if (board.Machines.Rows[i].Name == machine) { at = i; break; }
+        for (var i = 0; i < board.Machines.All.Count; i++) if (board.Machines.All[i].Name == machine) { at = i; break; }
         return at < 0 ? "ga" : "g" + N(at);
     }
 
@@ -29,7 +29,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         h.Open(Tag.Div); h.Class("stack"u8);
         WriteFacts(ref h, w);
         PillData.Write(ref h, canUpdate ? PillLabel(w) : "", board.Rows.Any(r => r.State == UpdateStates.Running));
-        var reboot = BoardRules.Rebooting(board.Machines.Rows);
+        var reboot = BoardRules.Rebooting(board.Machines.All);
         if (board.Source != UpdateProblem.None) SourceNotice(board.Source).Write(ref h);
         foreach (var group in board.Groups)
         {
@@ -212,7 +212,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         if (board.Skipped is not { Count: > 0 } skipped) return;
         var rows = new List<UpdateRow>(skipped.Count);
         var apps = board.Groups.FirstOrDefault(g => g.Rows.Any(r => r.Kind is UpdateStates.App or UpdateStates.Julos));
-        var appsAt = Anchor(apps?.Machine ?? BoardRules.DockerMachine(board.Machines.Rows)?.Name);
+        var appsAt = Anchor(apps?.Machine ?? BoardRules.DockerMachine(board.Machines.All)?.Name);
         foreach (var r in skipped)
         {
             var system = r.Kind == BoardRow.System;

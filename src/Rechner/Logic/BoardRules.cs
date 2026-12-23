@@ -228,7 +228,7 @@ public static class BoardRules
     /// <summary>How many restarts are there to do: the machines that need one, and the waiting updates that bring one on a machine that does not need one yet.</summary>
     public static int Restarts(UpdateBoard board)
     {
-        var machines = Rebooting(board.Machines.Rows);
+        var machines = Rebooting(board.Machines.All);
         return machines.Count + board.Groups.Where(g => g.Machine is null || !machines.Contains(g.Machine)).Sum(g => g.Rows.Count(r => r.Restart && r.State is UpdateStates.Ready or UpdateStates.Running));
     }
 
