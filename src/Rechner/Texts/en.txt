@@ -392,9 +392,9 @@ updline.verify = Check the sum of the file
 updline.replace = Replace the agent
 updline.restart = Restart the agent
 updline.reconnect = Wait until it connects again
-# the base says "put back" for every failed row; here a row can also just have failed (the reason stands beside it)
+# the base says "put back" for every failed row; here a put back one says so itself (PutBack), any other one just failed (the reason stands beside it)
 #! override
-updaterow.state_failed = not updated
+updaterow.state_failed = failed
 #! override
 updatehero.failed = Done · {n} not updated
 # ---- the page of what comes later

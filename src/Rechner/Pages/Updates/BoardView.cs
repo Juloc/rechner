@@ -187,14 +187,16 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         var progress = r.Job is { } job ? BoardRules.ProgressOf(job) : default;
         // the keys keep their room while the row runs or is done (the base hides them there)
         var held = r.State is UpdateStates.Running or UpdateStates.Done;
-        var update = canUpdate && (BoardRules.CanStart(r) || (held && (r.Startable || r.Kind == BoardRow.System)));
+        // a put back one can be tried again: its key stays
+        var putBack = r.State == UpdateStates.PutBack;
+        var update = canUpdate && (BoardRules.CanStart(r) || (putBack && r.Startable) || (held && (r.Startable || r.Kind == BoardRow.System)));
         var skip = canUpdate && r.Mark.Length > 0 && !r.Broken && (held || SkipRules.CanSkip(r));
         var title = Name(w, r) + " " + (r.To ?? "");
         var size = r.State == UpdateStates.Unknown ? null : r.SizeBytes;
         if (canUpdate && !update && r.State == UpdateStates.Ready) (from, to, size) = (Why(ref h, w, r), null, null);
         return new UpdateRow(Name(w, r), DetailHref(r.Id))
         {
-            Id = r.Id, State = state, From = from, To = to, SizeBytes = size, Symbol = Symbol(r.Kind), ImageHref = Picture(r.Id), Security = r.Security && state != UpdateRowState.Done, Restart = r.Restart,
+            Id = r.Id, State = state, PutBack = putBack, From = from, To = to, SizeBytes = size, Symbol = Symbol(r.Kind), ImageHref = Picture(r.Id), Security = r.Security && state != UpdateRowState.Done, Restart = r.Restart,
             Step = progress.Step, StepPercent = progress.StepPercent, Percent = progress.Percent,
             Now = state is UpdateRowState.Running or UpdateRowState.Failed ? BoardRules.Now(w, r) : null,
             Note = state == UpdateRowState.Done ? w.With("upd.runs", ("to", r.To ?? "")) : null,
