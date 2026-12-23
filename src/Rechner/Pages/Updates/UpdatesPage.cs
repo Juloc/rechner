@@ -112,5 +112,5 @@ public sealed class UpdatesBoardPart(ReadUpdateBoard read) : Base.Ui.Part
         _board = result.Value;
     }
 
-    public override IComponent Define() => new BoardView(_board, _canUpdate);
+    public override IComponent Define() => new BoardView(_board, _canUpdate, part: true);
 }

@@ -9,7 +9,7 @@ namespace Rechner.Updates;
 /// The content of the updates page that changes while something runs (the owner's design of 22 December): the facts as large tags, a notice when apps and agents cannot be read, one list per machine (JulOS and the apps on the machine that runs them,
 /// its system packages, its agent), a card per machine that is up to date, the skipped ones apart, the line about the safety net and what was updated lately. The words are made while it is written, in the person's language. Built from the base's parts only.
 /// </summary>
-public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
+public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = false) : IComponent
 {
     private static string N(int n) => n.ToString(CultureInfo.InvariantCulture);
 
@@ -48,7 +48,8 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         WriteSkipped(ref h, w);
         if (board.Groups.Count > 0) new UpdateNote(w["upd.note"]).Write(ref h);
         WriteHistory(ref h, w);
-        if (board.Rows.Any(r => r.State == UpdateStates.Running)) new NoScriptRefresh(5).Write(ref h);
+        // only for the page without script: in the part it would end up in a page with script, which then reloads on its own
+        if (!part && board.Rows.Any(r => r.State == UpdateStates.Running)) new NoScriptRefresh(5).Write(ref h);
         h.Close(Tag.Div);
     }
 

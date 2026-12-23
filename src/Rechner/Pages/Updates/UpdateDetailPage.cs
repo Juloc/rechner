@@ -102,7 +102,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
             : card;
     }
 
-    internal static Card FlowCard(BoardRow row, TimeProvider time) => new("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow()));
+    internal static Card FlowCard(BoardRow row, TimeProvider time, bool part = false) => new("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow(), part));
 
     // beside the page's main key: skip this version, or show a skipped one again
     private void Actions(PageBody page, BoardRow row, List<IComponent> actions)
@@ -161,9 +161,15 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
     }
 
     // the timeline with the words of this person
-    private sealed class Timeline(BoardRow row, string poll, DateTimeOffset now) : IComponent
+    // In the part a running timeline is written as at rest: the base's running one carries a page refresh for a browser without script, and the script would put that into the page, which then reloads a few seconds after the last answer.
+    private sealed class Timeline(BoardRow row, string poll, DateTimeOffset now, bool part) : IComponent
     {
-        public void Write(ref Html h) => new StepTimeline(BoardRules.Timeline(row, row.Job, new Words(h.Texts), now), poll) { Live = false }.Write(ref h);
+        public void Write(ref Html h)
+        {
+            var view = BoardRules.Timeline(row, row.Job, new Words(h.Texts), now);
+            if (part && view.State == "running") view = new StepTimelineView("ready", view.Steps, view.Result);
+            new StepTimeline(view, poll) { Live = false }.Write(ref h);
+        }
     }
 
     // when the package lists were last read: a warning when that is long ago; beside it that the machine does not let Rechner refresh them
@@ -303,5 +309,5 @@ public sealed class UpdateFlowPart(ReadUpdate read, TimeProvider time) : Base.Ui
         _row = row;
     }
 
-    public override IComponent Define() => UpdateDetailPage.FlowCard(_row, time);
+    public override IComponent Define() => UpdateDetailPage.FlowCard(_row, time, part: true);
 }

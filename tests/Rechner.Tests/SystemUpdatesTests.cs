@@ -302,6 +302,8 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         var page = await Page(Detail);
         foreach (var words in new[] { "Set up the packages", "You restart the machine yourself when it is needed.", "There is no automatic way back", "data-src=\"/updates/flow?id=system%3A" }) Assert.Contains(words, page);
         Assert.DoesNotContain("A restart is still needed", page);      // only at the end, and only when true
+        // what a script puts into the page never carries the refresh of the page without script
+        foreach (var part in new[] { "/updates/flow?id=system%3A" + FakeJulos.Heim, "/updates/live" }) Assert.DoesNotContain("http-equiv", await Page(part));
         var view = StepTimelineView.FromJson((await Get(Detail + "/steps")).Body);
         Assert.Equal("running", view.State);
         Assert.Equal("running", view.Steps[2].State);
