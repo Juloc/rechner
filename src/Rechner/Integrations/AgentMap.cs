@@ -232,6 +232,6 @@ public static class AgentMap
         DateTimeOffset? checkedAt = Prop(body, "listsCheckedAt", out var at) && at.ValueKind == JsonValueKind.Number && at.TryGetInt64(out var unix) && unix is > 0 and < 253_402_000_000 ? DateTimeOffset.FromUnixTimeSeconds(unix) : null;
         return new(host.Id, host.Name, state, CopyOf(sys), packages.Count, sec, packages.Any(p => p.Kernel && !p.Kept) || sys?.NewKernel is { Length: > 0 }, packages, ListsCheckedAt: checkedAt, ListsOld: old, ListsTold: told, ListsAge: listsAge, Broken: Items(body, "broken").Any(), Removals: plain ? 0 : (int)Math.Clamp(Num(body, "removals"), 0, 100_000),
             RootFree: Free(sys, "/"), BootFree: Free(sys, "/boot"),
-            BrokenNames: Items(body, "broken").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList(), Truncated: Bool(body, "truncated"), AuditUnknown: !Bool(body, "brokenKnown"));
+            BrokenNames: Items(body, "broken").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList(), Truncated: Bool(body, "truncated"), AuditUnknown: !Bool(body, "brokenKnown"), Guests: proxmox);
     }
 }

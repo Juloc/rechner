@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- A host of other machines (Proxmox) says so before its packages are installed: a restart afterwards takes all of them away.
 - Rights given in JulOS after the install ("Grant" on the tile) count at once: what the key may do is JulOS's answer to each call, no longer this app's record of the connect.
 - Agent 0.18.1: half set up packages are reported (read with `dpkg-query`; `dpkg --audit` needs root), and the update list says whether it knows (`brokenKnown`).
 - The updates pages look like the agreed design: the family's pictures, apps and JulOS under the machine they run on, a card for a machine that is up to date, what was updated lately, what is new and the safety net beside each other, and "Check for updates" behind the dots.

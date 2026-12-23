@@ -489,6 +489,7 @@ sys.q_maybe_reboot = The machine may need a restart afterwards; it says so at th
 sys.q_kept = {n} stay back: {names}
 sys.q_kept_one = 1 stays back: {names}
 err.sys.all_kept = Everything that waits would stay back (it needs new packages). So nothing is installed.
+sys.q_guests = Other machines run on this one. When you restart it afterwards, they all go off with it, JulOS and this page too if they run there. Make a backup first and allow for a few minutes.
 sys.q_containers = Docker is among them: all apps on this machine, this page too, are away for some minutes. An app without automatic start stays off afterwards.
 err.sys.lists_old = The package lists are old. They are refreshed once a day; try again after that.
 err.sys.nothing = No packages wait on this machine.

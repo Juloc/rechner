@@ -93,8 +93,9 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start, 
             new Muted(_words.Key(row.Name, "sys.q_together")),
             new Muted(_detail.RebootExpected ? "sys.q_reboot" : "sys.q_maybe_reboot"),
         };
+        if (host.Guests) question.Insert(0, Notice.Warn("sys.q_guests"));
         if (kept.Count > 0)
-            question.Insert(1, new Muted(new Say(kept.Count == 1 ? "sys.q_kept_one" : "sys.q_kept", ("n", N(kept.Count)), ("names", string.Join(", ", kept.Take(8)) + (kept.Count > 8 ? ", \u2026" : "")))));
+            question.Insert(host.Guests ? 2 : 1, new Muted(new Say(kept.Count == 1 ? "sys.q_kept_one" : "sys.q_kept", ("n", N(kept.Count)), ("names", string.Join(", ", kept.Take(8)) + (kept.Count > 8 ? ", \u2026" : "")))));
         if (_detail.Blind) question.Add(new Muted(_words.Key(row.Name, "sys.blind")));
         var containers = SystemRunRules.TouchesContainers(goes);
         if (containers) question.Add(new Muted("sys.q_containers"));

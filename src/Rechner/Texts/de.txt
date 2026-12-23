@@ -489,6 +489,7 @@ sys.q_maybe_reboot = Vielleicht braucht der Rechner danach einen Neustart; das m
 sys.q_kept = {n} bleiben zurück: {names}
 sys.q_kept_one = 1 bleibt zurück: {names}
 err.sys.all_kept = Alles, was wartet, würde zurückbleiben (es braucht neue Pakete). Deshalb wird nichts installiert.
+sys.q_guests = Auf diesem Rechner laufen andere Rechner. Startest du ihn danach neu, gehen sie alle mit aus, auch JulOS und diese Seite, wenn sie darauf laufen. Mach vorher eine Sicherung und plane ein paar Minuten ein.
 sys.q_containers = Docker ist dabei: alle Apps auf diesem Rechner, auch diese Seite, sind für einige Minuten weg. Eine App ohne automatischen Start bleibt danach aus.
 err.sys.lists_old = Die Paketlisten sind alt. Sie werden einmal am Tag erneuert; versuch es danach noch einmal.
 err.sys.nothing = Auf diesem Rechner wartet kein Paket.

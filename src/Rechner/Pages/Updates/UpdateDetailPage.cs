@@ -233,6 +233,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         if (past && row.Restart) page.Add(new Muted("sys.old_libs"));
         if (_detail.Blind) page.Add(new Muted("sys.blind"));
         if (row is { Job.Outcome: RunStates.Done or RunStates.Unknown } && host.AuditUnknown) page.Add(new Muted("sys.no_audit"));
+        if (host.Guests && !running) page.Add(Notice.Warn("sys.q_guests"));
         page.Add(new Lists(host, row.Name, _detail.RefreshDenied));
         if (Contents(_words, _detail.Whole!, row) is { } lines) page.Add(new Card("upd.contents", new News(lines)));
         if (row.Job is not null || row.Startable) page.Add(Flow(row, time));

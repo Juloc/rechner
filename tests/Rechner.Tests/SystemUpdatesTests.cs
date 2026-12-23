@@ -670,6 +670,17 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData(",\"proxmox\":true", true)]
+    [InlineData(",\"proxmox\":false", false)]
+    [InlineData("", false)]
+    public async Task A_host_of_other_machines_says_before_the_press_that_they_all_go_off_with_it(string machine, bool warned)
+    {
+        _julos.SetAgent(FakeJulos.Heim, Packages, 200, FakeJulos.UpdatesJson.Replace("\"count\":3", "\"count\":3" + machine));
+        foreach (var html in new[] { await Page(Question), await Page(Detail) })
+            Assert.Equal(warned, html.Contains("Other machines run on this one"));
+    }
+
+    [Theory]
     [InlineData(",\"proxmox\":false", true)]
     [InlineData(",\"proxmox\":true", false)]
     [InlineData("", false)]                                                      // Rechner cannot tell which way the agent takes
