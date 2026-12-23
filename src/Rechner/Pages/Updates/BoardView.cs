@@ -88,7 +88,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
                 return new UpdateRow(w["upd.restart_running"], "/updates")
                 {
                     Id = id, State = UpdateRowState.Running, Symbol = "power", Percent = r.Percent, Step = Math.Min(4, r.Percent / 20), StepPercent = r.Percent % 20 * 5,
-                    Now = r.Name is null ? w[r.Word == "upd.restart_w_one" ? "upd.restart_w_apps" : r.Word!] : w.With(r.Word!, ("name", r.Name)),
+                    Key = RestartKey(null), Now = r.Name is null ? w[r.Word == "upd.restart_w_one" ? "upd.restart_w_apps" : r.Word!] : w.With(r.Word!, ("name", r.Name)),
                 };
             case RestartStage.Done:
                 var line = r.NotChecked ? w["upd.restart_not_checked"] : r.Name is null ? w["upd.restart_all"] : w.With(r.Repaired ? "upd.restart_runs_again" : "upd.restart_healed", ("name", r.Name));

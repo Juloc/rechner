@@ -104,7 +104,7 @@ public sealed class UpdateRow(string name, string detailHref) : IComponent
     /// <summary>Hidden fields that travel with the post (which update).</summary>
     public (string Name, string Value)[] ActionFields { get; init; } = [];
 
-    /// <summary>The first key says and does something else than "Update": see <see cref="UpdateRowKey"/>. A failed row with it shows its second line (<see cref="From"/>) on the red ground, without step marks and badge. A running or done row hides it as any key.</summary>
+    /// <summary>The first key says and does something else than "Update": see <see cref="UpdateRowKey"/>. A failed row with it shows its second line (<see cref="From"/>) on the red ground, without step marks and badge. A running or done row hides it as any key. The row is no update: the head of the list does not count it.</summary>
     public UpdateRowKey? Key { get; init; }
 
     /// <summary>A done row says all in its words (<see cref="Note"/>): no state badge at its end.</summary>
@@ -278,7 +278,7 @@ public sealed class UpdateList(IReadOnlyList<UpdateRow> rows) : IComponent
             else if (rows.Count == 0 || rows.Any(r => !r.Undo))      // the group of the skipped ones has no count
             {
                 h.Open(Base.Ui.Tag.Span); h.Class("ur-gn"u8);
-                var waiting = rows.Count(r => r.State != UpdateRowState.Done && !r.Undo);     // a row that is up to date is no update any more, a skipped one does not count
+                var waiting = rows.Count(r => r.State != UpdateRowState.Done && !r.Undo && r.Key is null);     // a row that is up to date is no update any more, a skipped one does not count, nor one that waits for something else (Key)
                 if (waiting == 0) h.T("updaterow.state_done"); else if (waiting == 1) h.T("updatelist.count_one"); else h.T("updatelist.count", ("n", waiting));
                 h.Close(Base.Ui.Tag.Span);
             }

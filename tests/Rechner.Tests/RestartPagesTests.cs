@@ -86,7 +86,8 @@ public sealed class RestartPagesTests : IAsyncLifetime
     {
         var (_, list) = await Get("/updates");
         Assert.DoesNotContain("Restart needed", list);
-        var (_, question) = await Get(Question);
+        var (status, question) = await Get(Question);
+        Assert.Equal(HttpStatusCode.SeeOther, status);                        // nothing to ask: back to the list, no empty page
         Assert.DoesNotContain("name=\"confirm\"", question);
         await Post(Question, ("confirm", "1"));
         Assert.Equal(0, Ordered(Path));

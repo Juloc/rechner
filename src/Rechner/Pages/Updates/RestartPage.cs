@@ -22,6 +22,8 @@ public sealed class RestartPage(ReadRestartQuestion read, StartRestart start) : 
         var result = await c.Run(read, host);
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _question = result.Value;
+        // nothing to ask any more (it was restarted, or another person was faster): the list says how it stands
+        if (!_question.Offered && Form.Problem is null) c.Redirect("/updates");
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
