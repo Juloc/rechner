@@ -98,6 +98,8 @@ public static class PageHost
     public static IEndpointRouteBuilder MapPages(this IEndpointRouteBuilder endpoints, Func<Type, bool>? include, params Assembly[] assemblies)
     {
         include ??= static _ => true;
+        var given = endpoints;
+        endpoints = endpoints.MapGroup("").WithMetadata(BaseEndpoint.Mark);      // what is mapped here is one of base's endpoints
         var sp = endpoints.ServiceProvider;
         sp.VerifyServices();
         var assets = sp.GetRequiredService<Assets>();
@@ -131,7 +133,7 @@ public static class PageHost
             var runner = new PageRunner((sp, _) => new PartPage((Part)make(sp, null)), OwnFiles(assets, type), info, type.GetCustomAttribute<BudgetAttribute>() ?? new BudgetAttribute { IsDefault = true }, assets, texts, app, log, shell, errors, isPart: true, isWidget: type.IsAssignableTo(typeof(Widget)));
             endpoints.MapGet(info.Route, runner.GetAsync).ExcludeFromDescription();
         }
-        return endpoints;
+        return given;
     }
 
     /// <summary>
@@ -348,7 +350,7 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
         var set = SetFor(ctx, caller);
         using var content = new PooledBuffer(2 * 1024);
         var uses = new PageUses();
-        var b = new Html(content, set, caller?.FormToken, new IconSet(assets.Url("icons.svg"), shell?.FilledIcons ?? false, assets.Url), uses, FormatFor(ctx, caller));
+        var b = new Html(content, set, caller?.FormToken, new IconSet(assets.Url("icons.svg"), shell?.FilledIcons ?? false, assets.Url), uses, FormatFor(ctx, caller)) { Forms = shell?.Look.Forms ?? PartForms.Default };
         page.Part.Define().Write(ref b);
         var t3 = Stopwatch.GetTimestamp();
 
@@ -596,7 +598,7 @@ internal sealed class PageRunner(ObjectFactory make, string[] ownFiles, PageAttr
         foreach (var file in ownFiles) uses.Add(file);
         uses.Workspace = info.Workspace;
         var icons = new IconSet(assets.Url("icons.svg"), shell?.FilledIcons ?? false, assets.Url);
-        var b = new Html(content, set, caller?.FormToken, icons, uses, FormatFor(ctx, caller), page.PostedForm);
+        var b = new Html(content, set, caller?.FormToken, icons, uses, FormatFor(ctx, caller), page.PostedForm) { Forms = shell?.Look.Forms ?? PartForms.Default };
         b.Open(Tag.Body);
         var here = RequestChecks.LocalOrNull(ctx.Request.Path.ToUriComponent() + ctx.Request.QueryString.ToUriComponent()) ?? "/";
         if (body.IsBare)

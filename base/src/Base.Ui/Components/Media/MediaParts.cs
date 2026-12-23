@@ -210,7 +210,7 @@ public sealed class MediaHero(string title, string text) : IComponent
             if (pr.Percent < 0 || pr.Percent > 100) throw new ArgumentOutOfRangeException(nameof(Progress), "A progress is a whole percent from 0 to 100.");
             h.Open(Tag.Div); h.Class("media-hero-progress"u8);
             h.Open(Tag.P); h.Open(Tag.B); h.Text(pr.Title); h.Close(Tag.B); if (pr.Detail is not null) { h.Open(Tag.Span); h.Text(pr.Detail); h.Close(Tag.Span); } h.Close(Tag.P);
-            new Meter(pr.Percent, 100) { Bare = true, LabelKey = "media.progress" }.Write(ref h);
+            new Meter(pr.Percent, 100) { Bare = true, Form = PartForm.A, LabelKey = "media.progress" }.Write(ref h);
             h.Close(Tag.Div);
         }
         if (Primary is not null || Secondary is not null || More.Length > 0)

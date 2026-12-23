@@ -138,7 +138,7 @@
   --chart-1: light-dark(oklch(0.62 0.20 300), oklch(0.76 0.15 300));
   --chart-2: light-dark(oklch(0.62 0.21 350), oklch(0.76 0.17 350));
   --chart-3: light-dark(oklch(0.62 0.20 27), oklch(0.76 0.16 27));
-  --chart-4: light-dark(oklch(0.65 0.17 52), oklch(0.80 0.15 55));
+  --chart-4: var(--cat-5);
   --chart-5: light-dark(oklch(0.65 0.14 85), oklch(0.86 0.15 90));
   --chart-6: light-dark(oklch(0.62 0.17 150), oklch(0.80 0.17 150));
   --chart-7: light-dark(oklch(0.62 0.11 205), oklch(0.82 0.11 205));

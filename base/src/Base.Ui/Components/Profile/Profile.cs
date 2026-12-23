@@ -174,7 +174,7 @@ internal static class Profile
             else if (percent is { } p) h.T("profile.pct", ("pct", Num(p)));
             h.Close(Tag.Span);
             h.Close(Tag.Div);
-            NoticeTray.Bar(ref h, percent, groove: true);
+            NoticeTray.Bar(ref h, percent);
             h.Close(Tag.Section);
         }
         h.Close(Tag.Div);
