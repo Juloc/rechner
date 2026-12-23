@@ -48,8 +48,7 @@ public sealed class RestartPagesTests : IAsyncLifetime
 
     void NewAgent(string reading)
     {
-        _julos.SetAgent(FakeJulos.Heim, Path, 200, reading);
-        _julos.SetAgent(FakeJulos.Heim, Health, 200, """{"ok":true,"allow":["reboot","updates"]}""");
+        _julos.SetAgent(FakeJulos.Heim, Path, 200, reading);          // a machine with the system service alone: nobody answers /v1/health
     }
 
     async Task<(HttpStatusCode Status, string Body)> Get(string url, string? token = null)
@@ -92,6 +91,28 @@ public sealed class RestartPagesTests : IAsyncLifetime
         await Post(Question, ("confirm", "1"));
         Assert.Equal(0, Ordered(Path));
         Assert.Empty(await States());
+    }
+
+    [Fact]
+    public async Task A_known_permission_file_without_the_word_offers_no_restart()
+    {
+        NewAgent(Reading("idle"));
+        Assert.Contains("Restart now", (await Get("/updates")).Body);          // the words are not known: offered
+        await Task.Delay(2100);
+        _julos.SetAgent(FakeJulos.Heim, Health, 200, """{"ok":true,"allow":["updates"]}""");
+        Assert.DoesNotContain("Restart now", (await Get("/updates")).Body);
+    }
+
+    [Fact]
+    public async Task An_order_the_permission_file_refuses_says_so_and_is_not_offered_again()
+    {
+        NewAgent(Reading("idle"));
+        _julos.SetOrder(FakeJulos.Heim, Path, 403, """{"error":"not_permitted","need":"reboot"}""");
+        await Post(Question, ("confirm", "1"));
+        Assert.Equal(["failed not_permitted"], await States());
+        var (_, list) = await Get("/updates");
+        Assert.Contains("Not allowed", list);
+        Assert.DoesNotContain("Restart now", list);
     }
 
     [Fact]

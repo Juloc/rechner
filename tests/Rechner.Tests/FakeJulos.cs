@@ -240,6 +240,8 @@ internal sealed class FakeJulos : IAsyncDisposable
         var writes = doc.RootElement.GetProperty("method").GetString() == "POST";
         lock (_seen) { fail = _machineFails.TryGetValue(id, out var f) ? f : null; if (!writes || !_orderAnswers.TryGetValue((id, path), out answer)) _agent.TryGetValue((id, path), out answer); }
         if (fail is { } ff) return Error(ff.Status, ff.Code);
+        // as the real door routes (AgentRoute): only /v1/host/* goes to the system service, everything else to a session agent, which these machines do not have
+        if (answer.Body is null && !path.StartsWith("/v1/host/", StringComparison.Ordinal)) return Error(409, "no_agent");
         if (answer.Body is null) return Results.Json(new { status = 404, body = new { error = "unbekannt" } });
         return Results.Content("{\"status\":" + answer.Status + ",\"body\":" + answer.Body + "}", "application/json");
     }

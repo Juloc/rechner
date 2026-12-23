@@ -1,7 +1,7 @@
 <Project>
   <!-- The version of the app, in exactly this one place. /api/health and "About" show it. -->
   <PropertyGroup>
-    <Version>0.2.0-dev.7</Version>
+    <Version>0.2.0-dev.8</Version>
     <!-- the embedded icon sets of the base: the app's own (hosts) and the family's pictures the updates pages show (BaseAppOptions.AppPictures) -->
     <BaseAppIcon>hosts;ai;caddy;calendar;cookbook;docker;files;finance;health;home;icon-studio;jularr;julos;kata;life;mail;meter;nas;pages;paper;photos;piano;products;purchases;receipts;remote;renovate;salary;school;to-do</BaseAppIcon>
     <TargetFramework>net10.0</TargetFramework>

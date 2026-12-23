@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- The restart key was missing on a machine that has only the system service (no session agent): JulOS passes the question for its permission words to nobody there. The restart is offered now, and the agent itself refuses what its file does not allow.
 - The notice that apps and agents are missing leads to the store of JulOS, where the right is given. On a phone two long versions show the new one whole.
 - A machine that needs a restart has its own row in the updates list. It leads to one question, the machine is restarted through its agent, and the row follows it until it is back. Agents without this path and Proxmox machines get none.
 - Clear signs: updating is the round arrow, skipping a version the cross, looking for updates the magnifier, a waiting restart the power sign.

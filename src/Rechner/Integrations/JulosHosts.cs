@@ -459,9 +459,9 @@ internal sealed class JulosReader : IDisposable
         if (p != HostProblem.None) reading = new(p);
         else
         {
-            // without the words of the permission file no restart is offered
-            var (_, health) = await Ask(door, sub, hostId, "/v1/health", 10, ct);
-            reading = AgentMap.Restart(body, health);
+            // the words of the permission file. JulOS sends only /v1/host/* to the system service: on a machine without a session agent nobody answers this path (409 no_agent), and then the words are not known
+            var (asked, health) = await Ask(door, sub, hostId, "/v1/health", 10, ct);
+            reading = AgentMap.Restart(body, asked == HostProblem.None ? health : null);
         }
         lock (_state) _restarts[hostId] = (_time.GetUtcNow() + (p == HostProblem.TooOld ? NoRestartKeep : RestartKeep), reading);
         return reading;

@@ -15,7 +15,7 @@ public sealed record RestartItem(string Name, string Code);
 
 /// <summary>
 /// What a machine says about its restart. <paramref name="Problem"/> other than None: it could not be asked (<see cref="HostProblem.TooOld"/>: the agent is older than this path, so it has no restart at all).
-/// <paramref name="CanReboot"/> and <paramref name="CanUpdate"/> are the words of its permission file.
+/// <paramref name="CanReboot"/> and <paramref name="CanUpdate"/> are the words of its permission file; true when they are not known (the agent refuses the order itself then).
 /// </summary>
 public sealed record RestartReading(
     HostProblem Problem = HostProblem.None, bool Needed = false, string? NewKernel = null, bool KernelWaits = false, string? Blocked = null, string Phase = RestartPhases.Idle, string? Job = null,

@@ -658,3 +658,4 @@ upd.restart_why_away = Not reachable
 upd.restart_go = Restart now
 upd.restart_fix = Fix
 upd.open_store = Open the store
+upd.restart_why_not_permitted = Not allowed

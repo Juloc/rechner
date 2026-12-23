@@ -124,14 +124,15 @@ public static class AgentMap
     private const int MaxName = 60, MaxItems = 300;
 
     /// <summary>What <c>GET /v1/host/restart</c> says, with the words of the permission file from <c>/v1/health</c>. Names are cut; a code is kept only as the short word it is.</summary>
-    public static RestartReading Restart(JsonElement body, JsonElement health)
+    public static RestartReading Restart(JsonElement body, JsonElement? health)
     {
-        var allow = Items(health, "allow").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToHashSet(StringComparer.Ordinal);
+        // the words not known: the restart is offered, the agent checks them at the order and refuses by itself
+        var allow = health is { } h && Prop(h, "allow", out _) ? Items(h, "allow").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToHashSet(StringComparer.Ordinal) : null;
         static string? Some(JsonElement e, string name) => Str(e, name) is { Length: > 0 } v ? v : null;
         static List<RestartItem> List(JsonElement e, string name) =>
             Items(e, name).Take(MaxItems).Where(x => x.ValueKind == JsonValueKind.Object && Str(x, "name").Length > 0).Select(x => new RestartItem(Cut(Str(x, "name")), Str(x, "code"))).ToList();
         return new(HostProblem.None, Bool(body, "needed"), Some(body, "newKernel"), Bool(body, "kernelWaits"), Some(body, "blocked"), Str(body, "phase", "unknown"), Some(body, "job"),
-            List(body, "fixed"), List(body, "missing"), allow.Contains("reboot"), allow.Contains("updates"), Some(body, "code"));
+            List(body, "fixed"), List(body, "missing"), allow?.Contains("reboot") ?? true, allow?.Contains("updates") ?? true, Some(body, "code"));
     }
 
     // never in the middle of a pair of characters

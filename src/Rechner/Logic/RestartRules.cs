@@ -54,7 +54,7 @@ public static class RestartRules
 
     private const string NotChecked = "not_checked", NotPermitted = "not_permitted";
 
-    private static readonly HashSet<string> Reasons = new(StringComparer.Ordinal) { "docker_unavailable", "too_many", "would_remove", "dpkg_broken", "apt_locked", "busy", "no_restart", "note_failed", "away" };
+    private static readonly HashSet<string> Reasons = new(StringComparer.Ordinal) { "docker_unavailable", "too_many", "would_remove", "dpkg_broken", "apt_locked", "busy", "no_restart", "note_failed", "away", "not_permitted" };
 
     /// <summary>The key of the few words that say why a restart did not work; null for a code without words.</summary>
     public static string? Reason(string? code) => code is not null && Reasons.Contains(code) ? "upd.restart_why_" + code : null;
@@ -100,7 +100,7 @@ public static class RestartRules
             return new(host.Id, host.Name, RestartStage.NotOk, kernel, Name: Short(missing[0].Name), Count: missing.Count, Fixable: Fixable(missing));
         var offered = Offered(host, r);
         // said for a while instead of falling back to "restart needed" without a word
-        if (recent && run!.State == RestartStates.Failed) return new(host.Id, host.Name, RestartStage.Failed, kernel, Reason: Reason(run.Code), Offered: offered);
+        if (recent && run!.State == RestartStates.Failed) return new(host.Id, host.Name, RestartStage.Failed, kernel, Reason: Reason(run.Code), Offered: offered && run.Code != NotPermitted);
         if (offered) return new(host.Id, host.Name, RestartStage.Need, kernel, Offered: true);
         if (recent && (run!.State == RestartStates.Done || run.State == RestartStates.Partial && told?.Phase == RestartPhases.Done))
         {
