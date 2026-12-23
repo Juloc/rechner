@@ -162,7 +162,9 @@ public sealed class FakeUpdates(TimeProvider time, FakeSet? set = null) : IUpdat
             var state = back ? i < FailsAt ? UpdateStates.Done : i == FailsAt ? UpdateStates.Failed : UpdateStates.Wait
                 : i < at ? UpdateStates.Done : i == at ? UpdateStates.Running : UpdateStates.Wait;
             var half = state is UpdateStates.Running or UpdateStates.Failed;
-            var read = lines[i].Select((key, n) => new JobLine(key, key, half ? n == 0 ? state : UpdateStates.Wait : state)).ToList();
+            // the lines of the running step are ticked one by one, each after its share of the step
+            var ticked = state == UpdateStates.Running ? elapsed % StepSeconds * lines[i].Length / StepSeconds : 0;
+            var read = lines[i].Select((key, n) => new JobLine(key, key, !half ? state : state == UpdateStates.Failed ? n == 0 ? state : UpdateStates.Wait : n < ticked ? UpdateStates.Done : UpdateStates.Wait)).ToList();
             DateTimeOffset? started = state == UpdateStates.Wait ? null : job.At.AddSeconds(i * StepSeconds);
             DateTimeOffset? ended = state is UpdateStates.Done or UpdateStates.Failed ? job.At.AddSeconds((i + 1) * StepSeconds) : null;
             var size = Waits.FirstOrDefault(a => a.Id == id)?.SizeBytes;
