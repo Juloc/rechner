@@ -81,7 +81,7 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
         double Used(string id, double total) => Math.Round(total * SampleAt(id, Minute)!.Mem / 100, 1);
         return
         [
-            new(Heim, "Heimserver", HostState.On, "Debian 13", "6.12.5", 8, 32, Used(Heim, 32), 480, 268, 41, Cpu(Heim), Installed(Heim) ? 0 : 14, Installed(Heim) ? 0 : 2, true, Last(Heim, s => s.Cpu), Last(Heim, s => s.Mem), Docker: true),
+            new(Heim, "Heimserver", HostState.On, "Debian 13", "6.12.5", 8, 32, Used(Heim, 32), 480, 268, 41, Cpu(Heim), Installed(Heim) ? 0 : 14, Installed(Heim) ? 0 : 2, Rebooting(Heim), Last(Heim, s => s.Cpu), Last(Heim, s => s.Mem), Docker: true),
             new(Werk, "Werkstatt", HostState.On, "Debian 12", "6.1.115", 4, 4, Used(Werk, 4), 240, 94, 12, Cpu(Werk), Installed(Werk) ? 0 : 2, Installed(Werk) ? 0 : 1, false, Last(Werk, s => s.Cpu), Last(Werk, s => s.Mem)),
             new(Pve, "Proxmox", HostState.Warn, "Proxmox VE", "6.8.12", 16, 64, Used(Pve, 64), 2000, 1260, 88, Cpu(Pve), 0, 0, false, Last(Pve, s => s.Cpu), Last(Pve, s => s.Mem)),
             new(Win, "Windows-PC", HostState.Down, "Windows 11", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, false, [], []),
@@ -284,6 +284,9 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
     // a finished install: the machine has nothing to update for an hour, then the made-up packages wait again
     private bool Installed(string hostId) => _installs.TryGetValue(hostId, out var i) && Elapsed(i.At) is >= InstallSeconds and < 3600;
 
+    // a made-up machine needs a restart only after an install with a new kernel went in, and keeps needing it: nothing restarts it
+    private bool Rebooting(string hostId) => _installs.TryGetValue(hostId, out var i) && i.Restart && Elapsed(i.At) >= InstallSeconds;
+
     public ValueTask<IReadOnlyList<HostUpdates>> Updates(string? person) => new(Packages());
 
     private IReadOnlyList<HostUpdates> Packages()
@@ -326,8 +329,8 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
             new("cpu", true, "flame", "Proxmox", "kvm 104", 40, 90, "/prozesse?host=" + Pve, "attn.see_processes"),
             new("disk", true, "disk", "Heimserver", "/backup", 93, 6, "/leistung?host=" + Heim + "&tile=disk1", "attn.see_disks"),
             new("security", false, "shield", "", "", hosts.Sum(h => h.UpdatesSecurity), 0, "/updates", "attn.see_updates"),
-            new("reboot", false, "refresh", "Heimserver", "6.12.6", 0, 0, "/updates", "attn.restart"),
         ];
+        if (Rebooting(Heim)) must.Add(new("reboot", false, "refresh", "Heimserver", "6.12.6", 0, 0, "/updates", "attn.restart"));
         List<AttentionItem> risky =
         [
             new("hang", false, "clock", "Heimserver", "backup-job", 3, 0, "/prozesse?host=" + Heim, "attn.see"),

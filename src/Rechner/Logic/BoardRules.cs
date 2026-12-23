@@ -142,14 +142,16 @@ public static class BoardRules
         // the agent counts the packages it sets up: none yet is the download, all of them is the services after it
         var at = done ? 5 : run.IsRepair ? 2 : run.Done <= 0 ? 1 : run.Done < run.Total ? 2 : run.State == RunStates.Running ? 3 : 4;
         var here = run.State == RunStates.Running ? UpdateStates.Running : run.State == RunStates.Unknown ? UpdateStates.Wait : UpdateStates.Failed;
-        var lines = run.IsRepair ? RepairLines(run.Restart) : SystemLines(run.Restart);
+        // "a restart is still needed" only at the end of a run that worked and only when the machine says so
+        var due = done && run.Restart;
+        var lines = run.IsRepair ? RepairLines(due) : SystemLines(due);
         var steps = new List<JobStep>(5);
         for (var i = 0; i < 5; i++)
         {
             var state = i < at ? UpdateStates.Done : i == at ? here : UpdateStates.Wait;
             var half = state is UpdateStates.Running or UpdateStates.Failed;
-            // the restart of the machine is the person's to do: its line stays open, also when the install is done
-            var read = lines[i].Select((key, n) => new JobLine(key, key, key == "sys_reboot" ? UpdateStates.Wait : half ? n == 0 ? state : UpdateStates.Wait : state)).ToList();
+            // the restart of the machine is the person's to do: the line about it stays open, also when the install is done
+            var read = lines[i].Select((key, n) => new JobLine(key, key, key is "sys_reboot" or "sys_noreboot" ? UpdateStates.Wait : half ? n == 0 ? state : UpdateStates.Wait : state)).ToList();
             var counted = i == 2 && run.Total > 0;      // from the start and also when the end cannot be told, so the step never changes its size
             // no step's time is measured; the running one shows how long the install has run
             DateTimeOffset? from = state == UpdateStates.Running ? run.StartedAt : null;
@@ -354,7 +356,7 @@ public static class BoardRules
     private static string[][] DefaultLines(BoardRow row) => row.Kind switch
     {
         UpdateStates.Agent => [["none"], ["fetch"], ["verify", "replace"], ["restart", "reconnect"], ["version"]],
-        BoardRow.System => SystemLines(row.Restart),
+        BoardRow.System => SystemLines(false),      // nothing has run: no restart is due yet
         _ => [["keep", "data"], ["catalog", "image"], ["save", "check"], ["start", "healthy"], ["address", "version"]],
     };
 

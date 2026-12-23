@@ -300,7 +300,8 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         await Follower().TickAsync(default);
         Assert.Equal(["1"], await _kit.ColumnAsync("select done from system_updates"));
         var page = await Page(Detail);
-        foreach (var words in new[] { "Set up the packages", "A restart is still needed. You restart the machine yourself.", "There is no automatic way back", "data-src=\"/updates/flow?id=system%3A" }) Assert.Contains(words, page);
+        foreach (var words in new[] { "Set up the packages", "You restart the machine yourself when it is needed.", "There is no automatic way back", "data-src=\"/updates/flow?id=system%3A" }) Assert.Contains(words, page);
+        Assert.DoesNotContain("A restart is still needed", page);      // only at the end, and only when true
         var view = StepTimelineView.FromJson((await Get(Detail + "/steps")).Body);
         Assert.Equal("running", view.State);
         Assert.Equal("running", view.Steps[2].State);
