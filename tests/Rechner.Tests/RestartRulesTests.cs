@@ -107,4 +107,14 @@ public sealed class RestartRulesTests
         Assert.Equal(60, reading.Missing![0].Name.Length);
         Assert.True(reading is { CanReboot: true, CanUpdate: false });
     }
+
+    [Theory]
+    [InlineData("caddy-caddy-1", "caddy")]
+    [InlineData("docker-app-docker-app-1", "docker-app")]
+    [InlineData("paperless-db-1", "paperless-db")]
+    [InlineData("app-2026", "app-2026")]
+    [InlineData("Caddy", "Caddy")]
+    [InlineData("1", "1")]
+    [InlineData("", "")]
+    public void A_container_is_named_as_a_person_knows_it(string name, string said) => Assert.Equal(said, RestartRules.Short(name));
 }

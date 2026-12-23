@@ -78,7 +78,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
     }
 
     // the one row of a restart, in the words and states of the agreed look; its name leads to the question while one is offered
-    private static UpdateRow RestartRowOf(Words w, RestartRow r)
+    private UpdateRow RestartRowOf(Words w, RestartRow r)
     {
         var id = "restart:" + r.HostId;
         var back = w.With("upd.restart_back", ("name", r.Machine));
@@ -92,16 +92,26 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
                 };
             case RestartStage.Done:
                 var line = r.NotChecked ? w["upd.restart_not_checked"] : r.Name is null ? w["upd.restart_all"] : w.With(r.Repaired ? "upd.restart_runs_again" : "upd.restart_healed", ("name", r.Name));
-                return new UpdateRow(back, "/updates") { Id = id, State = UpdateRowState.Done, Symbol = "check-circle", Note = line };
+                return new UpdateRow(back, "/updates") { Id = id, State = UpdateRowState.Done, Symbol = "check-circle", Note = line, NoBadge = true };
             case RestartStage.NotOk:
                 var what = r.Count == 1 ? w.With("upd.restart_broken", ("name", r.Name!)) : w.With("upd.restart_broken_n", ("n", N(r.Count)));
-                return new UpdateRow(what, "/updates") { Id = id, Symbol = "power", From = w["upd.restart_gone"] };
+                return new UpdateRow(what, "/updates")
+                {
+                    Id = id, State = UpdateRowState.Failed, Symbol = "power", From = w["upd.restart_gone"], Key = new("upd.restart_fix", "check"),
+                    ActionAddress = canUpdate && r.Fixable ? "/updates" : null, ActionFields = [("fix", r.HostId)],
+                };
             case RestartStage.Failed:
-                return new UpdateRow(w["upd.restart_failed"], r.Offered ? RestartPage.Address(r.HostId) : "/updates") { Id = id, Symbol = "power", From = r.Reason is null ? null : w[r.Reason] };
+                return new UpdateRow(w["upd.restart_failed"], r.Offered ? RestartPage.Address(r.HostId) : "/updates")
+                {
+                    Id = id, State = UpdateRowState.Failed, Symbol = "power", From = r.Reason is null ? null : w[r.Reason], Key = RestartKey(r.Offered && canUpdate ? r : null),
+                };
             default:
-                return new UpdateRow(w["upd.restart_need"], RestartPage.Address(r.HostId)) { Id = id, Symbol = "power", From = w[r.Kernel ? "upd.restart_kernel" : "upd.restart_for_updates"] };
+                return new UpdateRow(w["upd.restart_need"], RestartPage.Address(r.HostId)) { Id = id, Symbol = "power", From = w[r.Kernel ? "upd.restart_kernel" : "upd.restart_for_updates"], Key = RestartKey(r) };
         }
     }
+
+    // the key that asks first; without a machine it may restart the row keeps its look and has no key
+    private static UpdateRowKey RestartKey(RestartRow? r) => new("upd.restart_go", "power", r is null ? null : RestartPage.Address(r.HostId));
 
     private static void Open(ref Html h, string anchor)
     {

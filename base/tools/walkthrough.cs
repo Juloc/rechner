@@ -1597,7 +1597,9 @@ var skippedBehaviours = new List<string>();
                       const tabs = [...row.querySelectorAll('a.tab')];
                       const cur = row.querySelector('[aria-current="page"]');
                       const r = row.getBoundingClientRect(), c = cur.getBoundingClientRect();
-                      const out = [...document.querySelectorAll('body *')].filter(e => !e.closest('.tabs-scroll, [popover], dialog:not([open]), [hidden], template') && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().right > innerWidth + 1).map(e => e.tagName + '.' + e.className);
+                      // what stands in a row that scrolls sideways is reached by swiping it, not outside the screen (the pill's row, a page's chips)
+                      const inScroller = e => { for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowX) && p.scrollWidth > p.clientWidth && p.getBoundingClientRect().right <= innerWidth + 1) return true; return false; };
+                      const out = [...document.querySelectorAll('body *')].filter(e => !e.closest('[popover], dialog:not([open]), [hidden], template') && !inScroller(e) && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().right > innerWidth + 1).map(e => e.tagName + '.' + e.className);
                       return { count: tabs.length, scrolls: row.scrollWidth > row.clientWidth, current: cur === tabs[tabs.length - 1], inView: c.left >= r.left - 0.5 && c.right <= r.right + 0.5, page: document.documentElement.scrollWidth, view: innerWidth, row: row.scrollLeft, pill: document.querySelector('.pill').getBoundingClientRect().right, out };
                     })()
                     """);

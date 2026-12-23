@@ -17,6 +17,7 @@
   "data_user": 1654,
   "hub_scopes": [
     "hosts",
-    "agent"
+    "agent",
+    "updates"
   ]
 }

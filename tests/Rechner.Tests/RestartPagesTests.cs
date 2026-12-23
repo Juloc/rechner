@@ -101,6 +101,7 @@ public sealed class RestartPagesTests : IAsyncLifetime
         Assert.Contains("Restart needed", list);
         Assert.Contains("New kernel", list);
         Assert.Contains("href=\"" + Question + "\"", list);
+        Assert.Contains("Restart now", list);
         var (_, question) = await Get(Question);
         Assert.Contains("Restart Server?", question);
         Assert.Contains("Everything on it is away for about 3 minutes.", question);
@@ -163,6 +164,8 @@ public sealed class RestartPagesTests : IAsyncLifetime
         var (_, list) = await Get("/updates");
         Assert.Contains("&lt;b&gt;Caddy does not start", list);
         Assert.Contains("Apps are away", list);
+        Assert.Contains("name=\"fix\"", list);
+        Assert.Contains("is-fail is-own", list);
         Assert.DoesNotContain("<b>Caddy", list);
         await Post("/updates", ("fix", FakeJulos.Heim));
         Assert.Equal(1, Ordered(Repair));
@@ -170,8 +173,8 @@ public sealed class RestartPagesTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("busy", "Another job is running")]
-    [InlineData("docker_unavailable", "Docker does not answer")]
+    [InlineData("busy", "Busy right now")]
+    [InlineData("docker_unavailable", "Docker hangs")]
     [InlineData("too_many", "Too many containers")]
     public async Task A_refused_order_ends_the_run_and_the_row_says_why(string code, string words)
     {
@@ -181,9 +184,10 @@ public sealed class RestartPagesTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.SeeOther, answer.StatusCode);
         Assert.Equal(["failed " + code], await States());
         var (_, list) = await Get("/updates");
-        Assert.Contains("Restart not possible", list);
+        Assert.Contains("Not restarted", list);
         Assert.Contains(words, list);
         Assert.Contains("href=\"" + Question + "\"", list);
+        Assert.Contains("Restart now", list);
     }
 
     [Fact]

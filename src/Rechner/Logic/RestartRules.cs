@@ -95,18 +95,29 @@ public static class RestartRules
         // the agent's word counts over the table's: what was missing may have come back since
         var missing = told is { Phase: RestartPhases.Partial or RestartPhases.Failed, Missing.Count: > 0 } ? told.Missing : null;
         if (missing is not null && (run is { State: RestartStates.Partial } || run is { State: RestartStates.Failed } && told!.Job == run.Job))
-            return new(host.Id, host.Name, RestartStage.NotOk, kernel, Name: missing[0].Name, Count: missing.Count, Fixable: Fixable(missing));
+            return new(host.Id, host.Name, RestartStage.NotOk, kernel, Name: Short(missing[0].Name), Count: missing.Count, Fixable: Fixable(missing));
         var offered = Offered(host, r);
         // said for a while instead of falling back to "restart needed" without a word
         if (recent && run!.State == RestartStates.Failed) return new(host.Id, host.Name, RestartStage.Failed, kernel, Reason: Reason(run.Code), Offered: offered);
         if (offered) return new(host.Id, host.Name, RestartStage.Need, kernel, Offered: true);
         if (recent && (run!.State == RestartStates.Done || run.State == RestartStates.Partial && told?.Phase == RestartPhases.Done))
         {
-            var healed = told?.Fixed?.FirstOrDefault(f => f.Code == "address") ?? told?.Fixed?.FirstOrDefault();
-            return new(host.Id, host.Name, RestartStage.Done, kernel, Name: healed?.Name, Repaired: run.Code == "repaired", NotChecked: run.Code == NotChecked || told?.Code == NotChecked);
+            // one that only had to be started is no news; one that was stuck is, and after "Fix" the one it was pressed for
+            var repaired = run.Code == "repaired";
+            var healed = told?.Fixed?.FirstOrDefault(f => f.Code == "address") ?? (repaired ? told?.Fixed?.FirstOrDefault() : null);
+            return new(host.Id, host.Name, RestartStage.Done, kernel, Name: healed is null ? null : Short(healed.Name), Repaired: repaired, NotChecked: run.Code == NotChecked || told?.Code == NotChecked);
         }
         return null;
     }
 
-    private static string? First(IReadOnlyList<RestartItem>? items) => items is { Count: > 0 } ? items[0].Name : null;
+    private static string? First(IReadOnlyList<RestartItem>? items) => items is { Count: > 0 } ? Short(items[0].Name) : null;
+
+    /// <summary>A container's name as a person knows it: compose writes "caddy-caddy-1", the app is "caddy". The number at the end goes, and a service named like its project is said once.</summary>
+    public static string Short(string name)
+    {
+        var parts = name.Split('-');
+        if (parts.Length > 1 && parts[^1].Length is 1 or 2 && parts[^1].All(char.IsAsciiDigit)) parts = parts[..^1];
+        if (parts.Length > 1 && parts.Length % 2 == 0 && parts[..(parts.Length / 2)].SequenceEqual(parts[(parts.Length / 2)..])) parts = parts[..(parts.Length / 2)];
+        return string.Join('-', parts);
+    }
 }
