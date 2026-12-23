@@ -886,6 +886,7 @@ updatenotes.kind_security = Sicherheit
 updaterow.go = Aktualisieren
 updaterow.skip = Überspringen
 updaterow.skip_title = Diese Version überspringen
+updaterow.undo_short = Anzeigen
 updaterow.undo = Doch anzeigen
 updaterow.version = Version {to}
 updaterow.tag_security = Sicherheit
