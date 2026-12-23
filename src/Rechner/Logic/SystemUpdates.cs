@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Base.Data;
 using Npgsql;
+using Rechner.Hosts;
 
 namespace Rechner.Updates;
 
@@ -19,6 +20,13 @@ public static class SystemUpdates
         await tx.ExecAsync(
             "insert into system_updates (id, host_id, sub, started_by, started_at, packages, total, restart) values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8) on conflict (host_id) where state = 'running' do nothing",
             ct, run.Id, run.HostId, run.Sub, run.StartedBy, run.StartedAt.ToUniversalTime(), JsonSerializer.Serialize(run.Packages), run.Total, run.Restart) == 1;
+
+    /// <summary>Notes what the reading said about each package of a run (kind, size, source): only the packages of the run, at the version it installs.</summary>
+    public static async Task Describe(SqlTx tx, SystemRun run, IReadOnlyList<PackageUpdate> read, CancellationToken ct)
+    {
+        var noted = run.Packages.Select(p => read.FirstOrDefault(x => x.Name == p.Name && x.New == p.To) is { } x ? p with { Kind = x.Kind, SizeKb = x.SizeKb, Source = x.Source, Kernel = x.Kernel } : p).ToList();
+        await tx.ExecAsync("update system_updates set packages = $2::jsonb where id = $1", ct, run.Id, JsonSerializer.Serialize(noted));
+    }
 
     private const string DoneSql = $"select {Columns} from system_updates where host_id = any($1) and state = 'done' and total > 0 and ended_at is not null order by ended_at desc limit $2";
 

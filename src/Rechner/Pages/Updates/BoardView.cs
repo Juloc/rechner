@@ -40,7 +40,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
             {
                 Title = group.Machine ?? w["upd.apps"], Symbol = group.Machine is null ? "grid" : "monitor",
                 Subtitle = group.Machine is null ? w["upd.apps_sub"] : Subtitle(ref h, w, group, reboot.Contains(group.Machine) && (group.Off || group.Problem != HostProblem.None)),
-                Tag = group.Machine is null ? null : GroupTag(w, group.Off, group.Problem, reboot.Contains(group.Machine)),
+                Tag = group.Machine is null ? null : GroupTag(w, group.Off, group.Problem, reboot.Contains(group.Machine)) ?? SkippedTag(w, group),
             }.Write(ref h);
             h.Close(Tag.Div);
         }
@@ -55,6 +55,18 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
     private static void Open(ref Html h, string anchor)
     {
         h.Open(Tag.Div); h.Set(Attr.Id, anchor);
+    }
+
+    // why it cannot be asked, when the tag "no answer" does not say it already
+    private static bool Untold(HostProblem problem) => problem is not (HostProblem.None or HostProblem.Unreadable);
+
+    // nothing of this machine waits any more, but something is put aside: it says so instead of "up to date"
+    private Badge? SkippedTag(Words w, BoardGroup group)
+    {
+        if (group.Rows.Any(r => r.State != UpdateStates.Done) || board.Skipped is not { Count: > 0 } skipped) return null;
+        var apps = group.Rows.Any(r => r.Kind is UpdateStates.App or UpdateStates.Julos);
+        var n = skipped.Count(r => r.Kind is UpdateStates.App or UpdateStates.Julos ? apps : r.Machine == group.Machine);
+        return n > 0 ? Badge.OfText(w.With("upd.tag_skipped", ("n", N(n))), BadgeKind.No) : null;
     }
 
     // the one tag in the head of a machine: that it cannot be asked comes first, else that it needs a restart
@@ -75,13 +87,13 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         if (g.Docker) parts.Add(w["upd.docker"]);
         if (restart) parts.Add(w["upd.tag_restart"]);
         if (g.ListsOld) parts.Add(Old(ref h, w, g.ListsCheckedAt));
-        if (g.Problem != HostProblem.None) parts.Add(w["upd.m_" + ProblemView.Word(g.Problem)]);
+        if (Untold(g.Problem)) parts.Add(w["upd.m_" + ProblemView.Word(g.Problem)]);
         if (g.RefreshDenied) parts.Add(w.For(g.Os, "upd.refresh_denied"));
         return parts.Count > 0 ? string.Join(" \u00b7 ", parts) : null;
     }
 
     // "list is 9 days old"
-    private static string Old(ref Html h, Words w, DateTimeOffset? checkedAt)
+    public static string Old(ref Html h, Words w, DateTimeOffset? checkedAt)
     {
         if (checkedAt is not { } at) return w["upd.old_unknown"];
         var days = Math.Max(1, (int)(h.Context.Now - at).TotalDays);
@@ -172,10 +184,10 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         w.With((r.Name == "Windows" ? "upd.n_updates" : "upd.n_packages") + (r.Packages == 1 ? "_one" : ""), ("n", N(r.Packages)));
 
     // why a waiting row has no update key, in its second line
-    private static string Why(ref Html h, Words w, BoardRow r)
+    private static string Why(Words w, BoardRow r)
     {
         var code = r.Kind == BoardRow.System ? r.Why : null;
-        return code == "lists_old" ? w.With("upd.search_first", ("why", Old(ref h, w, r.ListsCheckedAt))) : w.Or("upd.why_not." + code, w["upd.why_not.other"]);
+        return code == "lists_old" ? w["upd.short_search_first"] : w.Or("upd.why_not." + code, w["upd.why_not.other"]);
     }
 
     private UpdateRow Row(ref Html h, Words w, BoardRow r, string at)
@@ -206,8 +218,8 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         string? why = null;
         if (canUpdate && !update && r.State == UpdateStates.Ready)
         {
-            (from, to, size) = (Why(ref h, w, r), null, null);
-            why = r is { Kind: BoardRow.System, Why: "lists_old" } ? w["upd.short_search_first"] : from;
+            (from, to, size) = (Why(w, r), null, null);
+            why = from;
         }
         return new UpdateRow(Name(w, r), DetailHref(r.Id))
         {
@@ -276,6 +288,4 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         }
     }
 
-    public static string OldLists(ref Html h, Words w, string system, DateTimeOffset? checkedAt) =>
-        checkedAt is { } at ? w.With(w.Key(system, "upd.lists_old"), ("time", Day(ref h, w, at))) : w.For(system, "upd.lists_unknown");
 }

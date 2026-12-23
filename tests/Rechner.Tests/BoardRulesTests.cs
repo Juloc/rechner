@@ -247,4 +247,20 @@ public sealed class BoardRulesTests
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "src", "Rechner", "Texts", "de.txt"))) dir = dir.Parent;
         return dir!.FullName;
     }
+
+    [Fact]
+    public void The_page_of_a_machine_shows_the_runs_own_packages_while_it_runs_and_after_it_worked_with_nothing_new_waiting()
+    {
+        var now = new DateTimeOffset(2026, 1, 9, 10, 0, 0, TimeSpan.Zero);
+        SystemRun Run(string state, DateTimeOffset? ended = null) => new(Guid.NewGuid(), "a", "", Guid.NewGuid(), now.AddMinutes(-5), ended, [new("openssl", "1", "2", true)], 1, 1, state, null, false);
+        HostUpdates Waiting(params PackageUpdate[] packages) => new("a", "a box", HostState.On, CopyKind.Btrfs, packages.Length, 0, false, packages);
+        var one = new PackageUpdate("tar", "1", "2", PackageKind.Normal, 2, "");
+        Assert.NotNull(BoardRules.ShownRun(Run("running"), Waiting(one), now));
+        Assert.NotNull(BoardRules.ShownRun(Run("done", now), Waiting(), now));
+        Assert.NotNull(BoardRules.ShownRun(Run("done", now), Waiting(one with { Kept = true }), now));
+        Assert.Null(BoardRules.ShownRun(Run("done", now), Waiting(one), now));
+        Assert.Null(BoardRules.ShownRun(Run("done", now.AddDays(-2)), Waiting(), now));
+        Assert.Null(BoardRules.ShownRun(Run("failed", now), Waiting(), now));
+        Assert.Equal((PackageKind.Security, 0), (new RunPackage("x", "1", "2", true).AsPackage().Kind, new RunPackage("x", "1", "2", true).AsPackage().SizeKb));
+    }
 }

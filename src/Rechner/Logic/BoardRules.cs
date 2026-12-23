@@ -135,6 +135,10 @@ public static class BoardRules
             Why: state == UpdateStates.Ready ? SystemRunRules.Why(h) : null, ListsCheckedAt: h.ListsCheckedAt);
     }
 
+    /// <summary>The install whose own packages the page of a machine shows: one that runs, or one that worked within a day with nothing new waiting (held back ones aside). A repair has none.</summary>
+    public static SystemRun? ShownRun(SystemRun? run, HostUpdates h, DateTimeOffset now) =>
+        run is { IsRepair: false } && (run.State == RunStates.Running || run.State == RunStates.Done && h.Packages.All(p => p.Kept) && (run.EndedAt is not { } ended || now - ended <= ShowRunFor)) ? run : null;
+
     /// <summary>An install as the five steps of a job, so the timeline and the list show it like every other update.</summary>
     public static UpdateJob JobOf(SystemRun run, DateTimeOffset now)
     {
@@ -278,7 +282,7 @@ public static class BoardRules
         if (row.Job is not { } job) return w["upd.running"];
         var p = ProgressOf(job);
         var title = StepTitle(w, p.Step);
-        return p.Total is { } total ? title + " \u00b7 " + w.With("steptimeline.part", ("done", p.Done!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("total", total.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("unit", Unit(w, p.Unit))).TrimEnd() : title;
+        return p.Total is { } total ? title + " \u00b7 " + w.With("steptimeline.part", ("done", p.Done!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("total", total.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("unit", Unit(w, p.Unit, row.Kind == BoardRow.System ? row.Name : null))).TrimEnd() : title;
     }
 
     // the unit of a step's count: the door's own word, or one of the app's

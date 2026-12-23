@@ -1,8 +1,19 @@
+using Rechner.Hosts;
+
 namespace Rechner.Updates;
 
 /// <summary>A package of an install as it was before the order: the version that was installed and the one it was to become.</summary>
 /// <param name="Security">It closed a security hole: the tag of the page stays when the install is done.</param>
-public sealed record RunPackage(string Name, string From, string To, bool Security = false);
+public sealed record RunPackage(string Name, string From, string To, bool Security = false)
+{
+    // what the page's table and size say about it, noted right after the order, so the page of the run stays as it was when the machine names the package no more
+    public PackageKind? Kind { get; init; }
+    public int SizeKb { get; init; }
+    public string? Source { get; init; }
+    public bool Kernel { get; init; }
+
+    public PackageUpdate AsPackage() => new(Name, From, To, Kind ?? (Security ? PackageKind.Security : PackageKind.Normal), SizeKb, Source ?? "", Kernel);
+}
 
 /// <summary>The words of the state of an install. <see cref="Unknown"/>: how it ended cannot be told (never taken for done).</summary>
 public static class RunStates

@@ -10,7 +10,7 @@ namespace Rechner.Updates;
 /// (search, kind), the steps while and after an install, and the button that leads to the question (<see cref="SystemInstallPage"/>).
 /// </summary>
 [Page("/updates/{id}", RechnerPermissions.Read)]
-public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpdate skip, UnskipUpdate unskip, TimeProvider time, TextCatalog texts) : Page
+public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpdate skip, UnskipUpdate unskip, SearchUpdates search, TimeProvider time, TextCatalog texts) : Page
 {
     private UpdateDetail _detail = null!;
     private Words _words;
@@ -34,6 +34,11 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var id = c.Route("id") ?? "";
+        if (form.Get("search") == "1")
+        {
+            var looked = await c.Run(search, default);
+            return looked.Ok ? PageResult.Redirect("/updates/" + id, "upd.searched") : UpdatesPage.Answer(looked.Error!);
+        }
         if (form.Get("skip") == "1")
         {
             var put = await c.Run(skip, new SkipInput(id, form.Get("mark") ?? ""));
@@ -88,12 +93,12 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         Actions(page, row, actions);
     }
 
-    // the steps follow the run with the head, in the same moment; the size the page was opened with travels along, so the download keeps its meter and its numbers when the packages are gone
+    // the steps follow the run with the head, in the same moment
     private static IComponent Flow(BoardRow row, TimeProvider time)
     {
         var card = FlowCard(row, time);
         return row.State == UpdateStates.Running
-            ? new LiveRegion(UpdatesTicker.Region, "/updates/flow?id=" + Uri.EscapeDataString(row.Id) + (row.SizeBytes is > 0 and var size ? "&size=" + size.ToString(CultureInfo.InvariantCulture) : ""), UpdatesTicker.Stream, card)
+            ? new LiveRegion(UpdatesTicker.Region, "/updates/flow?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, card)
             : card;
     }
 
@@ -167,7 +172,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         public void Write(ref Html h)
         {
             var w = new Words(h.Texts);
-            if (host.ListsOld) Notice.Warn(new Text(BoardView.OldLists(ref h, w, system, host.ListsCheckedAt))).Write(ref h);
+            if (host.ListsOld) Notice.Warn(new Text(w.With("upd.search_first", ("why", BoardView.Old(ref h, w, host.ListsCheckedAt))))).Write(ref h);
             else if (host.ListsCheckedAt is { } at) new Muted(new Text(w.With(w.Key(system, "upd.lists_checked"), ("time", BoardView.Day(ref h, w, at))))).Write(ref h);
             if (denied) new Muted(new Text(w.For(system, "upd.refresh_denied"))).Write(ref h);
         }
@@ -183,14 +188,14 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         if (filter != "all") query.Add("f=" + filter);
         if (_search.Length > 0) query.Add("q=" + Uri.EscapeDataString(_search));
         if (all) query.Add("all=1");
-        return "/updates/" + _id + (query.Count > 0 ? "?" + string.Join('&', query) : "");
+        return "/updates/" + _id + (query.Count > 0 ? "?" + string.Join('&', query) : "") + "#pakete";
     }
 
     private IComponent Bar(string system)
     {
         var c = _detail.Counts!;
         return new El(Tag.Div,
-            new Toolbar(_words.Key(system, "upd.search"), "/updates/" + _id) { SearchValue = _search, SearchPlaceholderKey = _words.Key(system, "upd.search_ph"), Keep = _filter == "all" ? [] : [("f", _filter)] },
+            new Toolbar(_words.Key(system, "upd.search"), "/updates/" + _id + "#pakete") { SearchValue = _search, SearchPlaceholderKey = _words.Key(system, "upd.search_ph"), Keep = _filter == "all" ? [] : [("f", _filter)] },
             new FilterChips("upd.filter",
                 new CountChip(With("all"), "upd.f_all", c.All, _filter == "all"), new CountChip(With("security"), "upd.f_security", c.Security, _filter == "security"),
                 new CountChip(With("kernel"), "upd.f_kernel", c.Kernel, _filter == "kernel"), new CountChip(With("normal"), "upd.f_normal", c.Normal, _filter == "normal"))).Class("table-bar-head");
@@ -199,9 +204,9 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
     private Column<PackageUpdate>[] Columns(string system) =>
     [
         new(_words.Key(system, "upd.col.package"), static (ref Html h, PackageUpdate p) => h.Text(p.Name)) { Width = ColumnWidth.Medium },
-        new("upd.col.kind", static (ref Html h, PackageUpdate p) => Tags.Kind(ref h, p.Kind)) { State = true },
+        new("upd.col.new", static (ref Html h, PackageUpdate p) => { h.Text("\u2192 "); h.Open(Tag.B); h.Text(p.New); h.Close(Tag.B); }) { OwnLine = true, Width = ColumnWidth.Medium, PhoneOrder = 1 },
+        new("upd.col.kind", static (ref Html h, PackageUpdate p) => Tags.Kind(ref h, p.Kind)) { PhoneOrder = 2 },
         new("upd.col.installed", static (ref Html h, PackageUpdate p) => h.Text(p.Installed)) { From = ColumnFrom.L, PhoneHide = true },
-        new("upd.col.new", static (ref Html h, PackageUpdate p) => { h.Text("\u2192 "); h.Open(Tag.B); h.Text(p.New); h.Close(Tag.B); }) { From = ColumnFrom.M, OwnLine = true, Width = ColumnWidth.Medium },
         new("upd.col.size", static (ref Html h, PackageUpdate p) => h.Text(p.SizeKb > 0 ? Fmt.Kb(ref h, p.SizeKb) : "\u2013")) { End = true, From = ColumnFrom.L, PhoneHide = true },
         new("upd.col.source", static (ref Html h, PackageUpdate p) => h.Text(p.Source.Length > 0 ? p.Source : "\u2013")) { From = ColumnFrom.Xl, PhoneHide = true },
     ];
@@ -216,27 +221,36 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);
         if (_detail.Problem != HostProblem.None) { page.Add(ProblemView.For(_detail.Problem, true)); return; }
         if (host.Broken && !running) page.Add(Notice.Warn(host.Unsettled ? "err.sys.checking" : "err.sys.broken"));
-        if (!running && SystemInstallPage.Blocked(_detail, row.Name, _words) is { } blocked) page.Add(blocked);
-        if (row is { Job.Outcome: RunStates.Done, Restart: true }) page.Add(new Muted("sys.old_libs"));
+        var past = row.Job is not null && (running || row.Job.Outcome == RunStates.Done);
+        if (!past && SystemInstallPage.Blocked(_detail, row.Name, _words) is { } blocked) page.Add(blocked);
+        // said from the start of a run that brings a restart, so nothing moves when it ends
+        if (past && row.Restart) page.Add(new Muted("sys.old_libs"));
         if (_detail.Blind) page.Add(new Muted("sys.blind"));
         if (row is { Job.Outcome: RunStates.Done or RunStates.Unknown } && host.AuditUnknown) page.Add(new Muted("sys.no_audit"));
         page.Add(new Lists(host, row.Name, _detail.RefreshDenied));
-        if (Contents(_words, host, row) is { } lines) page.Add(new Card("upd.contents", new News(lines)));
+        if (Contents(_words, _detail.Whole!, row) is { } lines) page.Add(new Card("upd.contents", new News(lines)));
         if (row.Job is not null || row.Startable) page.Add(Flow(row, time));
         page.Add(new Card("upd.safety", new SafetyNet(row)));
         var all = _all || _search.Length > 0 || host.Packages.Count <= FirstRows;
         var key = (string k) => _words.Key(row.Name, k);
-        page.Add(new Table<PackageUpdate>(all ? host.Packages : [.. host.Packages.Take(FirstRows)], Columns(row.Name), host.Broken ? "upd.sys_broken" : host.ListsOld ? key("upd.none_old") : "upd.none")
+        var table = new Table<PackageUpdate>(all ? host.Packages : [.. host.Packages.Take(FirstRows)], Columns(row.Name), host.Broken ? "upd.sys_broken" : host.ListsOld ? key("upd.none_old") : "upd.none")
         {
             LabelKey = "upd.system", Explorer = true, Head = Bar(row.Name),
             Foot = new Say(key("upd.shown"), ("n", (all ? host.Packages.Count : FirstRows).ToString(CultureInfo.InvariantCulture)), ("all", _detail.Counts!.All.ToString(CultureInfo.InvariantCulture))),
-        });
-        // the first rows, the rest behind one link
-        if (!all) page.Add(new LinkButton(With(_filter, true), "upd.pkg_all", ButtonKind.Quiet) { Words = [("n", host.Packages.Count.ToString(CultureInfo.InvariantCulture))] });
+        };
+        // the first rows, the rest behind one link; the whole part is what a filter or a search swaps in place (UpdatesPage.js), and where the page opens without script
+        var part = new El(Tag.Div, table).Set(Attr.Id, "pakete");
+        if (!all) part.Add(new LinkButton(With(_filter, true), "upd.pkg_all", ButtonKind.Quiet) { Words = [("n", host.Packages.Count.ToString(CultureInfo.InvariantCulture))] });
+        page.Add(part);
         if (!_canUpdate) return;
         var actions = new List<IComponent>();
         if (running) actions.Add(UpdatesPage.RunningKey("/updates/" + row.Id, row.Job is { } job ? BoardRules.ProgressOf(job).Percent : 0));
         if (row.Broken && !_detail.Wait) actions.Add(new LinkButton(SystemRepairPage.Address(row.Id), "sys.repair", ButtonKind.Primary) { IconName = "upload" });
+        if (host.ListsOld && !running)
+        {
+            page.Add(new Form("/updates/" + row.Id, new HiddenField("search", "1")) { Id = "upd-search", Layout = "" });
+            actions.Add(new Button("upd.search_now", ButtonKind.Primary) { FormId = "upd-search", IconName = "refresh" });
+        }
         if (BoardRules.CanTry(row))
         {
             var go = row.State is UpdateStates.Failed or UpdateStates.Unknown ? "upd.again" : "upd.button_one";
@@ -286,8 +300,7 @@ public sealed class UpdateFlowPart(ReadUpdate read, TimeProvider time) : Base.Ui
         var result = await c.Run(read, new UpdateDetailQuery(c.Query("id") ?? ""));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         if (result.Value.Row is not { } row) { c.Fail(Error.NotFound()); return; }
-        // the size of the page that asks, when the machine names none any more
-        _row = row.SizeBytes is null && long.TryParse(c.Query("size"), NumberStyles.None, CultureInfo.InvariantCulture, out var size) && size is > 0 and < 1_000_000_000_000 ? row with { SizeBytes = size } : row;
+        _row = row;
     }
 
     public override IComponent Define() => UpdateDetailPage.FlowCard(_row, time);

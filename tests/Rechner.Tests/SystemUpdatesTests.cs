@@ -321,6 +321,10 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         var after = StepTimelineView.FromJson((await Get(Detail + "/steps")).Body);
         Assert.Equal("done", after.Steps[3].State);
         Assert.Equal(("A restart is still needed. You restart the machine yourself.", "wait"), (after.Steps[3].Lines![1].Text, after.Steps[3].Lines![1].State));
+        // the machine names no package any more: the page of the run keeps its table, its contents and its size from the run's own notes
+        var later = await Page(Detail);
+        foreach (var words in new[] { "openssl", "What is in it", "3 of 3 packages", "id=\"pakete\"" }) Assert.Contains(words, later);
+        Assert.DoesNotContain("No updates are open", later);
     }
 
     [Fact]

@@ -10,7 +10,7 @@ namespace Rechner.Updates;
 /// that what runs on the machine is away for a moment. Only the post of this question's own form starts anything; it works without script.
 /// </summary>
 [Page("/updates/{id}/install", RechnerPermissions.Update)]
-public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start, TextCatalog texts) : Page
+public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start, NoteRunPackages note, TextCatalog texts) : Page
 {
     private UpdateDetail _detail = null!;
     private Words _words;
@@ -56,7 +56,12 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start, 
         if (form.Get("confirm") != "1") return PageResult.Redirect(Address(id));
         var shown = form.Get("shown").Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
         var one = await c.Run(start, new SystemStart(id["system:".Length..], shown, form.Get("restart") == "1", form.Get("containers") == "1"));
-        if (one.Ok) return PageResult.Redirect("/updates/" + id);
+        if (one.Ok)
+        {
+            // what the page read a moment ago: the table and size of the run stay when the packages are gone
+            if (_detail.Host is { } read) await c.Run(note, new RunNote(id["system:".Length..], read.Packages));
+            return PageResult.Redirect("/updates/" + id);
+        }
         // what waits is not what was shown: the question again, made of what waits now
         return one.Error!.Code == "sys.changed" ? PageResult.Redirect(Address(id) + "?changed=1") : UpdatesPage.Answer(one.Error!);
     }

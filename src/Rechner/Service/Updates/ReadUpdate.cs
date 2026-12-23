@@ -58,11 +58,19 @@ public sealed class ReadUpdate(IHostSource hosts, IUpdateSource updates, IHubPer
         var sight = processes is null ? ProgramSight.None : PackagePrograms.See(processes);
         var works = sight == ProgramSight.Running;
         if (works && host.Broken) host = host with { Unsettled = true };
-        var filtered = UpdateRules.Filtered([host], UpdateRules.FilterKey(q.Filter), (q.Search ?? "").Trim())[0];
         var shown = BoardRules.SystemRow(host with { Name = machine.Name }, run, time.GetUtcNow(), machine.Os);
+        // while the run is shown, and nothing new waits, its own packages are the page: table, size, contents stay as they were
+        var whole = host;
+        if (BoardRules.ShownRun(run, host, time.GetUtcNow()) is { } past)
+        {
+            whole = host with { Packages = [.. past.Packages.Select(p => p.AsPackage())], Security = past.Packages.Count(p => p.Security), Kernel = past.Packages.Any(p => p.Kernel || p.Kind == PackageKind.Kernel) };
+            var size = whole.Packages.Sum(p => (long)p.SizeKb) * 1024;
+            shown = shown with { SizeBytes = size > 0 ? size : null, Packages = past.Total, Security = past.Packages.Any(p => p.Security), Restart = past.Restart };
+        }
+        var filtered = UpdateRules.Filtered([whole], UpdateRules.FilterKey(q.Filter), (q.Search ?? "").Trim())[0];
         if (works) shown = shown with { Startable = false, Broken = false };
         var skipped = SkipRules.IsSkipped(shown, SkipRules.Merge(await Skips.Of(c.Sql, c.Caller.UserId, c.Ct), null));
-        return new UpdateDetail(shown, UpdateProblem.None, host.Problem, filtered, UpdateRules.Count([host]), refresher.Denied(id), host.Kernel || machine.NeedsReboot,
-            works || SystemRunRules.MayStillRun(run), sight == ProgramSight.Unknown, skipped, program);
+        return new UpdateDetail(shown, UpdateProblem.None, host.Problem, filtered, UpdateRules.Count([whole]), refresher.Denied(id), host.Kernel || machine.NeedsReboot,
+            works || SystemRunRules.MayStillRun(run), sight == ProgramSight.Unknown, skipped, program, whole);
     }
 }
