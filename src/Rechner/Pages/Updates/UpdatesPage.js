@@ -33,6 +33,7 @@ function restore() {
 
 document.addEventListener('submit', (event) => {
   if (event.target.method !== 'post') return;
+  event.target.querySelector('input[name=at]')?.remove();      // that is for the page without script: it would make the browser jump to the machine
   try { sessionStorage.setItem(PLACE, JSON.stringify({ path: location.pathname, y: scrollY, at: Date.now() })); } catch { /* no place kept */ }
 }, true);
 
