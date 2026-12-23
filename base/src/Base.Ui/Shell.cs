@@ -516,7 +516,7 @@ internal static class ShellFrame
         if (NavGroups.Any(info.Places))
             foreach (var p in info.Places)
                 if (p.Under is null && !p.MenuOnly && !p.IsArea && !p.Foot && Visible(scope, p) && NavGroups.IsHead(info.Places, p) && GroupPlaces(info, scope, p) is { Count: > 0 } g) (groups ??= []).Add((p, g));
-        var fit = Plan(h.Texts, info, acts, toolbar, headMenu, groups, titleKey, titleText, back, fixedKeys: 2);
+        var fit = Plan(h.Texts, info, acts, toolbar, headMenu, groups, titleKey, titleText, back, fixedKeys: 2, headSlot);
         SearchLink(ref h, fit.Search);
         FilterLinks(ref h, toolbar, fit.Filters);
         acts?.WriteButtons(ref h, PageMoreHead, "top-acts", round: true, fit: fit.Fit);
@@ -549,23 +549,26 @@ internal static class ShellFrame
     }
 
     /// <summary>What may leave a phone's bar and from which width on each stands in it: <paramref name="Fit"/> for the page's actions, a class per filter and one for the search. <paramref name="Menu"/>: the "⋮" stands whatever the width;
-    /// <paramref name="Leaves"/>: whether anything but the search can leave the bar (else the search stays and there is no "⋮" for it).</summary>
-    private readonly record struct BarPlan(BarFit Fit, string[] Filters, string Search, bool Menu, bool Leaves);
+    /// <paramref name="Leaves"/>: whether anything but the search can leave the bar (else the search stays and there is no "⋮" for it); <paramref name="Rest"/>: the class of a "⋮" that stands only for what left.</summary>
+    private readonly record struct BarPlan(BarFit Fit, string[] Filters, string Search, string Rest, bool Menu, bool Leaves);
 
-    private static BarPlan Plan(TextSet texts, ShellInfo info, PageActions? acts, Toolbar? toolbar, MenuItem[]? headMenu, List<(Place Head, List<Place> Places)>? groups, string? titleKey, string? titleText, string? back, int fixedKeys)
+    private static BarPlan Plan(TextSet texts, ShellInfo info, PageActions? acts, Toolbar? toolbar, MenuItem[]? headMenu, List<(Place Head, List<Place> Places)>? groups, string? titleKey, string? titleText, string? back, int fixedKeys, bool headSlot)
     {
         var name = titleKey is not null ? WebUtility.HtmlDecode(Encoding.UTF8.GetString(texts.Get(titleKey))) : titleText ?? (back is null ? "    " + info.AppName : "");      // no page name: the app stands there, its tile as wide as four letters
         var fit = new BarFit(fixedKeys, name, back is not null);
         var filterCount = toolbar?.Filters.Length ?? 0;
         var movable = acts?.Movable(filterCount) ?? filterCount;
         var menu = headMenu is not null || info.AiPath is not null || groups is not null || acts is { HasMenuOnly: true };
+        var alone = !menu && !headSlot && movable > 0;      // no "⋮" of its own: its room is kept only when something leaves
+        if (alone) fit.Alone = movable;
         acts?.Plan(fit, filterCount);
         // the filters keep their places after the main action and the head's key, before the further actions
         var before = movable - filterCount - (acts?.Extras ?? 0);
         var filters = new string[filterCount];
         for (var i = 0; i < filterCount; i++) filters[i] = fit.Key(before + i + 1);
         // with nothing else that could leave (and no "⋮" anyway) the search stays: there is no menu to take it
-        return new(fit, filters, movable > 0 || menu ? fit.Search(movable, menu) : "kw-256", menu, movable > 0);
+        var search = movable > 0 || menu ? fit.Search(movable, menu) : "kw-256";
+        return new(fit, filters, search, alone ? fit.Rest() : search, menu, movable > 0);
     }
 
     private const string HeadMoreId = "head-more";
@@ -581,7 +584,7 @@ internal static class ShellFrame
         if (headSlot) plan = plan with { Menu = true };       // a script fills lines of its own: the dots stand whatever the width
         if (!plan.Menu && !plan.Leaves) return;
         h.Open(Tag.Button); h.Class("btn"u8); h.Class("ghost"u8); h.Class("icon-only"u8); h.Class("head-more"u8);
-        if (!plan.Menu) { h.Class("rest-fit"u8); h.Class(plan.Search); }       // only for what left the bar: hidden from the width on where all of it stands there
+        if (!plan.Menu) { h.Class("rest-fit"u8); h.Class(plan.Rest); }       // only for what left the bar: hidden from the width on where all of it stands there
         h.Set(Attr.Type, "button");
         h.Set(Attr.PopoverTarget, HeadMoreId); h.Set(Attr.AriaHasPopup, "menu");
         h.AttrT(Attr.AriaLabel, "shell.head_more"); h.AttrT(Attr.Title, "shell.head_more");
@@ -653,7 +656,7 @@ internal static class ShellFrame
         if (titleKey is not null || titleText is not null) { h.Open(Tag.Div); h.Class("shell-title"u8); if (titleOnPhoneOnly) h.Class("bar-only"u8); h.Set(Attr.AriaHidden, "true"); if (titleKey is not null) h.T(titleKey); else h.Text(titleText!); h.Close(Tag.Div); }     // a page with no head (WithoutHead) gives no title: none is written, so it is not shown twice
         h.Open(Tag.Div); h.Class("top-slot"u8); if (!settings) slot?.Write(ref h); h.Close(Tag.Div);
         var gears = (info.Places.Any(p => p.Foot && !p.MenuOnly && !p.IsArea && Visible(scope, p)) ? 1 : 0) + (HasAdmin(info, scope) ? 1 : 0);
-        var fit = Plan(h.Texts, info, acts, toolbar, headMenu, null, titleKey, titleText, back, fixedKeys: 2 + gears);
+        var fit = Plan(h.Texts, info, acts, toolbar, headMenu, null, titleKey, titleText, back, fixedKeys: 2 + gears, headSlot);
         SearchLink(ref h, fit.Search);
         FilterLinks(ref h, toolbar, fit.Filters);
         acts?.WriteButtons(ref h, PageMoreHead, "top-acts", fit: fit.Fit);

@@ -27,10 +27,11 @@ internal static class UpdatePicture
 /// <summary>The two tags of an update, in <see cref="UpdateRow"/> and <see cref="UpdateHead"/>: security (warn tone, shield), restart (info tone, power).</summary>
 internal static class UpdateTags
 {
-    public static void Write(ref Html h, bool security, bool restart)
+    /// <summary><paramref name="titled"/>: the word is the tooltip too, for a list that draws the tags as symbols when it is narrow.</summary>
+    public static void Write(ref Html h, bool security, bool restart, bool titled = false)
     {
-        if (security) Badge.WarnTone(ref h, "updaterow.tag_security", Ic.Shield);
-        if (restart) new Badge("updaterow.tag_restart", BadgeKind.Info) { IconName = "power" }.Write(ref h);
+        if (security) Badge.Tagged(ref h, "warn", Ic.Shield, "updaterow.tag_security", titled);
+        if (restart) Badge.Tagged(ref h, "info", "power", "updaterow.tag_restart", titled);
     }
 }
 
@@ -67,6 +68,9 @@ public sealed class UpdateRow(string name, string detailHref) : IComponent
     /// <summary>Tags: this update closes a security hole; this update restarts what it updates.</summary>
     public bool Security { get; init; }
     public bool Restart { get; init; }
+
+    /// <summary>Failed and the old version runs again: the badge says "put back" with its symbol, and with an <see cref="ActionAddress"/> the row keeps the first key, now "Try again".</summary>
+    public bool PutBack { get; init; }
 
     /// <summary>The step that runs (0 to 4: backup, download, install, restart, check); for Failed the step that failed. The marks before it are done.</summary>
     public int Step { get; init; }
@@ -109,12 +113,14 @@ public sealed class UpdateRow(string name, string detailHref) : IComponent
     {
         h.Use("c/UpdateRow.css");
         h.Use("c/RowKeys.css");
-        if (Undo) h.Use("c/UpdateBadge.css");
+        h.Use("c/UpdateBadge.css");
         var running = State == UpdateRowState.Running;
         var live = running || State == UpdateRowState.Failed;
         h.Open(Tag.Li); h.Class("ur-row"u8); if (running) h.Class("is-run"u8); else if (State == UpdateRowState.Failed) h.Class("is-fail"u8); else if (State == UpdateRowState.Done) h.Class("is-ok"u8);
         if (Undo) h.Class("is-skip"u8);
-        if (live && Now is not null) h.Class("has-now"u8);
+        var putBack = State == UpdateRowState.Failed && PutBack;
+        var retry = putBack && !Undo && _action is not null;
+        if (retry) h.Class("is-retry"u8);
         if (Id is not null) h.Set(DataId, Id);
         h.Set(DataState, State.ToString().ToLowerInvariant());
         h.Open(Tag.Div); h.Class("row"u8);
@@ -150,7 +156,8 @@ public sealed class UpdateRow(string name, string detailHref) : IComponent
         h.Close(Tag.Div);
         // tags: for wide screens (the stylesheet hides them on a phone, but a skipped row keeps them as small icons)
         h.Open(Tag.Span); h.Class("ur-tags"u8);
-        UpdateTags.Write(ref h, Security, Restart);
+        if (retry) Badge.Tagged(ref h, "warn", "refund", "updatehistory.put_back", true);      // the first key stands where the state would
+        UpdateTags.Write(ref h, Security, Restart, true);
         h.Close(Tag.Span);
         // the end: two keys that always have their room (a row that runs or is done only hides them, so nothing moves), with the percent and the state standing in the room of the first
         h.Open(Tag.Span); h.Class("row-end"u8);
@@ -158,19 +165,20 @@ public sealed class UpdateRow(string name, string detailHref) : IComponent
         if (!Undo && _action is not null)
         {
             h.Open(Tag.Span); h.Class("ur-one"u8);
-            new PostButton(_action, "updaterow.go") { Kind = ButtonKind.Outline, IconName = "upload", Fields = ActionFields, PhoneRound = true }.Write(ref h);
+            new PostButton(_action, retry ? "updaterow.retry" : "updaterow.go") { Kind = ButtonKind.Outline, IconName = "upload", Fields = ActionFields, PhoneRound = true }.Write(ref h);
             h.Close(Tag.Span);
         }
         h.Open(Tag.Span); h.Class("ur-pct"u8); if (!running) h.Flag(Attr.Hidden); h.Text(PartWords.PercentText[Math.Clamp(Percent, 0, 100)]); h.Close(Tag.Span);
         h.Open(Tag.Span); h.Class("ur-state"u8);
-        if (State == UpdateRowState.Done) Badge.Ok("updaterow.state_done").Write(ref h);
-        else if (State == UpdateRowState.Failed) Badge.Gone("updaterow.state_failed").Write(ref h);
+        if (State == UpdateRowState.Done) Badge.Tagged(ref h, "ok", Ic.CheckCircle, "updaterow.state_done", true);
+        else if (putBack) { if (!retry) Badge.Tagged(ref h, "gone", "refund", "updatehistory.put_back", true); }
+        else if (State == UpdateRowState.Failed) Badge.Tagged(ref h, "gone", Ic.Alert, "updaterow.state_failed", true);
         h.Close(Tag.Span);
         h.Close(Tag.Span);
         if (_skip is not null)
         {
             h.Open(Tag.Span); h.Class(Undo ? "ur-undo" : "ur-skip");
-            new PostButton(_skip, Undo ? "updaterow.undo" : "updaterow.skip") { Kind = ButtonKind.Outline, IconName = Undo ? "refund" : Ic.SkipNext, Fields = SkipFields, PhoneRound = !Undo, TitleKey = Undo ? null : "updaterow.skip_title" }.Write(ref h);
+            new PostButton(_skip, Undo ? "updaterow.undo" : "updaterow.skip") { Kind = ButtonKind.Outline, IconName = Undo ? "refund" : Ic.SkipNext, Fields = SkipFields, PhoneRound = true, TitleKey = Undo ? null : "updaterow.skip_title" }.Write(ref h);
             h.Close(Tag.Span);
         }
         h.Close(Tag.Span);

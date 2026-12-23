@@ -16,11 +16,25 @@ internal sealed class BarFit(int fixedKeys, string name, bool back)
     /// <summary>The estimated width of the name at 17 px (the stylesheet cuts it with "…" when the estimate is short).</summary>
     private readonly int _name = name.Length == 0 ? 0 : name.Length * Letter10 / 10 + NamePadding;
 
-    /// <summary>The class of the key at place <paramref name="place"/> (1: the first to keep) of those that may leave the bar: it needs the fixed keys, the "⋮" and <paramref name="place"/> keys.</summary>
-    public string Key(int place) => Slots(fixedKeys + 1 + place);
+    /// <summary>
+    /// How many keys may leave the bar when no "⋮" stands for another reason (0 otherwise, the default). The last of them needs no room for a "⋮" when everything fits without one; a search key (only a page with a search has one,
+    /// which the server cannot know) keeps the rule with the "⋮".
+    /// </summary>
+    public int Alone { get; set; }
+
+    /// <summary>The class of the key at place <paramref name="place"/> (1: the first to keep) of those that may leave the bar: it needs the fixed keys, the "⋮" and <paramref name="place"/> keys; the last one of <see cref="Alone"/> only the keys.</summary>
+    public string Key(int place) => Class(Step(Width(fixedKeys + 1 + place)), place);
+
+    /// <summary>The class of the "⋮" that stands only for what left the bar (the search is the first to leave).</summary>
+    public string Rest() => Both(Step(Width(fixedKeys + Alone)), Step(Width(fixedKeys + Alone + 1)));
+
+    private string Class(int step, int place) => place == Alone ? Both(Math.Min(step, Step(Width(fixedKeys + Alone))), step) : "kw-" + step.ToString(CultureInfo.InvariantCulture);
+
+    // kw- is for a page without a search key, ks- for a page with one
+    private static string Both(int alone, int withSearch) => alone < withSearch ? $"kw-{alone.ToString(CultureInfo.InvariantCulture)} ks-{withSearch.ToString(CultureInfo.InvariantCulture)}" : "kw-" + withSearch.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>The class of the page's main action, the last to leave: it stays also when the name gets a little less than half, as long as the name has <c>NameLeast</c> px (at 375 px it always stands).</summary>
-    public string Main() => "kw-" + Step(MainWidth).ToString(CultureInfo.InvariantCulture);
+    public string Main() => Class(Step(MainWidth), 1);
 
     /// <summary>From which width on the main action stands in the bar.</summary>
     public int MainWidth => Math.Min(Width(fixedKeys + 2), Key44 * (fixedKeys + 2) + NameLeast + Edges + (back ? Key44 : 0));
