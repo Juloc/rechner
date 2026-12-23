@@ -55,11 +55,13 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start, 
         // a post that is not this question's own form starts nothing: it leads to the question
         if (form.Get("confirm") != "1") return PageResult.Redirect(Address(id));
         var shown = form.Get("shown").Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+        // what the machine says about its packages now, before the order: it is what the run's page shows of them later
+        var now = await c.Run(read, new UpdateDetailQuery(id));
         var one = await c.Run(start, new SystemStart(id["system:".Length..], shown, form.Get("restart") == "1", form.Get("containers") == "1"));
         if (one.Ok)
         {
             // what the page read a moment ago: the table and size of the run stay when the packages are gone
-            if (_detail.Host is { } read) await c.Run(note, new RunNote(id["system:".Length..], read.Packages));
+            if (now is { Ok: true, Value.Whole: { } whole }) await c.Run(note, new RunNote(id["system:".Length..], whole.Packages));
             return PageResult.Redirect("/updates/" + id);
         }
         // what waits is not what was shown: the question again, made of what waits now

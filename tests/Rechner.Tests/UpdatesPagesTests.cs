@@ -144,8 +144,10 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
     public async Task The_system_packages_of_a_machine_are_their_table()
     {
         var html = await Page("/updates/system:" + FakeJulos.Heim + "?q=ssl");
-        Assert.Contains("openssl", html);
-        Assert.DoesNotContain("linux-image-amd64", html);
+        var table = html[html.IndexOf("id=\"pakete\"", StringComparison.Ordinal)..];
+        Assert.Contains("openssl", table);
+        Assert.DoesNotContain("linux-image-amd64", table);
+        Assert.Contains("linux-image-amd64", html);      // "What is in it" speaks of the whole update, never of the hits
     }
 
     [Fact]
