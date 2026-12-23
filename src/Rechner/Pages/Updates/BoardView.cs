@@ -64,8 +64,8 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
         if (g.Docker) parts.Add(w["upd.docker"]);
         if (restart) parts.Add(w["upd.tag_restart"]);
         if (g.ListsOld) parts.Add(Old(ref h, w, g.ListsCheckedAt));
-        if (g.Off) parts.Add(w["upd.tag_off"]);
-        else if (g.Problem != HostProblem.None) parts.Add(w["upd.tag_silent"]);
+        if (g.Problem != HostProblem.None) parts.Add(w["upd.m_" + ProblemView.Word(g.Problem)]);
+        else if (g.Off) parts.Add(w["upd.tag_off"]);
         if (g.RefreshDenied) parts.Add(w.For(g.Os, "upd.refresh_denied"));
         return parts.Count > 0 ? string.Join(" \u00b7 ", parts) : null;
     }
@@ -252,7 +252,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate) : IComponent
             if (q.Skipped > 0) head.Add(Badge.OfText(w.With("upd.tag_skipped", ("n", N(q.Skipped))), BadgeKind.No));
             var lines = new List<IComponent> { new El(Tag.Div, [.. head]).Class("cluster") };
             var words = Subtitle(ref h, w, group with { Off = false, Problem = HostProblem.None }, false);
-            if (!q.Off && q.Problem != HostProblem.None) words = (words is null ? "" : words + " \u00b7 ") + w["upd.m_" + ProblemView.Word(q.Problem)];
+            if (q.Problem != HostProblem.None) words = (words is null ? "" : words + " \u00b7 ") + w["upd.m_" + ProblemView.Word(q.Problem)];
             if (words is not null) lines.Add(new Muted(new Text(words)));
             Open(ref h, Anchor(q.Name));
             new Card(null, [.. lines]).Write(ref h);

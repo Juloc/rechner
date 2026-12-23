@@ -497,7 +497,7 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         var token = await FormToken();
         Assert.Contains("href=\"" + Page_, await Page(Detail));
         var question = await Page(Page_);
-        foreach (var words in new[] { "docker-ce, openssl", "apt may fetch packages, or remove", "away for some minutes", "without a restart policy" }) Assert.Contains(words, question);
+        foreach (var words in new[] { "docker-ce, openssl", "apt may fetch packages, or remove", "away for some minutes", "without automatic start stays off" }) Assert.Contains(words, question);
         await Post(Page_, _token, token);
         Assert.Equal(0, Ordered(Repair));
         var viewer = await _kit.AddPersonAsync("Viewer", "viewer");
