@@ -18,7 +18,9 @@ public sealed class RunningVersionsTests
 
     [Fact]
     public void A_newer_one_says_the_version_that_runs() =>
-        Assert.Equal("0.4.0-dev.3", Assert.Single(Check(Item("app:remote", "0.3.0", "0.4.0"), ("remote", "ghcr.io/example/remote:0.4.0-dev.3"))).From);
+        Assert.Equal(("0.4.0-dev.3", false, true), Said(Assert.Single(Check(Item("app:remote", "0.3.0", "0.4.0"), ("remote", "ghcr.io/example/remote:0.4.0-dev.3")))));
+
+    static (string?, bool, bool) Said(UpdateItem i) => (i.From, i.Startable, i.ByHand);
 
     [Fact]
     public void An_image_with_a_fingerprint_an_other_project_or_two_versions_say_nothing()

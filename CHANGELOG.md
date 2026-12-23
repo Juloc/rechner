@@ -4,7 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
-- An app update is only offered when it is newer than the version that really runs on the machine: an app rolled out past the store could be offered an older one. When what runs cannot be read, no app update starts.
+- An app update is only offered when it is newer than the version that really runs on the machine: an app rolled out past the store could be offered an older one. Such an app has no key ("Not from the store"): the store would write its own recipe over the file on the machine. When what runs cannot be read, no app update starts.
 - The restart key was missing on a machine that has only the system service (no session agent): JulOS passes the question for its permission words to nobody there. The restart is offered now, and the agent itself refuses what its file does not allow.
 - The notice that apps and agents are missing leads to the store of JulOS, where the right is given. On a phone two long versions show the new one whole.
 - A machine that needs a restart has its own row in the updates list. It leads to one question, the machine is restarted through its agent, and the row follows it until it is back. Agents without this path and Proxmox machines get none.

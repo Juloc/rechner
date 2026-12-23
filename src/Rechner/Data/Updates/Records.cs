@@ -15,7 +15,11 @@ public static class UpdateStates
 /// <summary>One update that waits, as JulOS lists it: a store app, the agents of one machine, or JulOS itself.</summary>
 public sealed record UpdateItem(
     string Id, string Kind, string? MachineId, string Machine, string Name, string? From, string To, bool Security, bool Restart, long? SizeBytes, string State, bool Startable, Guid? JobId,
-    IReadOnlyList<string>? Notes = null, int? Seconds = null, DateOnly? NotesDate = null);
+    IReadOnlyList<string>? Notes = null, int? Seconds = null, DateOnly? NotesDate = null)
+{
+    /// <summary>What runs was not put in by the store (<see cref="RunningVersions"/>): the store would write its own recipe over the machine's file, so it is shown and not started.</summary>
+    public bool ByHand { get; init; }
+}
 
 /// <summary><c>Skipped</c>: skips the source holds itself (item id to version); only the made-up source has any.</summary>
 public sealed record UpdateListing(IReadOnlyList<UpdateItem> Items, DateTimeOffset? CheckedAt, UpdateProblem Problem = UpdateProblem.None, IReadOnlyDictionary<string, string>? Skipped = null)

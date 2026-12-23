@@ -48,7 +48,7 @@ public static class BoardRules
 
     public static BoardRow Row(UpdateItem i, UpdateJob? job = null) =>
         // the door's restart is the thing updated restarting; the tag stands only where the machine or JulOS itself restarts
-        new(i.Id, i.Kind, i.Name, i.Machine, i.From, i.To, i.SizeBytes, i.Security, i.Restart && i.Kind == UpdateStates.Julos, i.State, i.Startable, 0, job, Notes: i.Notes, Seconds: i.Seconds, Mark: i.To, NotesDate: i.NotesDate);
+        new(i.Id, i.Kind, i.Name, i.Machine, i.From, i.To, i.SizeBytes, i.Security, i.Restart && i.Kind == UpdateStates.Julos, i.State, i.Startable, 0, job, Notes: i.Notes, Seconds: i.Seconds, Mark: i.To, NotesDate: i.NotesDate, Why: i.ByHand ? RunningVersions.NotFromStore : null);
 
     // the family's pictures the base embeds for this app (Directory.Build.props, BaseAppIcon)
     private static readonly HashSet<string> Pictures =

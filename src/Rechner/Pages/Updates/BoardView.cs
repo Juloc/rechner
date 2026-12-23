@@ -252,7 +252,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
     // why a waiting row has no update key, in its second line
     private static string Why(Words w, BoardRow r)
     {
-        var code = r.Kind == BoardRow.System ? r.Why : null;
+        var code = r.Why;
         if (code == SystemRunRules.AllKept)
         {
             // an install that worked a moment ago says so first; what is left is mostly a new kernel

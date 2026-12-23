@@ -660,3 +660,4 @@ upd.restart_fix = Beheben
 upd.open_store = Store öffnen
 upd.restart_why_not_permitted = Nicht erlaubt
 err.upd.unchecked = Was gerade läuft, war nicht zu lesen. Versuche es gleich noch einmal.
+upd.why_not.by_hand = Nicht aus dem Store

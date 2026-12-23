@@ -17,6 +17,9 @@ public static partial class RunningVersions
     [GeneratedRegex(@"^v?(\d+(?:\.\d+){0,3})(?:-([0-9A-Za-z.-]+))?\z")]
     private static partial Regex Shape();
 
+    /// <summary>Why an app's row has no key (<c>upd.why_not.by_hand</c>).</summary>
+    public const string NotFromStore = "by_hand";
+
     /// <summary>The version the containers of an app run, or null when no image says it (or two say different ones).</summary>
     public static string? Of(string app, IEnumerable<HostContainer> containers)
     {
@@ -24,7 +27,7 @@ public static partial class RunningVersions
         return tags is [var one] ? one : null;
     }
 
-    /// <summary>The list as it may be shown and started: a waiting app update that is not newer than what runs is left out, and one that is says the version that really runs.</summary>
+    /// <summary>The list as it may be shown and started: a waiting app update that is not newer than what runs is left out; one that is says the version that really runs and has no key, because the store did not put it in.</summary>
     public static IReadOnlyList<UpdateItem> Check(IReadOnlyList<UpdateItem> items, IReadOnlyList<HostContainer> containers)
     {
         var kept = new List<UpdateItem>(items.Count);
@@ -34,7 +37,8 @@ public static partial class RunningVersions
             var runs = app is null ? null : Of(app, containers);
             if (runs is null) { kept.Add(item); continue; }
             if (Compare(item.To, runs) is not > 0) continue;
-            kept.Add(item with { From = runs });
+            // the store pins a fingerprint, so a tag means: rolled out past the store. A reinstall would write the store's recipe over that file and lose what only this machine has
+            kept.Add(item with { From = runs, Startable = false, ByHand = true });
         }
         return kept;
     }
