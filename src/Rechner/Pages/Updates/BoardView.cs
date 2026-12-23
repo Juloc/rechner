@@ -108,6 +108,8 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
         {
             Security = hero?.Security ?? 0, Restart = hero?.Restart ?? BoardRules.Restarts(board), PutBack = board.Rows.Count(r => r.State == UpdateStates.PutBack), Done = hero?.State == UpdateHeroState.Done,
             Checked = board.CheckedAt is { } at ? Looked(ref h, w, at) : null,
+            // while something runs and for an hour after, the row of the tags keeps its room: the first tag that appears moves nothing
+            KeepRoom = BoardRules.Lately(board, h.Context.Now),
         }.Write(ref h);
     }
 
@@ -226,7 +228,8 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
         {
             Id = r.Id, State = state, PutBack = putBack, From = from, To = to, SizeBytes = size, Symbol = Symbol(r.Kind), ImageHref = Picture(r.Id), Security = r.Security && state != UpdateRowState.Done, Restart = r.Restart,
             Step = progress.Step, StepPercent = progress.StepPercent, Percent = progress.Percent,
-            Now = state is UpdateRowState.Running or UpdateRowState.Failed ? BoardRules.Now(w, r) : null,
+            // a put back row's badge says "put back": its line is the reason alone
+            Now = putBack ? BoardRules.Code(w, r.Job?.Code) : state is UpdateRowState.Running or UpdateRowState.Failed ? BoardRules.Now(w, r) : null,
             // a narrow list has room for a word only: the reason and the counts stand on the detail page
             NowShort = why is not null ? why : state switch
             {

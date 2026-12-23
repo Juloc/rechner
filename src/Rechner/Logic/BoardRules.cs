@@ -231,6 +231,11 @@ public static class BoardRules
     /// <summary>The machines that need a restart of their own (the agent's word), as long as it is true.</summary>
     public static IReadOnlySet<string> Rebooting(IReadOnlyList<HostSummary> hosts) => hosts.Where(h => h.NeedsReboot).Select(h => h.Name).ToHashSet(StringComparer.Ordinal);
 
+    /// <summary>Whether something runs, or ran to its end within the last hour.</summary>
+    public static bool Lately(UpdateBoard board, DateTimeOffset now) =>
+        board.Rows.Any(r => r.State == UpdateStates.Running || EndedAt(r.Job) is { } ended && now - ended < TimeSpan.FromHours(1))
+        || board.History?.Any(p => now - p.At < TimeSpan.FromHours(1)) == true;
+
     /// <summary>How many restarts are there to do: the machines that need one, and the waiting updates that bring one on a machine that does not need one yet.</summary>
     public static int Restarts(UpdateBoard board)
     {

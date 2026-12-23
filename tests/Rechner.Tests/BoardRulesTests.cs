@@ -263,4 +263,18 @@ public sealed class BoardRulesTests
         Assert.Null(BoardRules.ShownRun(Run("failed", now), Waiting(), now));
         Assert.Equal((PackageKind.Security, 0), (new RunPackage("x", "1", "2", true).AsPackage().Kind, new RunPackage("x", "1", "2", true).AsPackage().SizeKb));
     }
+
+    [Fact]
+    public void The_facts_keep_their_room_while_something_runs_and_for_an_hour_after()
+    {
+        var now = new DateTimeOffset(2026, 1, 9, 10, 0, 0, TimeSpan.Zero);
+        UpdateBoard With(string state, DateTimeOffset? ended)
+        {
+            var job = new UpdateJob(Guid.NewGuid(), "x", [.. BoardRules.StepKeys.Select(k => new JobStep(k, "done", [], null, null, null, ended, ended))], null, null, 0);
+            return new(new([], null), UpdateProblem.None, null, [new BoardGroup("a", null, [BoardRules.Row(Item("app:x", "app", state), job)])], []);
+        }
+        Assert.True(BoardRules.Lately(With("running", null), now));
+        Assert.True(BoardRules.Lately(With("done", now.AddMinutes(-59)), now));
+        Assert.False(BoardRules.Lately(With("done", now.AddMinutes(-61)), now));
+    }
 }
