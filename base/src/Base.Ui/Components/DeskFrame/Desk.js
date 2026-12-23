@@ -6,7 +6,7 @@
 // policy allows (SEC-02). At most MAX windows (on a phone at most PHONE_MAX: the oldest leaves the recents like on Android). The switcher (Switch.js, decision 395) shows the windows as thumbnails and cards by classes of this element and
 // calls the few public methods below. An app in a window may ask for another window of its own origin or set its title (decision 501, D3) through ONE message listener that takes a message only from that window's own frame and exact origin
 // (DeskOpenFilter.js) and draws text only; a frame that moves in the document is loaded again, so no window is ever moved out of the work area.
-import { acceptOpen, placeAllowed } from './DeskOpenFilter.js';
+import { acceptOpen, allowOf, LOCKED_KEYS, placeAllowed, wantsKeys } from './DeskOpenFilter.js';
 import { FrameSessions } from './FrameSessions.js';
 import { frameName } from './PhoneBack.js';
 import { dragGesture } from './Drag.js';
@@ -231,6 +231,8 @@ class BDesk extends HTMLElement {
 
   #setState(win, state) {
     if (state !== 'min' && win.classList.contains('st-min')) this.#arrive(win);
+    if (state === 'min' && this.#state(win) !== 'min') win.dataset.was = this.#state(win);      // large or snapped: it comes back as it went
+    else if (state !== 'min') delete win.dataset.was;
     for (const s of STATES) win.classList.remove('st-' + s);
     if (state !== 'normal') win.classList.add('st-' + state);
     if (state !== 'min') this.#live(win);
@@ -264,6 +266,9 @@ class BDesk extends HTMLElement {
     if (this.#state(win) !== 'min') this.#live(win);
   }
 
+  // what the host lets the program of an app ask the browser for (data-asks, decision 966)
+  #asks() { try { return JSON.parse(this.dataset.asks ?? '{}') ?? {}; } catch { return {}; } }
+
   // a program the host lists is shown in its window: an iframe with the address of the window (the policy of this page frames exactly the listed origins)
   #live(win) {
     const body = win.querySelector('.d-wbody');
@@ -274,6 +279,7 @@ class BDesk extends HTMLElement {
     frame.name = frameName(matchMedia(PHONE).matches);      // the phone shell's frames say so (PhoneBack.js): the page in it leaves out its own bar of places
     frame.title = win.getAttribute('aria-label') ?? '';
     frame.setAttribute('sandbox', SANDBOX);
+    frame.allow = allowOf(this.#asks()[win.dataset.app]);
     frame.referrerPolicy = 'no-referrer';
     body.replaceChildren(frame);
     win.classList.add('live');
@@ -295,7 +301,7 @@ class BDesk extends HTMLElement {
 
   #focus(win, save = true) {
     this.#frontRemote = null;
-    if (this.#state(win) === 'min') this.#setState(win, 'normal');
+    if (this.#state(win) === 'min') this.#setState(win, win.dataset.was ?? 'normal');
     const others = this.#all.filter((w) => w !== win).sort((a, b) => (parseInt(a.style.zIndex, 10) || Z0) - (parseInt(b.style.zIndex, 10) || Z0));
     for (const w of others) if (w.classList.contains('focus') && w.querySelector(':scope > .d-wbar > .d-wtools[data-program]')) this.#tell(w, { t: 'base.desk.blur' });      // its menus under the title bar close
     others.forEach((w, i) => { w.classList.remove('focus'); w.style.zIndex = String(Math.min(Z0 + i, Z1 - 1)); });
@@ -1414,7 +1420,14 @@ class BDesk extends HTMLElement {
     else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   }
 
-  #fullscreenChange = () => { if (!document.fullscreenElement) { for (const w of this.#all) w.classList.remove('fs'); this.classList.remove('has-fs'); } };
+  // full screen came or went: the desk's own (a window over everything) or a program's in its frame. A program the desk names for it (data-asks "keys") gets Ctrl+W, Alt+Tab and the Windows key while it lasts; they go back at once after
+  #fullscreenChange = () => {
+    const full = document.fullscreenElement;
+    if (!full) { for (const w of this.#all) w.classList.remove('fs'); this.classList.remove('has-fs'); }
+    const win = full instanceof HTMLIFrameElement ? full.closest('.d-win') : full ? this.#all.find((w) => w.classList.contains('fs')) : null;
+    if (win && wantsKeys(this.#asks()[win.dataset.app])) navigator.keyboard?.lock?.(LOCKED_KEYS)?.catch?.(() => {});
+    else navigator.keyboard?.unlock?.();
+  };
 
   // "Show desktop" (the bar at the right end of the taskbar): every open window goes to the taskbar; the next press brings back those it took, in their order, when none was opened or brought back in between
   #shown = [];

@@ -167,6 +167,7 @@ number-boxes
 number-boxes-in-a-category-colour
 number-trio-with-a-tone
 only-wide-and-only-phone
+open-pages-as-tabs
 page-head
 page-head-with-two-actions
 page-inside-another-app-s-dialog
@@ -201,6 +202,7 @@ rows-with-meters--links-and-tags
 save-in-files-dialog
 search-results-and-sources
 secret-shown-once
+server-marks
 settings-group
 settings-group-in-error
 settings-groups-on-one-page
