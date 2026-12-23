@@ -33,7 +33,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
         var restarts = new Dictionary<string, RestartRow>(StringComparer.Ordinal);
         foreach (var r in board.Restarts ?? []) if (canUpdate || r.Stage != RestartStage.Need) restarts.TryAdd(r.Machine, r);
         var reboot = BoardRules.Rebooting(board.Machines.All);
-        if (board.Source != UpdateProblem.None) SourceNotice(board.Source).Write(ref h);
+        if (board.Source != UpdateProblem.None) SourceNotice(board.Source, board.Store).Write(ref h);
         var groups = Groups(restarts);
         foreach (var group in groups)
         {
@@ -221,8 +221,11 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
         new UpdateHistory(rows).Write(ref h);
     }
 
-    public static Notice SourceNotice(UpdateProblem problem) => problem == UpdateProblem.NoRight
-        ? Notice.Info(new Say("upd.noright"), new LinkButton("/settings/connections", "problem.action_connection", ButtonKind.Quiet) { IconName = "globe" })
+    private const int LongVersions = 16;
+
+    public static Notice SourceNotice(UpdateProblem problem, string? store = null) => problem == UpdateProblem.NoRight
+        ? Notice.Info(new Say("upd.noright"), store is null ? new LinkButton("/settings/connections", "problem.action_connection", ButtonKind.Quiet) { IconName = "globe" }
+            : new LinkButton(store, "upd.open_store", ButtonKind.Quiet) { IconName = "external", NewTab = true })
         : Notice.Warn("upd.away_text");
 
     /// <summary>The name a row shows: the system packages by their system ("Debian-System", "Windows"), the agent by the app's own words, everything else by its name.</summary>
@@ -301,6 +304,8 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
             {
                 UpdateRowState.Running => BoardRules.StepTitle(w, progress.Step),
                 UpdateRowState.Failed when !r.Broken => w[putBack ? "upd.short_put_back" : "upd.short_failed"],
+                // two long versions do not fit beside the keys: the new one whole instead of a cut one
+                UpdateRowState.Ready when from is not null && to is not null && from.Length + to.Length > LongVersions => "\u2192 " + to,
                 _ => null,
             },
             Note = state == UpdateRowState.Done ? w.With("upd.runs", ("to", r.To ?? "")) : null,

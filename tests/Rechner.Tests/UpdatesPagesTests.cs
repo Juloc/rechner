@@ -208,7 +208,10 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
     public async Task Without_the_right_the_packages_stay_and_one_notice_says_how_to_get_it()
     {
         _link.Scopes = [HubDoor.Hosts, HubDoor.Agent];
+        Assert.Contains("href=\"/settings/connections\"", await Page("/updates"));
+        _link.Site = "https://os.example.com";
         var html = await Page("/updates");
+        Assert.Contains("href=\"https://os.example.com/store\"", html);
         Assert.Contains("Apps and agents are still missing", html);
         Assert.Contains("System packages", html);
         Assert.DoesNotContain("Todo", html);

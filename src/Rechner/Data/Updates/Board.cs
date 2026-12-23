@@ -26,6 +26,9 @@ public sealed record PastUpdate(string Id, string Kind, string Name, string? Ver
 public sealed record UpdateBoard(Machines Machines, UpdateProblem Source, DateTimeOffset? CheckedAt, IReadOnlyList<BoardGroup> Groups, IReadOnlyList<QuietMachine> Quiet, IReadOnlyList<PastUpdate>? History = null, IReadOnlyList<BoardRow>? Skipped = null,
     IReadOnlyList<RestartRow>? Restarts = null, bool Restarting = false)
 {
+    /// <summary>The store of JulOS, where the owner gives this app the right that is missing; null when nothing is missing or the address is not known.</summary>
+    public string? Store { get; init; }
+
     /// <summary>The rows that count: the skipped ones are apart (<see cref="Skipped"/>).</summary>
     public IEnumerable<BoardRow> Rows => Groups.SelectMany(g => g.Rows);
 }

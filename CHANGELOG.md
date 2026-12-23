@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- The notice that apps and agents are missing leads to the store of JulOS, where the right is given. On a phone two long versions show the new one whole.
 - A machine that needs a restart has its own row in the updates list. It leads to one question, the machine is restarted through its agent, and the row follows it until it is back. Agents without this path and Proxmox machines get none.
 - Clear signs: updating is the round arrow, skipping a version the cross, looking for updates the magnifier, a waiting restart the power sign.
 - English addresses: `/performance`, `/processes` and `/services`; the German ones of before lead there. The made-up data of the development set is English too.

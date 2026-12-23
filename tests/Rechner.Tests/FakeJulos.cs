@@ -256,7 +256,8 @@ internal sealed class FakeLink(FakeJulos julos) : IHubLink
     public string Key { get; set; } = FakeJulos.Key;
     public string? BaseUrl { get; set; }
 
-    public ValueTask<HubDoor?> Open(CancellationToken ct = default) => new(Connected ? new HubDoor(BaseUrl ?? julos.Url, Key) : null);
+    public ValueTask<HubDoor?> Open(CancellationToken ct = default) => new(Connected ? new HubDoor(BaseUrl ?? julos.Url, Key) { Site = Site } : null);
+    public string? Site { get; set; }
 }
 
 /// <summary>The JulOS persons of the app's people: <see cref="Value"/> for everybody, or one <c>sub</c> per person in <see cref="ByUser"/> (null: signed in without JulOS).</summary>

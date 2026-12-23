@@ -8,6 +8,9 @@ namespace Rechner;
 /// </summary>
 public sealed record HubDoor(string Base, string Key)
 {
+    /// <summary>The address a person opens JulOS at (<see cref="Base"/> may be an inner one); null when it is not an https address.</summary>
+    public string? Site { get; init; }
+
     /// <summary>The rights this app asks of JulOS (<c>BaseAppOptions.HubScopes</c>, decision 416): the list of machines, requests to their agents, the updates of apps and agents.</summary>
     public const string Hosts = "hosts", Agent = "agent", Updates = "updates";
 }
@@ -31,7 +34,7 @@ public sealed class BaseHubLink(AppConnections connections, IHubKeySource keys, 
     {
         if (_last is { } last && time.GetUtcNow() - last.At < Keep) return last.Door;
         var (url, _, _) = await keys.GetAsync(ct);
-        HubDoor? door = url is null || await connections.GetAsync(url, ct) is not { } connection ? null : new HubDoor(connection.Base, connection.Key);
+        HubDoor? door = url is null || await connections.GetAsync(url, ct) is not { } connection ? null : new HubDoor(connection.Base, connection.Key) { Site = url.StartsWith("https://", StringComparison.Ordinal) ? url.TrimEnd('/') : null };
         _last = (time.GetUtcNow(), door);
         return door;
     }
