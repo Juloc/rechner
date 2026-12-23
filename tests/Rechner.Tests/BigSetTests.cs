@@ -24,7 +24,7 @@ public sealed class BigSetTests
             Assert.True(bytes <= budget * 1000, $"{url}: {bytes} bytes, budget {budget} kB");
             if (url != "/updates") continue;
             Assert.Equal(3, Regex.Matches(body, "name=\"unskip\"").Count);
-            foreach (var words in new[] { "120 Pakete", "Werkstatt-Rechner unter der Treppe", "Proxmox", "Laptop" }) Assert.Contains(words, body);
+            foreach (var words in new[] { "120 Pakete", "Workshop computer under the stairs", "Proxmox", "Laptop" }) Assert.Contains(words, body);
         }
     }
 }

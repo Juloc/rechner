@@ -4,6 +4,8 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Clear signs: updating is the round arrow, skipping a version the cross, looking for updates the magnifier, a restart the power sign everywhere.
+- English addresses: `/performance`, `/processes` and `/services`; the German ones of before lead there. The made-up data of the development set is English too.
 - After an install that left only a new kernel behind the list says so, and it no longer counts as an open update. An install ends at the time the machine says, also when Rechner could read it only later.
 - A host of other machines (Proxmox) says so before its packages are installed: a restart afterwards takes all of them away.
 - Rights given in JulOS after the install ("Grant" on the tile) count at once: what the key may do is JulOS's answer to each call, no longer this app's record of the connect.

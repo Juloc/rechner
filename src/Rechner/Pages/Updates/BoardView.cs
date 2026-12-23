@@ -274,7 +274,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
             });
         }
         Open(ref h, "gs");
-        new UpdateList(rows) { Title = w["upd.skipped"], Subtitle = w["upd.skipped_sub"], Symbol = "skip-next" }.Write(ref h);
+        new UpdateList(rows) { Title = w["upd.skipped"], Subtitle = w["upd.skipped_sub"], Symbol = "x" }.Write(ref h);
         h.Close(Tag.Div);
     }
 

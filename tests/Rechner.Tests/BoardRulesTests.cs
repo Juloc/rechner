@@ -179,7 +179,7 @@ public sealed class BoardRulesTests
             var step = BoardRules.JobOf(run, at).Steps[2];
             Assert.Equal((done, 2L), (step.Done!.Value, step.Total!.Value));
         }
-        var row = BoardRules.SystemRow(new HostUpdates("heim", "Heimserver", HostState.On, CopyKind.Unknown, 0, 0, false, [], ListsCheckedAt: at), Run(RunStates.Done, 2), at);
+        var row = BoardRules.SystemRow(new HostUpdates("heim", "Home server", HostState.On, CopyKind.Unknown, 0, 0, false, [], ListsCheckedAt: at), Run(RunStates.Done, 2), at);
         Assert.Equal((UpdateStates.Done, true, 2), (row.State, row.Security, row.Packages));
     }
 

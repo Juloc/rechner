@@ -87,8 +87,8 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
             // a page that shows the update as skipped says so, so the start is not refused as a stale one
             page.Add(new Form("/updates/" + row.Id, [.. _detail.Skipped ? [new HiddenField("skipped", "1")] : Array.Empty<IComponent>()]) { Id = "upd-go", Layout = "" });
             actions.Add(row.State == UpdateStates.Ready
-                ? new Button("upd.button_one", ButtonKind.Primary) { FormId = "upd-go", IconName = "upload", Words = [("name", BoardView.DisplayName(_words, row.Kind, row.Name))] }
-                : new Button("upd.again", ButtonKind.Primary) { FormId = "upd-go", IconName = "upload" });
+                ? new Button("upd.button_one", ButtonKind.Primary) { FormId = "upd-go", IconName = "refresh", Words = [("name", BoardView.DisplayName(_words, row.Kind, row.Name))] }
+                : new Button("upd.again", ButtonKind.Primary) { FormId = "upd-go", IconName = "refresh" });
         }
         Actions(page, row, actions);
     }
@@ -115,7 +115,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         else if (SkipRules.CanSkip(row))
         {
             page.Add(new Form("/updates/" + row.Id, new HiddenField("skip", "1"), new HiddenField("mark", row.Mark)) { Id = "upd-skip", Layout = "" });
-            actions.Add(new Button("upd.skip", ButtonKind.Quiet) { FormId = "upd-skip", IconName = "skip-next" });
+            actions.Add(new Button("upd.skip", ButtonKind.Quiet) { FormId = "upd-skip", IconName = "x" });
         }
         if (actions.Count > 0) page.Add(new ActionBar(null, null, [.. actions]) { Pill = true });
     }
@@ -252,16 +252,16 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         if (!_canUpdate) return;
         var actions = new List<IComponent>();
         if (running) actions.Add(UpdatesPage.RunningKey("/updates/" + row.Id, row.Job is { } job ? BoardRules.ProgressOf(job).Percent : 0));
-        if (row.Broken && !_detail.Wait) actions.Add(new LinkButton(SystemRepairPage.Address(row.Id), "sys.repair", ButtonKind.Primary) { IconName = "upload" });
+        if (row.Broken && !_detail.Wait) actions.Add(new LinkButton(SystemRepairPage.Address(row.Id), "sys.repair", ButtonKind.Primary) { IconName = "refresh" });
         if (host.ListsOld && !running)
         {
             page.Add(new Form("/updates/" + row.Id, new HiddenField("search", "1")) { Id = "upd-search", Layout = "" });
-            actions.Add(new Button("upd.search_now", ButtonKind.Primary) { FormId = "upd-search", IconName = "refresh" });
+            actions.Add(new Button("upd.search_now", ButtonKind.Primary) { FormId = "upd-search", IconName = "search" });
         }
         if (BoardRules.CanTry(row))
         {
             var go = row.State is UpdateStates.Failed or UpdateStates.Unknown ? "upd.again" : "upd.button_one";
-            actions.Add(new LinkButton(SystemInstallPage.Address(row.Id), go, ButtonKind.Primary) { IconName = "upload", Words = [("name", BoardView.DisplayName(_words, row.Kind, row.Name))] });
+            actions.Add(new LinkButton(SystemInstallPage.Address(row.Id), go, ButtonKind.Primary) { IconName = "refresh", Words = [("name", BoardView.DisplayName(_words, row.Kind, row.Name))] });
         }
         Actions(page, row, actions);
     }

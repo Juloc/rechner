@@ -8,7 +8,7 @@ namespace Rechner.Hosts;
 /// The processes of one machine as the agreed explorer: search and filter chips with their counts, the switch between the flat list (by load, the default) and the tree, a dense table with a fixed column of icons for priority, force and end, a click that opens
 /// the side panel, a right click that opens the row's menu. Read only in V1: every action leads to the page that says it comes with V1.1. The page works without script (PAGE-01): sorting, filter, search, tree and the panel (<c>?panel=</c>) are addresses.
 /// </summary>
-[Page("/prozesse", RechnerPermissions.Read)]
+[Page("/processes", RechnerPermissions.Read)]
 public sealed class ProcessesPage(ReadProcesses read) : Page
 {
     private ProcessList _list = null!;
@@ -40,7 +40,7 @@ public sealed class ProcessesPage(ReadProcesses read) : Page
         if (search && _search.Length > 0) parts.Add("q=" + Uri.EscapeDataString(_search));
         if (view && _tree) parts.Add("view=tree");
         if (sort && !_tree && _sort.Base is not null && !_sort.IsDefault(ProcessRules.DefaultSort, true)) parts.Add("sort=" + _sort.Key + "&dir=" + (_sort.Descending ? "desc" : "asc"));
-        return "/prozesse?" + string.Join('&', parts);
+        return "/processes?" + string.Join('&', parts);
     }
 
     private string With(string filter) => Address(filter: false) + (filter == "all" ? "" : "&f=" + filter);
@@ -52,7 +52,7 @@ public sealed class ProcessesPage(ReadProcesses read) : Page
         if (_tree) keep.Add(("view", "tree"));
         var counts = _list.Counts;
         return new El(Tag.Div,
-            new Toolbar("proc.search", "/prozesse") { SearchValue = _search, SearchPlaceholderKey = "proc.search_ph", Keep = keep },
+            new Toolbar("proc.search", "/processes") { SearchValue = _search, SearchPlaceholderKey = "proc.search_ph", Keep = keep },
             new FilterChips("proc.filter",
                 new CountChip(With("all"), "proc.f_all", counts.All, _filter == "all"),
                 new CountChip(With("mine"), "proc.f_mine", counts.Mine, _filter == "mine"),
@@ -77,7 +77,7 @@ public sealed class ProcessesPage(ReadProcesses read) : Page
         var ramTotalMb = Math.Max(1, host.MemTotalGb * 1024);
         return
         [
-            new("proc.col.name", (ref Html h, ProcessInfo p) => h.Text(p.Name)) { SortKey = "name", Width = ColumnWidth.Medium, Link = (ref Html h, ProcessInfo p) => h.Set(Attr.Href, "/prozesse?host=" + hostId + "&panel=" + panel(p)) },
+            new("proc.col.name", (ref Html h, ProcessInfo p) => h.Text(p.Name)) { SortKey = "name", Width = ColumnWidth.Medium, Link = (ref Html h, ProcessInfo p) => h.Set(Attr.Href, "/processes?host=" + hostId + "&panel=" + panel(p)) },
             new("proc.col.state", static (ref Html h, ProcessInfo p) => Tags.Process(ref h, p.State)) { SortKey = "state", State = true },
             new("proc.col.origin", static (ref Html h, ProcessInfo p) => Origin(ref h, p)) { SortKey = "origin", From = ColumnFrom.M, Width = ColumnWidth.Medium },
             new("proc.col.pid", static (ref Html h, ProcessInfo p) => h.Number(p.Pid)) { SortKey = "pid", End = true, From = ColumnFrom.M, PhoneHide = true },
@@ -95,7 +95,7 @@ public sealed class ProcessesPage(ReadProcesses read) : Page
     public override void Define(PageBody page)
     {
         page.Title("proc.title").Sub("proc.sub");
-        if (_list.Machines.All.Count > 0) page.Add(new MachineBar(_list.Machines, "/prozesse"));
+        if (_list.Machines.All.Count > 0) page.Add(new MachineBar(_list.Machines, "/processes"));
         if (_list.Machines.Failed) { page.Add(ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null)); return; }
         var host = _list.Machines.Selected!;
         var index = HostIndex(host);
@@ -116,9 +116,9 @@ public sealed class ProcessesPage(ReadProcesses read) : Page
             LabelKey = "proc.title", Explorer = true, Key = "procs", Head = Bar(), Empty = empty, Children = children,
             Sort = _tree ? null : _sort,
             Selection = host.Online ? sel : null,
-            Panel = new TablePanel<ProcessInfo>("/prozesse/", "/panel", p => ProcessRef.Of(index, p.Pid)) { IsOpen = p => open is not null && p.Pid == open.Pid },
+            Panel = new TablePanel<ProcessInfo>("/processes/", "/panel", p => ProcessRef.Of(index, p.Pid)) { IsOpen = p => open is not null && p.Pid == open.Pid },
             RowMenu = new TableMenu<ProcessInfo>(p => ProcessRef.Of(index, p.Pid),
-                MenuItem.Link("act.details", "/prozesse?host=" + host.Id + "&panel=" + TableMenu<ProcessInfo>.IdMark, "info"),
+                MenuItem.Link("act.details", "/processes?host=" + host.Id + "&panel=" + TableMenu<ProcessInfo>.IdMark, "info"),
                 MenuItem.Link("act.priority_menu", "/soon/priority", "sliders"),
                 MenuItem.Link("act.copy_command", "/soon/copy", "copy"),
                 MenuItem.Separator(),

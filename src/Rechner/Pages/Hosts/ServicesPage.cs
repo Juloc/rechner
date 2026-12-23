@@ -4,7 +4,7 @@ using Base.Ui;
 namespace Rechner.Hosts;
 
 /// <summary>The services of one machine (decision 9 of the owner): name, state, whether it starts with the machine, how long it has run, memory and its description; fixed icons for start/stop, restart and logs (they come with V1.1), chips for running, failed and off.</summary>
-[Page("/dienste", RechnerPermissions.Read)]
+[Page("/services", RechnerPermissions.Read)]
 public sealed class ServicesPage(ReadServices read) : Page
 {
     private ServiceList _list = null!;
@@ -20,7 +20,7 @@ public sealed class ServicesPage(ReadServices read) : Page
         _list = result.Value;
     }
 
-    private string With(string filter) => "/dienste?host=" + _list.Machines.Selected!.Id + (filter == "all" ? "" : "&f=" + filter) + (_search.Length > 0 ? "&q=" + Uri.EscapeDataString(_search) : "");
+    private string With(string filter) => "/services?host=" + _list.Machines.Selected!.Id + (filter == "all" ? "" : "&f=" + filter) + (_search.Length > 0 ? "&q=" + Uri.EscapeDataString(_search) : "");
 
     private IComponent Bar()
     {
@@ -28,7 +28,7 @@ public sealed class ServicesPage(ReadServices read) : Page
         if (_filter != "all") keep.Add(("f", _filter));
         var c = _list.Counts;
         return new El(Tag.Div,
-            new Toolbar("svc.search", "/dienste") { SearchValue = _search, SearchPlaceholderKey = "svc.search_ph", Keep = keep },
+            new Toolbar("svc.search", "/services") { SearchValue = _search, SearchPlaceholderKey = "svc.search_ph", Keep = keep },
             new FilterChips("svc.filter",
                 new CountChip(With("all"), "svc.f_all", c.All, _filter == "all"), new CountChip(With("running"), "svc.f_running", c.Running, _filter == "running"),
                 new CountChip(With("failed"), "svc.f_failed", c.Failed, _filter == "failed"), new CountChip(With("off"), "svc.f_off", c.Off, _filter == "off"))).Class("table-bar-head");
@@ -47,7 +47,7 @@ public sealed class ServicesPage(ReadServices read) : Page
     public override void Define(PageBody page)
     {
         page.Title("svc.title").Sub("svc.sub");
-        if (_list.Machines.All.Count > 0) page.Add(new MachineBar(_list.Machines, "/dienste"));
+        if (_list.Machines.All.Count > 0) page.Add(new MachineBar(_list.Machines, "/services"));
         if (_list.Machines.Failed) { page.Add(ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null)); return; }
         var host = _list.Machines.Selected!;
         IComponent empty = host.Online ? new EmptyState(Ic.Search, "svc.none", "svc.none_text") : new EmptyState("power", "host.is_off", "host.is_off_text");

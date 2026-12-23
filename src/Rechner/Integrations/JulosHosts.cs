@@ -553,18 +553,18 @@ internal sealed class JulosReader : IDisposable
             {
                 string subject;
                 lock (_state) subject = _procs.TryGetValue(h.Id, out var p) ? p.Reading.Rows.OrderByDescending(x => x.Cpu).FirstOrDefault()?.Name ?? "" : "";
-                must.Add(new("cpuhigh", true, "flame", h.Name, subject, (int)Math.Round(h.Cpu), 90, "/prozesse?host=" + h.Id, "attn.see_processes"));
+                must.Add(new("cpuhigh", true, "flame", h.Name, subject, (int)Math.Round(h.Cpu), 90, "/processes?host=" + h.Id, "attn.see_processes"));
             }
             foreach (var d in m.Sys!.Disks.Where(d => d.Percent >= 90))
-                must.Add(new("diskfull", true, "disk", h.Name, d.Mount, (int)Math.Round(d.Percent), 0, "/leistung?host=" + h.Id, "attn.see_disks"));
-            if (h.MemPercent >= 90) risky.Add(new("memhigh", false, "memory", h.Name, "", (int)Math.Round(h.MemPercent), 0, "/leistung?host=" + h.Id + "&tile=mem", "attn.see_performance"));
+                must.Add(new("diskfull", true, "disk", h.Name, d.Mount, (int)Math.Round(d.Percent), 0, "/performance?host=" + h.Id, "attn.see_disks"));
+            if (h.MemPercent >= 90) risky.Add(new("memhigh", false, "memory", h.Name, "", (int)Math.Round(h.MemPercent), 0, "/performance?host=" + h.Id + "&tile=mem", "attn.see_performance"));
         }
         var security = hosts.Sum(h => h.UpdatesSecurity);
         if (security > 0) must.Add(new("security", false, "shield", "", "", security, 0, "/updates", "attn.see_updates"));
         foreach (var m in snap.Machines.Where(m => m.Summary.NeedsReboot))
-            must.Add(new(m.Sys?.NewKernel is { Length: > 0 } ? "reboot" : "rebootneeded", false, "refresh", m.Door.Name, m.Sys?.NewKernel ?? "", 0, 0, "/updates", "attn.restart"));
+            must.Add(new(m.Sys?.NewKernel is { Length: > 0 } ? "reboot" : "rebootneeded", false, "power", m.Door.Name, m.Sys?.NewKernel ?? "", 0, 0, "/updates", "attn.restart"));
         foreach (var m in snap.Machines.Where(m => m.Problem != HostProblem.None))
-            risky.Add(new("down", false, "power", m.Door.Name, ProblemView.Word(m.Problem), 0, 0, "/leistung?host=" + m.Door.Id, "attn.see"));
+            risky.Add(new("down", false, "power", m.Door.Name, ProblemView.Word(m.Problem), 0, 0, "/performance?host=" + m.Door.Id, "attn.see"));
         return new(hosts, must, risky, -1);
     }
 }

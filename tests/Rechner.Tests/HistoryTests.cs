@@ -206,7 +206,7 @@ public sealed class HistoryTests
     {
         await using var kit = await AppKit.StartAsync(background: false);
         var admin = await kit.AddPersonAsync("Test Admin", "admin");
-        var short1 = await (await kit.Client.SendAsync(kit.Get("/leistung?host=heim&range=24h", admin.Token))).Content.ReadAsStringAsync();
+        var short1 = await (await kit.Client.SendAsync(kit.Get("/performance?host=heim&range=24h", admin.Token))).Content.ReadAsStringAsync();
         Assert.Contains("rk-later", short1);
         Assert.DoesNotContain("<figure", short1);
 
@@ -214,7 +214,7 @@ public sealed class HistoryTests
         await kit.WriteSamplesAsync(Enumerable.Range(1, 90).Select(i => Row("heim", SampleMath.FloorTo(now.AddMinutes(-i), 1), 20 + i % 30)).ToList());
         foreach (var range in new[] { "1h", "24h", "7d" })
         {
-            var html = await (await kit.Client.SendAsync(kit.Get($"/leistung?host=heim&range={range}", admin.Token))).Content.ReadAsStringAsync();
+            var html = await (await kit.Client.SendAsync(kit.Get($"/performance?host=heim&range={range}", admin.Token))).Content.ReadAsStringAsync();
             Assert.Contains("<figure", html);
             Assert.DoesNotContain("rk-later", html);
         }

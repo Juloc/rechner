@@ -453,7 +453,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
         var read = await Chosen(true).Hosts(FakeJulos.Sub);
         Assert.Equal(HostProblem.None, read.Problem);
         Assert.Equal(4, read.Rows.Count);
-        Assert.Equal("Heimserver", read.Rows[0].Name);
+        Assert.Equal("Home server", read.Rows[0].Name);
     }
 
     [Fact]

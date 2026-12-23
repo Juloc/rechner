@@ -9,7 +9,7 @@ namespace Rechner.Hosts;
 /// 24 hours and 7 days: Live is the last minute from the machine, the others are drawn on the server from the table <c>samples</c> (the sampler keeps it), so the page works without script (PAGE-01).
 /// A range that has too few rows yet says so in one sentence (UI-RULES D6).
 /// </summary>
-[Page("/leistung", RechnerPermissions.Read)]
+[Page("/performance", RechnerPermissions.Read)]
 public sealed class PerformancePage(ReadPerformance read) : Page
 {
     private static readonly string[] Ranges = ["live", "1h", "24h", "7d"];
@@ -33,7 +33,7 @@ public sealed class PerformancePage(ReadPerformance read) : Page
         _zone = c.Request.HttpContext.RequestServices.GetService(typeof(Zones)) is Zones zones ? zones.For(c.Caller) : TimeZoneInfo.Utc;
     }
 
-    private string Address(string tile, string range) => "/leistung?host=" + _view.Data!.Host.Id + "&tile=" + tile + (range == "live" ? "" : "&range=" + range);
+    private string Address(string tile, string range) => "/performance?host=" + _view.Data!.Host.Id + "&tile=" + tile + (range == "live" ? "" : "&range=" + range);
 
     private IComponent Big(PerfTile tile)
     {
@@ -85,20 +85,20 @@ public sealed class PerformancePage(ReadPerformance read) : Page
         var host = _view.Data!.Host.Id;
         IComponent list = top.Count == 0 ? new El(Tag.P, new T("perf.no_consumers")).Class("muted")
             : new El(Tag.Ul, top.Select(p => (IComponent)new El(Tag.Li,
-                new El(Tag.A, new Text(p.Name)).Set(Attr.Href, "/prozesse?host=" + host + "&f=all&q=" + Uri.EscapeDataString(p.Name)),
+                new El(Tag.A, new Text(p.Name)).Set(Attr.Href, "/processes?host=" + host + "&f=all&q=" + Uri.EscapeDataString(p.Name)),
                 new Meter(Math.Min(p.Cpu, 100), 100) { Bare = true, LabelText = p.Name, MinPercent = 0 },
                 new El(Tag.B, new Markup((ref Html h) => h.Text(Fmt.Percent1(ref h, p.Cpu)))))).ToArray()).Class("ov-top");
-        return new Card("perf.top", list, new El(Tag.P, new LinkButton("/prozesse?host=" + host, "perf.all_processes", ButtonKind.Quiet) { IconName = "list" }));
+        return new Card("perf.top", list, new El(Tag.P, new LinkButton("/processes?host=" + host, "perf.all_processes", ButtonKind.Quiet) { IconName = "list" }));
     }
 
     public override void Define(PageBody page)
     {
         page.Title("perf.title").Sub("perf.sub");
-        if (_view.Machines.All.Count > 0) page.Add(new MachineBar(_view.Machines, "/leistung"));
+        if (_view.Machines.All.Count > 0) page.Add(new MachineBar(_view.Machines, "/performance"));
         if (_view.Machines.Failed || _view.Data is null) { page.Add(ProblemView.For(_view.Machines.Problem is HostProblem.None ? HostProblem.Unreadable : _view.Machines.Problem, _view.Machines.Selected is not null)); return; }
         var data = _view.Data;
         if (!data.Host.Online) { page.Add(new Card(null, new EmptyState("power", "host.is_off", "host.is_off_text"))); return; }
-        page.Add(new PerfTiles(data, _tile, "/leistung"));
+        page.Add(new PerfTiles(data, _tile, "/performance"));
         page.Add(Big(data.Tiles.First(t => t.Id == _tile)));
         page.Add(new El(Tag.Div, new Card("perf.cores", data.Cores.Count > 0 ? new CoreGrid(data.Cores) : new EmptyState("download", "problem.tooold", "problem.tooold_cores")), Consumers()).Class("rk-two"));
     }

@@ -24,20 +24,20 @@ public sealed class FakeUpdates(TimeProvider time, FakeSet? set = null) : IUpdat
         new(id, UpdateStates.App, null, "JulOS", name, from, to, security, true, size, UpdateStates.Ready, true, null, notes, 120);
 
     private static UpdateItem Agent(string host, string machine) =>
-        new("agent:" + host, UpdateStates.Agent, host, machine, "JulOS agent", "0.14.2", "0.15.0", false, true, 48_000, UpdateStates.Ready, true, null, ["neu: Fortschritt Schritt für Schritt | Du siehst live, was der Agent gerade tut."], 30);
+        new("agent:" + host, UpdateStates.Agent, host, machine, "JulOS agent", "0.14.2", "0.15.0", false, true, 48_000, UpdateStates.Ready, true, null, ["new: Progress step by step | You see live what the agent is doing."], 30);
 
     // the notes of the agreed design, in the shape a door hands them on (NoteRules)
     private static readonly UpdateItem[] All =
     [
         new("julos", UpdateStates.Julos, null, "JulOS", "JulOS", "1.0.1", "1.0.2", false, false, 84 * MB, UpdateStates.Ready, true, null,
-            ["neu: Updates-Knopf neben der Uhr | Zahl und Fortschritt siehst du immer, ohne etwas zu öffnen.", "besser: Anmeldung schneller | Die Startseite steht sofort da.", "fix: 3 Fehler behoben | Fenster merken sich ihre Größe wieder."], 120),
-        App("app:docker", "Docker-App", "1.6.0", "1.6.1", 61 * MB, false, "neu: Größe jeder Sicherung | Bei den Volumes steht, wie viel Platz die Sicherung braucht.", "fix: 2 Fehler behoben | Lange Namen brechen nicht mehr um."),
-        App("app:finance", "Finanzen", "2.2.0", "2.3.0", 72 * MB, false, "neu: Belege direkt an der Buchung | Foto oder PDF anhängen, es bleibt an der Buchung.", "neu: Budgets je Monat | Mit Hinweis, bevor es eng wird.",
-            "besser: Diagramme im neuen Look | Ruhiger, mit Werten direkt an den Säulen."),
-        App(PutBackId, "Jularr", "1.8.0", "1.9.0", 95 * MB, true, "sicher: Anmeldung abgesichert | Schließt eine Lücke, bitte bald einspielen.", "neu: Favoriten je Medium | Filme, Serien und Bücher haben eigene Listen."),
-        App(SkippedId, "Fotos", "1.3.0", SkippedVersion, 44 * MB, false),
-        Agent(FakeHosts.Heim, "Heimserver"),
-        Agent(FakeHosts.Werk, "Büro-PC"),
+            ["new: Updates button beside the clock | You always see the count and the progress without opening anything.", "better: Faster sign-in | The start page is there at once.", "fix: 3 bugs fixed | Windows remember their size again."], 120),
+        App("app:docker", "Docker app", "1.6.0", "1.6.1", 61 * MB, false, "new: Size of every backup | The volumes say how much room the backup needs.", "fix: 2 bugs fixed | Long names no longer wrap."),
+        App("app:finance", "Finance", "2.2.0", "2.3.0", 72 * MB, false, "new: Receipts right at the booking | Attach a photo or a PDF, it stays with the booking.", "new: Budgets by month | With a hint before it gets tight.",
+            "better: Charts in the new look | Calmer, with values right at the bars."),
+        App(PutBackId, "Jularr", "1.8.0", "1.9.0", 95 * MB, true, "security: Sign-in secured | Closes a hole, please install it soon.", "new: Favourites by medium | Films, series and books have lists of their own."),
+        App(SkippedId, "Photos", "1.3.0", SkippedVersion, 44 * MB, false),
+        Agent(FakeHosts.Heim, "Home server"),
+        Agent(FakeHosts.Werk, "Office PC"),
     ];
 
     // how many days ago the notes of an update are dated
@@ -45,7 +45,7 @@ public sealed class FakeUpdates(TimeProvider time, FakeSet? set = null) : IUpdat
 
     private UpdateItem Dated(UpdateItem item) => NoteAge.TryGetValue(item.Id, out var days) ? item with { NotesDate = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime).AddDays(-days) } : item;
 
-    // "Fotos 1.4.0" (in the big set two more) is put aside until the person shows it again
+    // "Photos 1.4.0" (in the big set two more) is put aside until the person shows it again
     private readonly HashSet<(string Person, string Id)> _shown = [];
 
     private Dictionary<string, string> Held(string person)
@@ -66,7 +66,7 @@ public sealed class FakeUpdates(TimeProvider time, FakeSet? set = null) : IUpdat
 
     private static readonly Before[] Past =
     [
-        Old("app:calendar", "Kalender", "1.4.0", UpdateStates.Done, 2, 12),
+        Old("app:calendar", "Calendar", "1.4.0", UpdateStates.Done, 2, 12),
         Old("app:mail", "Mail", "1.2.1", UpdateStates.PutBack, 3, 5),
         Old("app:nas", "NAS", "0.9.0", UpdateStates.Done, 4, 0),
     ];

@@ -30,7 +30,7 @@ public sealed class OverviewPage(ReadOverview read) : Page
         var reboot = hosts.Where(x => x.NeedsReboot).ToList();
         var on = hosts.Count(x => x.Online);
         return new StatTiles("overview.tiles",
-            new("tile.online", new Text(N(on)), new Say("tile.online_sub", ("n", N(hosts.Count))), "", "/leistung"),
+            new("tile.online", new Text(N(on)), new Say("tile.online_sub", ("n", N(hosts.Count))), "", "/performance"),
             new("tile.look", new Text(N(look.Count)), new Say("tile.look_sub", ("hosts", string.Join(", ", look.Select(i => i.Host).Distinct()))), look.Count > 0 ? "d" : ""),
             new("tile.updates", new Text(N(open)), new Say("tile.updates_sub", ("n", N(security))), open > 0 ? "w" : "", "/updates"),
             new("tile.reboot", new Text(N(reboot.Count)), reboot.Count > 0 ? new Say("tile.reboot_sub", ("host", reboot[0].Name)) : new T("tile.reboot_none"), reboot.Count > 0 ? "w" : "", "/updates"),
@@ -49,7 +49,7 @@ public sealed class OverviewPage(ReadOverview read) : Page
 
     private Column<HostSummary>[] Columns() =>
     [
-        new("host.col.name", static (ref Html h, HostSummary x) => h.Text(x.Name)) { Link = static (ref Html h, HostSummary x) => h.Set(Attr.Href, "/leistung?host=" + x.Id), Width = ColumnWidth.Narrow },
+        new("host.col.name", static (ref Html h, HostSummary x) => h.Text(x.Name)) { Link = static (ref Html h, HostSummary x) => h.Set(Attr.Href, "/performance?host=" + x.Id), Width = ColumnWidth.Narrow },
         new("host.col.state", static (ref Html h, HostSummary x) => { if (x.Problem == HostProblem.NoAgent) Badge.Write(ref h, "problem.noagent_short", "no", "plug", true); else Tags.Host(ref h, x.State); }) { State = true },
         new("host.col.system", static (ref Html h, HostSummary x) => h.Text(x.Os)) { From = ColumnFrom.Xl, PhoneHide = true },
         new("host.col.cpu_spark", static (ref Html h, HostSummary x) => { if (x.Online) new Spark(x.CpuSeries) { LabelKey = "perf.last_minute", Min = 0, Tone = x.Cpu >= 90 ? "warn" : "" }.Write(ref h); else h.Text("–"); }) { From = ColumnFrom.L, PhoneHide = true, Width = ColumnWidth.Narrow },
@@ -77,9 +77,9 @@ public sealed class OverviewPage(ReadOverview read) : Page
             Actions = static (ref Html h, HostSummary x) =>
             {
                 if (!x.Online) { RowAction.Gap(ref h); RowAction.Gap(ref h); RowAction.Gap(ref h); RowAction.Gap(ref h); return; }
-                RowAction.Link(ref h, "/leistung?host=", x.Id, "", "nav.performance", "activity");
-                RowAction.Link(ref h, "/prozesse?host=", x.Id, "", "nav.processes", "list");
-                RowAction.Link(ref h, "/soon/", "restart", "", "mb.restart", "refresh");
+                RowAction.Link(ref h, "/performance?host=", x.Id, "", "nav.performance", "activity");
+                RowAction.Link(ref h, "/processes?host=", x.Id, "", "nav.processes", "list");
+                RowAction.Link(ref h, "/soon/", "restart", "", "mb.restart", "power");
                 RowAction.Link(ref h, "/soon/", "shutdown", "", "mb.shutdown", "power");
             },
         });

@@ -81,10 +81,10 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
         double Used(string id, double total) => Math.Round(total * SampleAt(id, Minute)!.Mem / 100, 1);
         return
         [
-            new(Heim, "Heimserver", HostState.On, "Debian 13", "6.12.5", 8, 32, Used(Heim, 32), 480, 268, 41, Cpu(Heim), Installed(Heim) ? 0 : 14, Installed(Heim) ? 0 : 2, Rebooting(Heim), Last(Heim, s => s.Cpu), Last(Heim, s => s.Mem), Docker: true),
-            new(Werk, "Werkstatt", HostState.On, "Debian 12", "6.1.115", 4, 4, Used(Werk, 4), 240, 94, 12, Cpu(Werk), Installed(Werk) ? 0 : 2, Installed(Werk) ? 0 : 1, false, Last(Werk, s => s.Cpu), Last(Werk, s => s.Mem)),
+            new(Heim, "Home server", HostState.On, "Debian 13", "6.12.5", 8, 32, Used(Heim, 32), 480, 268, 41, Cpu(Heim), Installed(Heim) ? 0 : 14, Installed(Heim) ? 0 : 2, Rebooting(Heim), Last(Heim, s => s.Cpu), Last(Heim, s => s.Mem), Docker: true),
+            new(Werk, "Workshop", HostState.On, "Debian 12", "6.1.115", 4, 4, Used(Werk, 4), 240, 94, 12, Cpu(Werk), Installed(Werk) ? 0 : 2, Installed(Werk) ? 0 : 1, false, Last(Werk, s => s.Cpu), Last(Werk, s => s.Mem)),
             new(Pve, "Proxmox", HostState.Warn, "Proxmox VE", "6.8.12", 16, 64, Used(Pve, 64), 2000, 1260, 88, Cpu(Pve), 0, 0, false, Last(Pve, s => s.Cpu), Last(Pve, s => s.Mem)),
-            new(Win, "Windows-PC", HostState.Down, "Windows 11", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, false, [], []),
+            new(Win, "Windows PC", HostState.Down, "Windows 11", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, false, [], []),
         ];
     }
 
@@ -98,7 +98,7 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
         return new(HostReading<HostSummary>.Of(
         [
             all.First(h => h.Id == Heim),
-            office with { Name = "Büro-PC", Os = "Windows 11" },
+            office with { Name = "Office PC", Os = "Windows 11" },
             laptop with { Name = "Laptop", State = HostState.On },
         ]));
     }
@@ -310,8 +310,8 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
         var read = time.GetUtcNow().AddHours(-3);
         IReadOnlyList<HostUpdates> list =
         [
-            new(Heim, "Heimserver", HostState.On, CopyKind.Btrfs, heim.Count, heim.Count(p => p.Kind == PackageKind.Security), true, heim, ListsCheckedAt: read),
-            new(Werk, "Büro-PC", HostState.On, CopyKind.ListOnly, office.Count, 1, false, office, ListsCheckedAt: time.GetUtcNow().AddHours(-1)),
+            new(Heim, "Home server", HostState.On, CopyKind.Btrfs, heim.Count, heim.Count(p => p.Kind == PackageKind.Security), true, heim, ListsCheckedAt: read),
+            new(Werk, "Office PC", HostState.On, CopyKind.ListOnly, office.Count, 1, false, office, ListsCheckedAt: time.GetUtcNow().AddHours(-1)),
             new(Pve, "Proxmox", HostState.Warn, CopyKind.Zfs, 0, 0, false, [], ListsCheckedAt: time.GetUtcNow().AddDays(-4), ListsOld: true),
             new(Win, "Laptop", HostState.On, CopyKind.Unknown, 0, 0, false, [], ListsCheckedAt: read),
         ];
@@ -326,17 +326,17 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
         var hosts = (await Hosts(person)).Rows;
         List<AttentionItem> must =
         [
-            new("cpu", true, "flame", "Proxmox", "kvm 104", 40, 90, "/prozesse?host=" + Pve, "attn.see_processes"),
-            new("disk", true, "disk", "Heimserver", "/backup", 93, 6, "/leistung?host=" + Heim + "&tile=disk1", "attn.see_disks"),
+            new("cpu", true, "flame", "Proxmox", "kvm 104", 40, 90, "/processes?host=" + Pve, "attn.see_processes"),
+            new("disk", true, "disk", "Home server", "/backup", 93, 6, "/performance?host=" + Heim + "&tile=disk1", "attn.see_disks"),
             new("security", false, "shield", "", "", hosts.Sum(h => h.UpdatesSecurity), 0, "/updates", "attn.see_updates"),
         ];
-        if (Rebooting(Heim)) must.Add(new("reboot", false, "refresh", "Heimserver", "6.12.6", 0, 0, "/updates", "attn.restart"));
+        if (Rebooting(Heim)) must.Add(new("reboot", false, "power", "Home server", "6.12.6", 0, 0, "/updates", "attn.restart"));
         List<AttentionItem> risky =
         [
-            new("hang", false, "clock", "Heimserver", "backup-job", 3, 0, "/prozesse?host=" + Heim, "attn.see"),
-            new("failed", false, "x-circle", "Heimserver", "rsyslog", 0, 0, "/dienste?host=" + Heim, "attn.see_services"),
-            new("off", false, "power", "Windows-PC", "", 2, 0, "/leistung?host=" + Win, "attn.see"),
-            new("memory", false, "memory", "Werkstatt", "", 6, 0, "/leistung?host=" + Werk + "&tile=mem", "attn.see_performance"),
+            new("hang", false, "clock", "Home server", "backup-job", 3, 0, "/processes?host=" + Heim, "attn.see"),
+            new("failed", false, "x-circle", "Home server", "rsyslog", 0, 0, "/services?host=" + Heim, "attn.see_services"),
+            new("off", false, "power", "Windows PC", "", 2, 0, "/performance?host=" + Win, "attn.see"),
+            new("memory", false, "memory", "Workshop", "", 6, 0, "/performance?host=" + Werk + "&tile=mem", "attn.see_performance"),
         ];
         return new(hosts, must, risky, 3);
     }

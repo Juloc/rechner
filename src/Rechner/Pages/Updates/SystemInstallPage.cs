@@ -99,7 +99,7 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start, 
         if (_detail.Blind) question.Add(new Muted(_words.Key(row.Name, "sys.blind")));
         var containers = SystemRunRules.TouchesContainers(goes);
         if (containers) question.Add(new Muted("sys.q_containers"));
-        page.Title(_words.Key(row.Name, "sys.confirm_title")).AddDialog(new ConfirmDialog(_words.Key(row.Name, "sys.confirm_title"), [.. question], "sys.confirm_go", Address(_id), "/updates/" + _id, danger: false, icon: "upload", problem: Form.Problem ?? (_changed ? StartSystemUpdate.Refused("changed") : null))
+        page.Title(_words.Key(row.Name, "sys.confirm_title")).AddDialog(new ConfirmDialog(_words.Key(row.Name, "sys.confirm_title"), [.. question], "sys.confirm_go", Address(_id), "/updates/" + _id, danger: false, icon: "refresh", problem: Form.Problem ?? (_changed ? StartSystemUpdate.Refused("changed") : null))
         {
             // what the question showed travels with the answer
             Fields =
@@ -161,7 +161,7 @@ public sealed class SystemRepairPage(ReadUpdate read, RepairSystemPackages repai
         question.Add(new Muted("sys.r_apt"));
         if (_detail.Blind) question.Add(new Muted("sys.blind"));
         if (SystemRunRules.TouchesContainers(names.Select(n => new PackageUpdate(n, "", "", PackageKind.Normal, 0, "")))) question.Add(new Muted("sys.q_containers"));
-        page.Title("sys.r_title").AddDialog(new ConfirmDialog("sys.r_title", [.. question], "sys.repair", Address(_id), "/updates/" + _id, danger: false, icon: "upload", problem: Form.Problem)
+        page.Title("sys.r_title").AddDialog(new ConfirmDialog("sys.r_title", [.. question], "sys.repair", Address(_id), "/updates/" + _id, danger: false, icon: "refresh", problem: Form.Problem)
         {
             Fields = [new HiddenField("confirm", "1")],
         });

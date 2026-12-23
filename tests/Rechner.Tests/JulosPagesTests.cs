@@ -9,7 +9,7 @@ namespace Rechner.Tests;
 /// </summary>
 public sealed class JulosPagesTests : IAsyncLifetime
 {
-    static readonly string[] Pages = ["/", "/leistung", "/prozesse", "/dienste", "/updates"];
+    static readonly string[] Pages = ["/", "/performance", "/processes", "/services", "/updates"];
 
     FakeJulos _julos = null!;
     FakeLink _link = null!;
@@ -48,6 +48,17 @@ public sealed class JulosPagesTests : IAsyncLifetime
 
     // ---- the data of JulOS on the pages -----------------------------------------------------------------------------------------------------
 
+    [Theory]
+    [InlineData("/leistung?host=abc", "/performance?host=abc")]
+    [InlineData("/prozesse", "/processes")]
+    [InlineData("/dienste", "/services")]
+    public async Task An_address_of_before_leads_to_its_page(string old, string page)
+    {
+        var response = await _kit.Client.SendAsync(_kit.Get(old, _token));
+        Assert.Equal(HttpStatusCode.MovedPermanently, response.StatusCode);
+        Assert.Equal(page, response.Headers.Location!.OriginalString);
+    }
+
     [Fact]
     public async Task The_machines_of_JulOS_are_on_every_page()
     {
@@ -55,27 +66,27 @@ public sealed class JulosPagesTests : IAsyncLifetime
         {
             var html = await Page(url);
             Assert.Contains("Server", html);
-            Assert.DoesNotContain("Heimserver", html);                       // not the made-up ones
+            Assert.DoesNotContain("Home server", html);                       // not the made-up ones
         }
-        Assert.Contains("Debian GNU/Linux 13", await Page("/prozesse"));
-        var processes = await Page("/prozesse?host=" + FakeJulos.Heim);
+        Assert.Contains("Debian GNU/Linux 13", await Page("/processes"));
+        var processes = await Page("/processes?host=" + FakeJulos.Heim);
         Assert.Contains("backup-job", processes);
         Assert.Contains("dotnet", processes);
-        Assert.Contains("rsyslog", await Page("/dienste?host=" + FakeJulos.Heim));
+        Assert.Contains("rsyslog", await Page("/services?host=" + FakeJulos.Heim));
         var updates = await Page("/updates/system:" + FakeJulos.Heim);
         Assert.Contains("openssl", updates);
         Assert.Contains("linux-image-amd64", updates);
-        var perf = await Page("/leistung?host=" + FakeJulos.Heim);
+        var perf = await Page("/performance?host=" + FakeJulos.Heim);
         Assert.Contains("/backup", perf);
     }
 
     [Fact]
     public async Task The_command_line_stands_in_the_panel_of_the_signed_in_person_and_nowhere_in_a_log()
     {
-        var list = await Page("/prozesse?host=" + FakeJulos.Heim);
+        var list = await Page("/processes?host=" + FakeJulos.Heim);
         Assert.DoesNotContain("hunter2", list);                               // the list shows no command line
         // the panel of curl: the address of its row, which the page itself gives
-        var href = System.Text.RegularExpressions.Regex.Match(list, "href=\"(/prozesse\\?host=" + FakeJulos.Heim + "&amp;panel=[0-9a-f-]+)\"[^>]*>curl").Groups[1].Value.Replace("&amp;", "&");
+        var href = System.Text.RegularExpressions.Regex.Match(list, "href=\"(/processes\\?host=" + FakeJulos.Heim + "&amp;panel=[0-9a-f-]+)\"[^>]*>curl").Groups[1].Value.Replace("&amp;", "&");
         Assert.NotEmpty(href);
         Assert.Contains("curl -u ada:hunter2", await Page(href));
         // without a session nothing is shown
@@ -150,12 +161,12 @@ public sealed class JulosPagesTests : IAsyncLifetime
             Assert.DoesNotContain("Second box", await As(_token, url));
             Assert.DoesNotContain("Spare", await As(secondToken, url));
         }
-        Assert.Contains("Second box", await As(secondToken, "/prozesse"));
+        Assert.Contains("Second box", await As(secondToken, "/processes"));
         // the first person's machine by its id, asked by the second: their own machine is shown, never the other
-        var guessed = await As(secondToken, "/prozesse?host=" + FakeJulos.Heim);
+        var guessed = await As(secondToken, "/processes?host=" + FakeJulos.Heim);
         Assert.DoesNotContain("backup-job", guessed.Replace("Second box", ""), StringComparison.Ordinal);
         Assert.DoesNotContain(_julos.Requests, r => r.Person == "person-sub-0002" && r.Path.Contains(FakeJulos.Heim));
-        Assert.DoesNotContain("Server", await As(secondToken, "/leistung?host=" + FakeJulos.Heim + "&range=24h"));
+        Assert.DoesNotContain("Server", await As(secondToken, "/performance?host=" + FakeJulos.Heim + "&range=24h"));
     }
 
     [Fact]
@@ -170,7 +181,7 @@ public sealed class JulosPagesTests : IAsyncLifetime
     [Fact]
     public async Task A_machine_without_an_agent_says_so_where_it_has_no_content()
     {
-        foreach (var url in new[] { "/leistung", "/prozesse", "/dienste" })
+        foreach (var url in new[] { "/performance", "/processes", "/services" })
         {
             var html = await Page(url + "?host=" + FakeJulos.Spare);
             Assert.Contains("No agent runs on this machine", html);
@@ -182,7 +193,7 @@ public sealed class JulosPagesTests : IAsyncLifetime
     [Fact]
     public async Task A_machine_that_is_off_says_so()
     {
-        foreach (var url in new[] { "/leistung", "/prozesse", "/dienste" })
+        foreach (var url in new[] { "/performance", "/processes", "/services" })
             Assert.Contains("The agent is not connected", await Page(url + "?host=" + FakeJulos.Off));
         Assert.Contains("Unknown: the agent is not connected", await Page("/updates"));
     }
@@ -190,12 +201,12 @@ public sealed class JulosPagesTests : IAsyncLifetime
     [Fact]
     public async Task An_agent_too_old_for_the_processes_says_update_the_agent()
     {
-        var html = await Page("/prozesse?host=" + FakeJulos.Old);
+        var html = await Page("/processes?host=" + FakeJulos.Old);
         Assert.Contains("Update the agent", html);
         Assert.Contains("older than 0.14.0", html);
         Assert.Contains("Old one", html);
         // the performance page still shows the machine, and says in the cores card that the agent does not tell them
-        var perf = await Page("/leistung?host=" + FakeJulos.Old);
+        var perf = await Page("/performance?host=" + FakeJulos.Old);
         Assert.Contains("does not tell the load per core yet", perf);
     }
 
@@ -203,25 +214,25 @@ public sealed class JulosPagesTests : IAsyncLifetime
     public async Task An_agent_that_does_not_allow_the_services_is_not_permitted_there_only()
     {
         _julos.SetAgent(FakeJulos.Heim, "/v1/host/units", 403, """{"error":"not_permitted","need":"services"}""");
-        var services = await Page("/dienste?host=" + FakeJulos.Heim);
+        var services = await Page("/services?host=" + FakeJulos.Heim);
         Assert.Contains("The agent does not allow this", services);
         Assert.DoesNotContain("/settings/connections", services);            // the agent's own refusal is not a matter of the connection to JulOS
-        Assert.Contains("backup-job", await Page("/prozesse?host=" + FakeJulos.Heim));
+        Assert.Contains("backup-job", await Page("/processes?host=" + FakeJulos.Heim));
     }
 
     [Fact]
     public async Task An_agent_that_answers_nothing_usable_is_unreadable_there_only()
     {
         _julos.SetAgent(FakeJulos.Heim, "/v1/host/processes", 500, """{"error":"x"}""");
-        Assert.Contains("Cannot be read", await Page("/prozesse?host=" + FakeJulos.Heim));
-        Assert.Contains("ssh", await Page("/dienste?host=" + FakeJulos.Heim));
+        Assert.Contains("Cannot be read", await Page("/processes?host=" + FakeJulos.Heim));
+        Assert.Contains("ssh", await Page("/services?host=" + FakeJulos.Heim));
     }
 
     [Fact]
     public async Task The_menu_badge_counts_the_open_updates_of_JulOS()
     {
         await Page("/updates");
-        var html = await Page("/prozesse");
+        var html = await Page("/processes");
         Assert.Matches("(?s)href=\"/updates\".*?3", html);
     }
 }

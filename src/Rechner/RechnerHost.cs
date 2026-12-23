@@ -37,10 +37,10 @@ public static class RechnerHost
         Places =
         [
             new("/", "nav.overview", "home", RechnerPermissions.Read),
-            new("/leistung", "nav.performance", "activity", RechnerPermissions.Read),
-            new("/prozesse", "nav.processes", "list", RechnerPermissions.Read),
-            new("/dienste", "nav.services", "bolt", RechnerPermissions.Read),
-            new("/updates", "nav.updates", "upload", RechnerPermissions.Read),
+            new("/performance", "nav.performance", "activity", RechnerPermissions.Read),
+            new("/processes", "nav.processes", "list", RechnerPermissions.Read),
+            new("/services", "nav.services", "bolt", RechnerPermissions.Read),
+            new("/updates", "nav.updates", "refresh", RechnerPermissions.Read),
             new("/settings", "settings.title", "sliders", Permissions.Session, Foot: true),
         ],
         Roles =
@@ -49,6 +49,8 @@ public static class RechnerHost
             // Only administrators use the app for now (owner, 10 Dec); a role for others comes when someone else has machines.
         ],
     };
+
+    private static readonly (string Old, string Page)[] OldAddresses = [("/leistung", "/performance"), ("/prozesse", "/processes"), ("/dienste", "/services")];
 
     /// <summary>
     /// Makes the app. The connection string comes from the setting BASE_DB. <paramref name="configure"/> lets a test change the host (for example the test server); <paramref name="options"/> lets it
@@ -92,6 +94,8 @@ public static class RechnerHost
         app.MapBase();
         app.MapLiveStream(Updates.UpdatesTicker.Stream, RechnerPermissions.Read, caller => Updates.UpdatesTicker.Topic(caller.UserId));
         app.MapGet("/updates/{id}/steps", (Func<HttpContext, string, Task<IResult>>)Updates.StepsDoor.Answer);
+        // the addresses up to 0.2.0-dev.5 were German words: a bookmark still finds its page
+        foreach (var (old, page) in OldAddresses) app.MapGet(old, (HttpContext c) => Results.LocalRedirect(page + c.Request.QueryString, permanent: true));
         return app;
     }
 

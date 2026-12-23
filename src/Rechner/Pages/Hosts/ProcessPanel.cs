@@ -37,7 +37,7 @@ public static class ProcessPanel
 }
 
 /// <summary>The panel of a process for the table of the processes page: fetched by the table's script by the process's GUID, and the same part for a person who opens its address.</summary>
-[Part("/prozesse/{id:guid}/panel", RechnerPermissions.Read)]
+[Part("/processes/{id:guid}/panel", RechnerPermissions.Read)]
 public sealed class ProcessPanelPart(ReadProcess read) : Part
 {
     private ProcessDetail? _detail;
@@ -49,5 +49,5 @@ public sealed class ProcessPanelPart(ReadProcess read) : Part
         _detail = result.Value;
     }
 
-    public override IComponent Define() => ProcessPanel.Build(_detail!.Host, _detail.Process, _detail.Parent, "/prozesse?host=" + _detail.Host.Id);
+    public override IComponent Define() => ProcessPanel.Build(_detail!.Host, _detail.Process, _detail.Parent, "/processes?host=" + _detail.Host.Id);
 }

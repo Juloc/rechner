@@ -213,7 +213,7 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
         Assert.Contains("System packages", html);
         Assert.DoesNotContain("Todo", html);
         Assert.DoesNotContain("Everything is up to date", html);
-        Assert.Contains("Server", await Page("/prozesse"));
+        Assert.Contains("Server", await Page("/processes"));
     }
 
     [Fact]

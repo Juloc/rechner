@@ -21,9 +21,9 @@ internal static class FakeBigSet
     public static IReadOnlyList<HostSummary> Machines(IReadOnlyList<HostSummary> agreed)
     {
         var heim = agreed.First(h => h.Id == FakeHosts.Heim);
-        var office = agreed.First(h => h.Id == FakeHosts.Werk) with { Name = "Büro-PC", Os = "Windows 11" };
+        var office = agreed.First(h => h.Id == FakeHosts.Werk) with { Name = "Office PC", Os = "Windows 11" };
         HostSummary Quiet(string id, string name, HostState state, string os) => office with { Id = id, Name = name, State = state, Os = os, Docker = false };
-        return [heim, office, Quiet(Old, "Werkstatt-Rechner unter der Treppe", HostState.On, "Debian 12"), Quiet(Silent, "Proxmox", HostState.Warn, "Proxmox VE"), Quiet(Off, "Laptop", HostState.Down, "Windows 11")];
+        return [heim, office, Quiet(Old, "Workshop computer under the stairs", HostState.On, "Debian 12"), Quiet(Silent, "Proxmox", HostState.Warn, "Proxmox VE"), Quiet(Off, "Laptop", HostState.Down, "Windows 11")];
     }
 
     public static IReadOnlyList<HostUpdates> Packages(IReadOnlyList<HostUpdates> agreed, DateTimeOffset now)
@@ -36,9 +36,9 @@ internal static class FakeBigSet
         var read = now.AddHours(-3);
         return
         [
-            new(FakeHosts.Heim, "Heimserver", HostState.On, CopyKind.Btrfs, heim.Count, 9, true, heim, ListsCheckedAt: read),
+            new(FakeHosts.Heim, "Home server", HostState.On, CopyKind.Btrfs, heim.Count, 9, true, heim, ListsCheckedAt: read),
             office,
-            new(Old, "Werkstatt-Rechner unter der Treppe", HostState.On, CopyKind.ListOnly, old.Count, 0, false, old, ListsCheckedAt: now.AddDays(-9), ListsOld: true),
+            new(Old, "Workshop computer under the stairs", HostState.On, CopyKind.ListOnly, old.Count, 0, false, old, ListsCheckedAt: now.AddDays(-9), ListsOld: true),
             new(Silent, "Proxmox", HostState.Warn, CopyKind.Zfs, 0, 0, false, [], HostProblem.Unreadable),
             new(Off, "Laptop", HostState.Down, CopyKind.Unknown, 0, 0, false, [], HostProblem.Offline),
         ];
@@ -53,34 +53,34 @@ internal static class FakeBigSet
             new(id, UpdateStates.App, null, "JulOS", name, from, to, security, true, 40 * MB, UpdateStates.Ready, true, null, notes, 120);
         string[] many = [.. Enumerable.Range(1, 12).Select(i => (i % 4) switch
         {
-            0 => "fix: Fehler " + i + " behoben | Beim Speichern sehr langer Einträge bleibt jetzt nichts mehr hängen.",
-            1 => "neu: Funktion " + i + " | Belege, Fotos und Dokumente lassen sich gemeinsam an eine Buchung anhängen und später wieder finden.",
-            2 => "besser: Schneller geladen " + i + " | Die Übersicht steht auch mit vielen tausend Einträgen sofort.",
+            0 => "fix: Bug " + i + " fixed | Saving very long entries no longer gets stuck anywhere.",
+            1 => "new: Feature " + i + " | Receipts, photos and documents can be attached to one booking together and found again later.",
+            2 => "better: Loads faster " + i + " | The overview is there at once even with many thousand entries.",
             _ => "Eine Zeile ohne Art, wie sie ein Projekt manchmal schreibt",
         })];
         return
         [
             new("julos", UpdateStates.Julos, null, "JulOS", "JulOS", "1.0.1", "1.0.2", false, false, 84 * MB, UpdateStates.Ready, true, null, ["fix: 3 Fehler behoben"], 120),
-            App("app:finance", "Finanzen", "2.2.0", "2.3.0", false, many),
-            App("app:docker", "Docker-App", "1.6.0", "1.6.1", false),
-            App("app:files", "Dateien und Fotos für die ganze Familie", "4.10.2", "4.11.0-rc.1+build.20261222", true, "sicher: Freigaben abgesichert | Ein Link ohne Kennwort ließ sich erraten."),
-            App("app:mail", "Mail", "1.2.1", "1.3.0", false, "neu: Regeln je Absender"),
-            App("app:nas", "NAS", "0.9.0", "1.0.0", false, "besser: Sicherungen laufen leiser"),
-            App("app:calendar", "Kalender", "1.4.0", "1.5.0", false, "neu: Wochenansicht"),
+            App("app:finance", "Finance", "2.2.0", "2.3.0", false, many),
+            App("app:docker", "Docker app", "1.6.0", "1.6.1", false),
+            App("app:files", "Files and photos for the whole family", "4.10.2", "4.11.0-rc.1+build.20261222", true, "security: Shares secured | A link without a password could be guessed."),
+            App("app:mail", "Mail", "1.2.1", "1.3.0", false, "new: Rules by sender"),
+            App("app:nas", "NAS", "0.9.0", "1.0.0", false, "better: Backups run more quietly"),
+            App("app:calendar", "Calendar", "1.4.0", "1.5.0", false, "new: Week view"),
             App("app:health", "Gesundheit", "0.8.3", "0.9.0", false, "fix: Diagramm zeigt wieder alle Werte"),
-            App("app:home", "Zuhause", "2.0.0", "2.1.0", true, "sicher: Anmeldung abgesichert"),
-            App("app:jularr", "Jularr", "1.8.0", "1.9.0", true, "sicher: Anmeldung abgesichert"),
-            App("app:kata", "Kata", "0.3.0", "0.4.0", false, "neu: Neue Übungen"),
-            App("app:meter", "Zählerstände und Verbrauch", "1.1.0", "1.2.0", false, "besser: Eingabe mit dem Daumen"),
-            App("app:paper", "Papierkram", "0.5.0", "0.6.0", false, "neu: Ablage nach Jahr"),
-            App("app:receipts", "Belege", "1.0.0", "1.0.1", false, "fix: Kamera öffnet wieder"),
-            App("app:renovate", "Renovieren und Bauen", "0.2.0", "0.3.0", false, "neu: Raumliste"),
-            App("app:school", "Schulnotizen", "2.5.0", "2.6.0", false, "neu: Stundenplan"),
-            App(FakeUpdates.SkippedId, "Fotos", "1.3.0", FakeUpdates.SkippedVersion, false),
+            App("app:home", "Home", "2.0.0", "2.1.0", true, "security: Sign-in secured"),
+            App("app:jularr", "Jularr", "1.8.0", "1.9.0", true, "security: Sign-in secured"),
+            App("app:kata", "Kata", "0.3.0", "0.4.0", false, "new: New exercises"),
+            App("app:meter", "Meter readings and consumption", "1.1.0", "1.2.0", false, "better: Typing with the thumb"),
+            App("app:paper", "Paperwork", "0.5.0", "0.6.0", false, "new: Filing by year"),
+            App("app:receipts", "Receipts", "1.0.0", "1.0.1", false, "fix: The camera opens again"),
+            App("app:renovate", "Renovating and building", "0.2.0", "0.3.0", false, "new: List of rooms"),
+            App("app:school", "School notes", "2.5.0", "2.6.0", false, "new: Timetable"),
+            App(FakeUpdates.SkippedId, "Photos", "1.3.0", FakeUpdates.SkippedVersion, false),
             App("app:piano", "Klavier", "0.8.0", "0.9.0", false),
             App("app:cookbook", "Kochbuch", "2.9.0", "3.0.0", false),
-            new("agent:" + FakeHosts.Heim, UpdateStates.Agent, FakeHosts.Heim, "Heimserver", "JulOS agent", "0.14.2", "0.15.0", false, true, 48_000, UpdateStates.Ready, true, null, ["neu: Fortschritt Schritt für Schritt"], 30),
-            new("agent:" + FakeHosts.Werk, UpdateStates.Agent, FakeHosts.Werk, "Büro-PC", "JulOS agent", "0.14.2", "0.15.0", false, true, 48_000, UpdateStates.Ready, true, null, null, 30),
+            new("agent:" + FakeHosts.Heim, UpdateStates.Agent, FakeHosts.Heim, "Home server", "JulOS agent", "0.14.2", "0.15.0", false, true, 48_000, UpdateStates.Ready, true, null, ["new: Progress step by step"], 30),
+            new("agent:" + FakeHosts.Werk, UpdateStates.Agent, FakeHosts.Werk, "Office PC", "JulOS agent", "0.14.2", "0.15.0", false, true, 48_000, UpdateStates.Ready, true, null, null, 30),
         ];
     }
 }

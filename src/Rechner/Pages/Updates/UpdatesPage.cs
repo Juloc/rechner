@@ -84,17 +84,17 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
         else if (view.Startable > 0)
         {
             page.Add(new Form("/updates", new HiddenField("all", "1")) { Id = "upd-all", Layout = "" });
-            actions.Add(new Button("upd.all", ButtonKind.Primary) { FormId = "upd-all", IconName = "upload" });
+            actions.Add(new Button("upd.all", ButtonKind.Primary) { FormId = "upd-all", IconName = "refresh" });
         }
         page.Add(new Form("/updates", new HiddenField("search", "1")) { Id = "upd-search", Layout = "" });
         // both stand there, none behind a "⋮"; with nothing to start "Check for updates" is the main key
-        actions.Add(new Button("upd.search_now", actions.Count == 0 ? ButtonKind.Primary : ButtonKind.Quiet) { FormId = "upd-search", IconName = "refresh" });
+        actions.Add(new Button("upd.search_now", actions.Count == 0 ? ButtonKind.Primary : ButtonKind.Quiet) { FormId = "upd-search", IconName = "search" });
         page.Add(new ActionBar(null, null, [.. actions]) { Pill = true });
     }
 
     /// <summary>"Running · 34 %" where the first key stands; it leads to the page it is on.</summary>
     internal static LinkButton RunningKey(string here, int percent) =>
-        new(here, "upd.running_pct", ButtonKind.Primary) { IconName = "upload", Words = [("n", percent.ToString(CultureInfo.InvariantCulture))] };
+        new(here, "upd.running_pct", ButtonKind.Primary) { IconName = "refresh", Words = [("n", percent.ToString(CultureInfo.InvariantCulture))] };
 }
 
 /// <summary>The list again, for the region of the page while something runs.</summary>

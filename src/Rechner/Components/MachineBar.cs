@@ -44,7 +44,7 @@ public sealed class MachineBar(Machines machines, string path) : IComponent
         if (machines.Selected is { Online: true })
         {
             h.Open(Tag.Span); h.Class("mb-ic"u8);
-            IconLink(ref h, "restart", "refresh", "mb.restart");
+            IconLink(ref h, "restart", "power", "mb.restart");
             IconLink(ref h, "shutdown", "power", "mb.shutdown");
             h.Close(Tag.Span);
         }
