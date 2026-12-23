@@ -204,27 +204,44 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
     }
 
 
+    // the machine whose agent sees Docker is the one the apps run on
+    void DockerHere() => _julos.HostsJson = FakeJulos.DefaultHosts.Replace("[\"host\",\"sysinfo\",\"updates\",\"services\"]", "[\"host\",\"sysinfo\",\"updates\",\"services\",\"docker\"]");
+
     [Theory]
     [InlineData("ghcr.io/example/todo:1.4.0-dev.2", false)]
     [InlineData("ghcr.io/example/todo:1.3.1", false)]
     [InlineData("ghcr.io/example/todo:1.3.0-dev.9", true)]
     public async Task An_app_rolled_out_past_the_store_is_never_started_and_only_shown_when_the_store_has_a_newer_one(string image, bool offered)
     {
+        DockerHere();
         _julos.SetAgent(FakeJulos.Heim, "/v1/host/docker", 200, "{\"available\":true,\"truncated\":false,\"containers\":[{\"name\":\"x\",\"state\":\"running\",\"project\":\"todo\",\"image\":\"" + image + "\"}]}");
         var html = await Page("/updates");
         Assert.Equal(offered, html.Contains("data-id=\"app:todo\""));
         if (offered) Assert.Contains("Not from the store", html);
-        await Post("/updates", _token, ("id", "app:todo"));
+        await Post("/updates", _token, await FormToken(_token), ("id", "app:todo"));
         Assert.Empty(_julos.Started);                                  // rolled out past the store: shown, never started
     }
 
     [Fact]
     public async Task When_what_runs_cannot_be_read_no_app_update_starts()
     {
+        DockerHere();
         _julos.SetAgent(FakeJulos.Heim, "/v1/host/docker", 200, """{"available":false,"reason":"error"}""");
         Assert.Contains("data-id=\"app:todo\"", await Page("/updates"));
-        await Post("/updates", _token, ("id", "app:todo"));
+        var refused = await Post("/updates", _token, await FormToken(_token), ("id", "app:todo"));
         Assert.Empty(_julos.Started);
+        Assert.NotEqual(HttpStatusCode.Forbidden, refused.StatusCode);          // refused by the check, not for want of a form token
+        await Post("/updates", _token, await FormToken(_token), ("all", "1"));
+        Assert.DoesNotContain("app:todo", _julos.Started);
+    }
+
+    [Fact]
+    public async Task An_app_the_store_put_in_starts_as_before()
+    {
+        DockerHere();
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/docker", 200, """{"available":true,"truncated":false,"containers":[{"name":"x","state":"running","project":"todo","image":"ghcr.io/example/todo@sha256:abcdef"}]}""");
+        await Post("/updates", _token, await FormToken(_token), ("id", "app:todo"));
+        Assert.Equal(["app:todo"], _julos.Started);
     }
 
     [Fact]
