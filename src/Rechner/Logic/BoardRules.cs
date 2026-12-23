@@ -92,12 +92,12 @@ public static class BoardRules
 
     public const int MaxHistory = 5;
 
-    /// <summary>What was updated lately, newest first: the done and put back items of the door (with the time their job ended) and the installs of system packages that worked. An entry without a time is not listed.</summary>
-    public static IReadOnlyList<PastUpdate> History(IReadOnlyList<UpdateItem> items, IReadOnlyDictionary<string, UpdateJob> jobs, IReadOnlyList<SystemRun> runs, IReadOnlyList<HostSummary> hosts)
+    /// <summary>What was updated lately, newest first: the done and put back items of the door that are no row any more (<see cref="IsPast"/>, with the time their job ended; one that still is a row is not said twice, and nothing under it moves when a run ends) and the installs of system packages that worked. An entry without a time is not listed.</summary>
+    public static IReadOnlyList<PastUpdate> History(IReadOnlyList<UpdateItem> items, IReadOnlyDictionary<string, UpdateJob> jobs, IReadOnlyList<SystemRun> runs, IReadOnlyList<HostSummary> hosts, DateTimeOffset now)
     {
         var past = new List<PastUpdate>();
         foreach (var i in items)
-            if (i.State is UpdateStates.Done or UpdateStates.PutBack && EndedAt(jobs.GetValueOrDefault(i.Id)) is { } at)
+            if (IsPast(i, jobs.GetValueOrDefault(i.Id), now) && EndedAt(jobs.GetValueOrDefault(i.Id)) is { } at)
                 past.Add(new PastUpdate(i.Id, i.Kind, i.Name, i.To, at, i.State == UpdateStates.PutBack, i.Kind == UpdateStates.Agent ? i.Machine : ""));
         foreach (var r in runs)
             if (r is { State: RunStates.Done, EndedAt: { } ended } && hosts.FirstOrDefault(h => h.Id == r.HostId) is { } host)

@@ -117,9 +117,9 @@ public sealed class BoardRulesTests
         var (groups, _) = BoardRules.Group([Host("a")], [], items, jobs, now: now);
         Assert.Equal(["app:new", "app:again", "app:unknown"], Assert.Single(groups).Rows.Select(r => r.Id));
         SystemRun[] runs = [.. Enumerable.Range(1, 4).Select(i => new SystemRun(Guid.NewGuid(), "a", "", Guid.NewGuid(), now.AddDays(-i), now.AddDays(-i).AddHours(5), [], 0, 0, "done", "ok", false))];
-        var past = BoardRules.History(items, jobs, runs, [Host("a")]);
+        var past = BoardRules.History(items, jobs, runs, [Host("a")], now);
         Assert.Equal(5, past.Count);
-        Assert.Equal(("app:new", false), (past[0].Id, past[0].PutBack));
+        Assert.DoesNotContain(past, p => p.Id == "app:new");      // still a row: not said twice
         Assert.Contains(past, p => p is { Id: "app:back", PutBack: true });
         Assert.Contains(past, p => p is { Kind: "system", Name: "Debian" });
     }
