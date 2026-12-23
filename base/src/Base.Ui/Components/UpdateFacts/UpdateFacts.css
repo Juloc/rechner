@@ -1,7 +1,7 @@
 /* ---------- Update facts (UpdateFacts.cs): large tags under the page's title; when it was looked for stands at the end, on a phone below. The size of the tags is the badge's (.badge.lg, UpdateBadge.css) ---------- */
 .ur-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .ur-tagrow { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.ur-tagrow:has(> .badge) { min-height: 38px; }
+.ur-tagrow:has(> .badge), .ur-tagrow.keep { min-height: 38px; }
 .ur-tagrow > .badge { flex: none; }
 .ur-when { margin-left: auto; color: var(--text-2); font-size: var(--text-ml); line-height: 1.4; }
 /* the title of a page with these facts, as the draft has it (the phone's bar keeps its own) */
