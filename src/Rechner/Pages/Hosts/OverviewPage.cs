@@ -79,7 +79,7 @@ public sealed class OverviewPage(ReadOverview read) : Page
                 if (!x.Online) { RowAction.Gap(ref h); RowAction.Gap(ref h); RowAction.Gap(ref h); RowAction.Gap(ref h); return; }
                 RowAction.Link(ref h, "/performance?host=", x.Id, "", "nav.performance", "activity");
                 RowAction.Link(ref h, "/processes?host=", x.Id, "", "nav.processes", "list");
-                RowAction.Link(ref h, "/soon/", "restart", "", "mb.restart", "power");
+                RowAction.Link(ref h, "/soon/", "restart", "", "mb.restart", "refresh");
                 RowAction.Link(ref h, "/soon/", "shutdown", "", "mb.shutdown", "power");
             },
         });
