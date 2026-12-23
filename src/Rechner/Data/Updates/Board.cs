@@ -30,7 +30,7 @@ public sealed record UpdateDetailQuery(string Id, string? Filter = null, string?
 /// <summary>
 /// What the page of one update shows. <paramref name="Row"/> is null when it cannot be read (<paramref name="Source"/> or <paramref name="Problem"/> says why); <paramref name="Host"/> and <paramref name="Counts"/> are for the system packages of a machine.
 /// </summary>
-public sealed record UpdateDetail(BoardRow? Row, UpdateProblem Source, HostProblem Problem = HostProblem.None, HostUpdates? Host = null, UpdateCounts? Counts = null, bool RefreshDenied = false, bool RebootExpected = false, bool Wait = false, bool Blind = false, bool Skipped = false);
+public sealed record UpdateDetail(BoardRow? Row, UpdateProblem Source, HostProblem Problem = HostProblem.None, HostUpdates? Host = null, UpdateCounts? Counts = null, bool RefreshDenied = false, bool RebootExpected = false, bool Wait = false, bool Blind = false, bool Skipped = false, PackageProgram? Program = null);
 
 /// <summary>A start: <c>Skipped</c> says the person's page knew that the update is put aside, so a page drawn before a skip starts nothing.</summary>
 public sealed record UpdateOrder(string Id, bool Skipped = false);

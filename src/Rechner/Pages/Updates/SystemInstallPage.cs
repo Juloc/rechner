@@ -19,7 +19,12 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start) 
     public static string Address(string id) => "/updates/" + id + "/install";
 
     /// <summary>Why the button is missing on a machine that answered, as a warning; null when there is nothing to add.</summary>
-    public static IComponent? Blocked(UpdateDetail detail) => detail.Wait ? Notice.Warn("err.sys.wait") : Blocked(detail.Host!);
+    public static IComponent? Blocked(UpdateDetail detail) =>
+        detail.Program is { } program ? Notice.Warn(Seen(program)) : detail.Wait ? Notice.Warn("err.sys.wait") : Blocked(detail.Host!);
+
+    // which program holds the lock, and since when when the list says it
+    private static Say Seen(PackageProgram p) => new((p.Name == PackagePrograms.Script ? "sys.script" : "sys.program") + (p.Minutes is null ? "" : "_since"),
+        ("name", p.Name), ("n", (p.Minutes ?? 0).ToString(CultureInfo.InvariantCulture)));
 
     private static IComponent? Blocked(HostUpdates host) =>
         SystemRunRules.Why(host) switch
@@ -133,6 +138,7 @@ public sealed class SystemRepairPage(ReadUpdate read, RepairSystemPackages repai
             page.Title("upd.system");
             if (Form.Problem is { } problem) page.Add(Notice.Danger(new ProblemText(problem)));
             else if (row is null || host is null) page.Add(_detail.Problem != HostProblem.None ? ProblemView.For(_detail.Problem, false) : BoardView.SourceNotice(_detail.Source));
+            else if (row.State != UpdateStates.Running && _detail.Program is { } seen) page.Add(Notice.Warn(Seen(seen)));
             else page.Add(Notice.Info(new Say("err.sys." + (row.State == UpdateStates.Running ? "running" : _detail.Wait ? "wait" : SystemRunRules.WhyNotRepair(host)!))));
             return;
         }

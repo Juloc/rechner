@@ -16,6 +16,8 @@ public sealed class SystemUpdateFollower(IHostSource source, NpgsqlDataSource db
     public static readonly TimeSpan ProveEvery = TimeSpan.FromMinutes(1);
 
     private readonly Dictionary<Guid, DateTimeOffset> _proved = [];
+    // the runs whose lock by a package program is logged already
+    private readonly HashSet<Guid> _named = [];
     private bool _failing;
 
     public async Task TickAsync(CancellationToken ct)
@@ -40,7 +42,11 @@ public sealed class SystemUpdateFollower(IHostSource source, NpgsqlDataSource db
     {
         var person = run.Sub.Length == 0 ? null : run.Sub;
         if (await source.ReadPackages(person, run.HostId) is not { Problem: HostProblem.None } host) return;
-        var sight = await PackagePrograms.See(source, person, run.HostId);
+        var processes = await source.Processes(person, run.HostId);
+        var sight = PackagePrograms.See(processes);
+        // once per lock, only the name of the list: never a command line
+        if (PackagePrograms.Find(processes) is not { } program) _named.Remove(run.Id);
+        else if (_named.Add(run.Id)) log.LogInformation("A machine stays locked after a run: the package program {Program} runs.", program.Name);
         var now = time.GetUtcNow();
         if (sight != ProgramSight.Running && SystemRunRules.Proven(run, host))
         {

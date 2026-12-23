@@ -759,6 +759,77 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         Assert.Contains("cannot say whether something was left half set up", await Page(Detail));
     }
 
+    static ProcessInfo Proc(int pid, int parent, string name, string cmd, ProcState state = ProcState.Sleep, int? minutes = null) =>
+        new(pid, parent, 0, name, "root", state, new(OriginKind.System, ""), 0, 0, 0, 0, 1, minutes, 0, 0, cmd, []);
+
+    static PackageProgram? Found(params ProcessInfo[] rows) => PackagePrograms.Find(HostReading<ProcessInfo>.Of([Proc(1, 0, "systemd", "/sbin/init"), .. rows], true));
+
+    [Theory]
+    [InlineData("less", "less /var/log/apt/term.log")]
+    [InlineData("grep", "grep dpkg /var/log/syslog")]
+    [InlineData("vim", "vim /usr/bin/apt")]
+    [InlineData("man", "man apt")]
+    [InlineData("sh", "sh -c sleep 60 && apt update")]
+    [InlineData("bash", "bash -c apt-get")]
+    [InlineData("apt.systemd.dai", "/bin/sh /usr/lib/apt/apt.systemd.daily install")]
+    [InlineData("sleep", "sleep 1234")]
+    [InlineData("apt-get", "apt-get -s -q -o Debug::NoLocking=true dist-upgrade")]
+    [InlineData("apt", "apt list --upgradable")]
+    [InlineData("dpkg", "dpkg -l")]
+    [InlineData("dpkg", "/usr/bin/dpkg --print-architecture")]
+    public void A_word_on_a_command_line_and_a_look_that_takes_no_lock_are_not_a_package_program(string name, string cmd) =>
+        Assert.Null(Found(Proc(50, 1, name, cmd)));
+
+    [Theory]
+    [InlineData("apt-get", "apt-get -y upgrade", "apt-get")]
+    [InlineData("apt", "apt upgrade", "apt")]
+    [InlineData("dpkg", "dpkg --configure -a", "dpkg")]
+    [InlineData("x.postinst", "/bin/sh -e /var/lib/dpkg/info/x.postinst configure", "script")]
+    [InlineData("unattended-upgr", "/usr/bin/python3 /usr/bin/unattended-upgrade", "unattended-upgrade")]
+    public void The_machines_own_package_programs_are_named_from_the_list_only(string name, string cmd, string seen) =>
+        Assert.Equal(new PackageProgram(seen, 12), Found(Proc(50, 1, name, cmd, minutes: 12)));
+
+    [Fact]
+    public void A_dead_entry_and_a_thread_of_the_kernel_lock_nothing()
+    {
+        Assert.Null(Found(Proc(50, 1, "dpkg", "dpkg --configure -a", ProcState.Zombie)));
+        Assert.Null(Found(Proc(2, 0, "kthreadd", "kthreadd"), Proc(60, 2, "apt", "apt")));
+    }
+
+    [Theory]
+    [InlineData("containerd-shim")]
+    [InlineData("conmon")]
+    [InlineData("lxc-start")]
+    [InlineData("lxc-attach")]
+    [InlineData("systemd-nspawn")]
+    public void A_containers_own_apt_does_not_lock_the_machine(string runner)
+    {
+        ProcessInfo[] container = [Proc(40, 1, runner, runner), Proc(41, 40, "cron", "cron -f"), Proc(42, 41, "apt-get", "apt-get upgrade"), Proc(43, 42, "dpkg", "dpkg --unpack x.deb")];
+        Assert.Null(Found(container));
+        Assert.Equal("apt-get", Found([.. container, Proc(50, 1, "apt-get", "apt-get upgrade")])!.Name);
+        // a way out of the container: what it starts may be the machine's own
+        Assert.NotNull(Found(Proc(40, 1, runner, runner), Proc(41, 40, "nsenter", "nsenter -t 1 -m apt-get upgrade"), Proc(42, 41, "apt-get", "apt-get upgrade")));
+    }
+
+    [Fact]
+    public async Task A_lock_by_the_process_list_says_which_program_and_since_when_and_shows_no_command_line()
+    {
+        var asked = await CutOff();
+        await Follower(TimeSpan.FromMinutes(11)).TickAsync(default);
+        await Follower(TimeSpan.FromMinutes(22)).TickAsync(default);
+        var start = DateTimeOffset.UtcNow.AddMinutes(-12).ToUnixTimeSeconds();
+        _julos.SetAgent(FakeJulos.Heim, Processes, 200, "{\"processes\":[{\"pid\":7,\"ppid\":1,\"name\":\"dpkg\",\"user\":\"root\",\"state\":\"S\",\"start\":" + start + ",\"cmd\":\"dpkg --unpack secret-thing.deb\"}],\"truncated\":false}");
+        await _kit.ColumnAsync("update system_updates set ended_at = ended_at returning id::text");
+        await Post("/updates", _token, await FormToken(), ("search", "1"));
+        foreach (var page in new[] { await Page(Detail), await Page(Question) })
+        {
+            Assert.Contains("Still running on the machine: dpkg (for 12 min)", page);
+            Assert.DoesNotContain("secret-thing", page);
+        }
+        await Send(asked);
+        Assert.Equal(1, Ordered(Install));
+    }
+
     [Fact]
     public async Task Another_persons_machine_or_a_made_up_id_can_neither_be_refreshed_nor_installed()
     {
