@@ -17,6 +17,11 @@ public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSou
     private readonly Dictionary<string, (long Minute, List<Sample> Readings)> _live = [];
     private readonly Dictionary<string, long> _asked = [];      // the minute a machine was last read in
     private long _read = -1, _diskHour = -1;
+    // per person and machine (a person's readings are their own): the minute the services were last asked for, and whether one had failed then
+    private readonly Dictionary<(string Person, string Host), (long Minute, bool Failed)> _services = [];
+
+    /// <summary>How often the services of every online machine are read; a machine where one has failed is read every minute.</summary>
+    public const int ServiceMinutes = 10;
 
     /// <summary>The readings of the minute in progress of one machine (a copy), oldest first; empty when there are none.</summary>
     public IReadOnlyList<Sample> LiveMinute(string hostId)
@@ -31,20 +36,30 @@ public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSou
         var readings = new List<Sample>();
         var seen = new HashSet<string>();
         var disks = new Dictionary<string, IReadOnlyList<DiskUse>>();
+        var services = new List<(string? Person, string Host)>();
         // the union of the machines of every person that signed in through JulOS: a machine two people have is read once, with the first person whose list holds it. With nobody (development, made-up machines) the source is asked for no person.
         var subs = await people.All(ct);
         foreach (var person in subs.Count == 0 ? new string?[] { null } : subs.Cast<string?>())
             foreach (var host in (await source.HostsFor(person, "")).Rows.Where(h => h.Online))
             {
+                var due = !_services.TryGetValue((person ?? "", host.Id), out var was) || minute - was.Minute >= (was.Failed ? 1 : ServiceMinutes);
+                if (due) services.Add((person, host.Id));
                 if (!seen.Add(host.Id)) continue;
                 if (host.Disks.Count > 0) disks[host.Id] = host.Disks;
-                // a service that was seen to have failed is read again, so its entry goes once it runs
-                if (minute != _read && source.ServicesKnown(person, host.Id)?.Any(s => s.State == ServiceState.Fail) == true) await source.Services(person, host.Id);
                 // while the rounds are fast for a watched machine, the others are read once a minute, as without anybody looking
                 if (view.Looking && !view.Watched(host.Id) && _asked.GetValueOrDefault(host.Id, -1) == minute) continue;
                 _asked[host.Id] = minute;
                 if (await source.Sample(person, host.Id) is { } reading) readings.Add(reading with { Minute = SampleMath.FloorTo(now, 1) });
             }
+
+        // beside each other, so one slow machine does not hold the others up; one that cannot say its services answers with a problem and nothing is listed for it
+        foreach (var read in services) _services[(read.Person ?? "", read.Host)] = (minute, false);
+        await Task.WhenAll(services.Select(async read =>
+        {
+            var reading = await source.Services(read.Person, read.Host);
+            if (reading.Rows.Any(s => s.State == ServiceState.Fail))
+                lock (_gate) _services[(read.Person ?? "", read.Host)] = (minute, true);
+        }));
 
         List<Sample> done = [];
         lock (_gate)
