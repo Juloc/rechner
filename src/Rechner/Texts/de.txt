@@ -661,3 +661,6 @@ upd.open_store = Store öffnen
 upd.restart_why_not_permitted = Nicht erlaubt
 err.upd.unchecked = Was gerade läuft, war nicht zu lesen. Versuche es gleich noch einmal.
 upd.why_not.by_hand = Nicht aus dem Store
+updcode.own_changes = eigene Einstellungen gingen verloren
+updcode.database_major = die Datenbank müsste mit umziehen
+updcode.not_newer = es läuft schon eine neuere Version
