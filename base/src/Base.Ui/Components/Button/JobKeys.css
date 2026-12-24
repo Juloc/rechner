@@ -20,10 +20,17 @@
   .jk .btn.jk-key .jk-ring { inset: 1px; width: auto; height: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .btn.jk-key .jk-ring { animation: none; } .btn.jk-key .jk-fill { transition: none; } }
+<<<<<<< HEAD
+/* the worded key in the place of a row's own key on a narrow list (UpdateRow.css): small words, a small sign and little room beside them, so "Jetzt neu starten" stands on one line in 9.25rem */
+@container ur-list (max-width: 559px) {
+  .ur-row.has-do.is-own .jk .btn:is(.jk-key, .jk-link) { font-size: var(--text-s); padding-inline: 6px; }
+  .ur-row.has-do.is-own .jk .btn:is(.jk-key, .jk-link) .jk-l > .icon { width: 16px; height: 16px; }
+=======
 /* the key as an action of a page's bar (decision 1027; its place and width: JobKey.css): the size of the key there */
 .dock-acts > .jk-bar .btn:is(.jk-key, .jk-link) { height: 46px; min-height: 0; border-radius: var(--r-btn); }
 .actions-dock.short .dock-acts > .jk-bar .btn:is(.jk-key, .jk-link) { width: 50px; height: 46px; border-radius: var(--r-btn); }
 .menu > .jk-bar .btn:is(.jk-key, .jk-link) { width: 100%; }
 @media (max-width: 899px) {
   .top-acts > .jk-bar:not(.round) .btn:is(.jk-key, .jk-link) { width: 40px; height: 40px; }
+>>>>>>> feat/bar-job-key
 }
