@@ -237,7 +237,7 @@ public sealed class UpdateRow(string name, string detailHref) : IComponent
         if (_skip is not null)
         {
             h.Open(Tag.Span); h.Class(Undo ? "ur-undo" : "ur-skip");
-            new PostButton(_skip, Undo ? "updaterow.undo" : "updaterow.skip") { Kind = ButtonKind.Outline, Mini = true, IconName = Undo ? "refund" : Ic.X, Fields = SkipFields, PhoneRound = !Undo, TitleKey = Undo ? null : "updaterow.skip_title", ShortKey = Undo ? "updaterow.undo_short" : null }.Write(ref h);
+            new PostButton(_skip, Undo ? "updaterow.undo" : "updaterow.skip") { Kind = ButtonKind.Outline, Mini = true, IconName = Undo ? Ic.Undo : Ic.X, Fields = SkipFields, PhoneRound = !Undo, TitleKey = Undo ? null : "updaterow.skip_title", ShortKey = Undo ? "updaterow.undo_short" : null }.Write(ref h);
             h.Close(Tag.Span);
         }
         if (More is not null) { h.Open(Tag.Span); h.Class("ur-more"u8); More.Write(ref h); h.Close(Tag.Span); }
