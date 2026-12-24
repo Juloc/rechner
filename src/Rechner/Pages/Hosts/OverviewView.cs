@@ -143,9 +143,7 @@ internal sealed class NeedsPart(OverviewData data, string self, OverviewQueryStr
             case NeedKind.Cpu: return Look("/processes?host=" + id);
             case NeedKind.Heat: return Look("/performance?host=" + id + "&tile=temp");
             case NeedKind.Memory: return Look("/performance?host=" + id + "&tile=mem");
-            case NeedKind.Disk:
-                var at = m.Host.Disks.Select((d, i) => (d, i)).FirstOrDefault(x => x.d.Mount == n.Subject).i;
-                return Look("/performance?host=" + id + "&tile=disk" + at.ToString(CultureInfo.InvariantCulture));
+            case NeedKind.Disk: return Look(DiskPage.Address(n.HostId, n.Subject));
             default: return Look("/performance?host=" + id);
         }
     }
@@ -167,7 +165,7 @@ internal sealed class NeedsPart(OverviewData data, string self, OverviewQueryStr
                 var room = n.Days is { } days
                     ? T(ref h, Whole(days) == 1 ? "need.disk.day" : "need.disk.days", ("n", Whole(days).ToString(CultureInfo.InvariantCulture)))
                     : T(ref h, "need.disk.free", ("gb", Fmt.Gb(ref h, n.FreeGb)));
-                return ("disk", T(ref h, "need.disk.title", ("mount", n.Subject)), On(percent + ", " + room));
+                return ("disk", T(ref h, "need.disk." + DiskRules.Word(n.Subject), ("name", DiskRules.Name(n.Subject))), On(percent + " " + h.Plain("need.disk.used") + ", " + room));
             case NeedKind.Security:
                 return ("shield", n.Number == 1 ? h.Plain("need.security.one") : T(ref h, "need.security.title", ("n", count)),
                     On(T(ref h, "need.security.line", ("n", n.Total.ToString(CultureInfo.InvariantCulture)))));

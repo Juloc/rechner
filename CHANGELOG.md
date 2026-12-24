@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- A full disk is said in plain words (system disk, boot area or the disk by its name), and "Ansehen" opens a window that says how much is free, what happens when it is full and what helps.
 - A Proxmox host that needs a restart has the key "Neu starten" on the first page and its own row on the updates page; the agent's own word tells that it is Proxmox, not only the name of the system.
 - The restart icon in the table and in the bar of a machine is a round arrow, not the sign of "update".
 - A waiting new system kernel is one entry with one key, "Neu starten", on the first page and on the updates page. Every restart of such a machine asks the same question and puts the kernel in first. The security entry counts only what an update can install now.

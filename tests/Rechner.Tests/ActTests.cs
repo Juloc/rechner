@@ -56,7 +56,8 @@ public sealed partial class ActTests : IAsyncLifetime
     public async Task Without_rechner_act_there_is_no_icon_no_page_and_no_order()
     {
         var (_, html) = await Get("/", _viewer);
-        Assert.DoesNotContain("/machines/", html);
+        Assert.DoesNotContain("/shutdown", html);
+        Assert.DoesNotContain("/machines/heim/service", html);
         Assert.Contains("/machines/werk/shutdown", (await Get("/", _admin)).Body);
         Assert.Equal(HttpStatusCode.Forbidden, (await Get("/machines/werk/shutdown", _viewer)).Status);
         Assert.Equal(HttpStatusCode.Forbidden, (await Post("/machines/werk/shutdown", _viewer, ("confirm", "1"))).StatusCode);
@@ -159,5 +160,18 @@ public sealed partial class ActTests : IAsyncLifetime
         Assert.Contains(id, (await Get("/", _viewer)).Body);                   // only for the one who pressed
         await Post("/?undo=" + id, _admin);
         Assert.Contains(id, (await Get("/", _admin)).Body);
+    }
+
+    [Fact]
+    public async Task A_full_disk_is_explained_and_only_a_disk_of_an_own_machine()
+    {
+        Assert.Contains("/machines/heim/disk?m=%2Fbackup", (await Get("/?all=1", _viewer)).Body);
+        var (status, page) = await Get("/machines/heim/disk?m=%2Fbackup", _viewer);
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("of 2,000 GB free", page.Replace("2000", "2,000", StringComparison.Ordinal));
+        Assert.Contains("The machine keeps running.", page);
+        Assert.Contains("/performance?host=heim&amp;tile=disk1", page);
+        foreach (var url in new[] { "/machines/no-such/disk?m=%2F", "/machines/heim/disk?m=%2Fnowhere", "/machines/heim/disk", "/machines/win/disk?m=%2F" })
+            Assert.Equal(HttpStatusCode.NotFound, (await Get(url, _admin)).Status);
     }
 }

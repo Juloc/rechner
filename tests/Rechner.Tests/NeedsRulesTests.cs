@@ -204,4 +204,12 @@ public sealed class NeedsRulesTests
         Assert.Null(One(Kernel(true, os: "Proxmox VE"), NeedKind.Restart));
         Assert.Equal(0, One(Kernel(true, os: "Proxmox VE", reboot: true), NeedKind.Restart)!.Value);
     }
+
+    [Theory]
+    [InlineData("/", DiskPlace.System, "/")]
+    [InlineData("/boot", DiskPlace.Boot, "boot")]
+    [InlineData("/boot/efi", DiskPlace.Boot, "efi")]
+    [InlineData("/bootstrap", DiskPlace.Other, "bootstrap")]
+    [InlineData("/mnt/data/", DiskPlace.Other, "data")]
+    public void A_mount_has_its_place_and_name(string mount, DiskPlace place, string name) => Assert.Equal((place, name), (DiskRules.Place(mount), DiskRules.Name(mount)));
 }
