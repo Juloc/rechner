@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using Base.Core;
+using Base.Service;
 using Base.Ui;
 using Microsoft.Extensions.DependencyInjection;
 using Rechner.Updates;
