@@ -949,8 +949,8 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
         await refresher.TickAsync(default);
         Assert.Equal(1, Ordered(Refresh));
         Assert.True(refresher.Denied(FakeJulos.Heim));
-        Assert.Contains("does not allow Rechner to refresh", await Page("/updates"));
-        Assert.Contains("does not allow Rechner to refresh", await Page(Detail));
+        Assert.Contains("does not allow Machines to refresh", await Page("/updates"));
+        Assert.Contains("does not allow Machines to refresh", await Page(Detail));
     }
 
     [Fact]

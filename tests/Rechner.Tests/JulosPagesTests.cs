@@ -105,7 +105,7 @@ public sealed class JulosPagesTests : IAsyncLifetime
         {
             var html = await Page(url);
             Assert.Contains("No JulOS connected", html);
-            Assert.Contains("Rechner agent direct is coming soon", html);
+            Assert.Contains("An agent of its own is coming soon", html);
             Assert.Contains("/settings/connections", html);
         }
     }
