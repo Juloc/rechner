@@ -11,6 +11,9 @@ public static class LiveNumbers
         // TO SWITCH ON after the base lift: add `{ Readings = true }` here (no glow, asks nothing while the page is hidden, asks once when it is visible again)
         new(page, address, HostsTicker.Stream, inner);
 
+    /// <summary>The machine bar over what a region shows: part of the region, so its facts and its "Live" follow the numbers. Without a list of machines there is no bar.</summary>
+    public static IComponent[] Under(Machines machines, string path, params IComponent[] content) => machines.All.Count > 0 ? [new MachineBar(machines, path), .. content] : content;
+
     /// <summary>A problem that may be gone at the next ask: JulOS or the agent did not answer. Everything else is JulOS's or the agent's answer.</summary>
     public static bool Momentary(HostProblem problem) => problem is HostProblem.Away or HostProblem.Unreadable;
 

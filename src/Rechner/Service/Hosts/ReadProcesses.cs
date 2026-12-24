@@ -35,7 +35,7 @@ public sealed class ReadProcesses(IHostSource source, IHubPerson people, Process
         var search = (c.In.Search ?? "").Trim();
         IReadOnlyList<ProcessInfo> rows = c.In.Tree ? ProcessRules.Tree(all, filter, search) : ProcessRules.Flat(all, filter, search, ProcessRules.SortKey(c.In.Sort), c.In.Descending);
         // a reading that failed has no rows: it must not take the view's places away
-        if (reading.Problem == HostProblem.None) rows = orders.Keep(c.In.Order, c.Caller.UserId, rows);
+        if (reading.Problem == HostProblem.None) rows = orders.Keep(c.In.Order, c.Caller.UserId, rows, c.In.Tree || !reading.Complete ? null : all);
         var panel = panelAsked is { } p1 ? all.FirstOrDefault(p => p.Pid == p1.Pid) : null;
         var parent = panel is null ? null : all.FirstOrDefault(p => p.Pid == panel.ParentPid)?.Name;
         return new ProcessList(new(hosts, host, reading.Problem), rows, ProcessRules.Count(all), panel, parent);

@@ -46,4 +46,7 @@ public static class ProcessRef
         hostIndex = BitConverter.ToInt16(b.Slice(4, 2));
         return b[15] == 1 && pid > 0 && hostIndex >= 0;
     }
+
+    /// <summary>The id of the row of a process that has ended: another one than while it ran, so the page takes its old row out whole (its tick and marks with it), and one that opens no panel.</summary>
+    public static Guid Ended(int hostIndex, int pid) => new(pid, (short)hostIndex, 0x7000, 0x80, 0, 0, 0, 0, 0, 0, 2);
 }

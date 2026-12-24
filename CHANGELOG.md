@@ -4,7 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
-- Overview, Performance, Processes and Services change their numbers by themselves, without a reload: every 10, 5, 5 and 30 seconds, only while the page is looked at. Rows of the processes keep their places until the page is opened again or a column is clicked. A machine that goes off is shown as off, and only the machine that is shown is asked.
+- Overview, Performance, Processes and Services change their numbers by themselves, without a reload: every 10, 5, 5 and 30 seconds, only while the page is looked at. Rows of the processes keep their places until the page is opened again or a column is clicked. A machine that goes off is shown as off, without "Live" above it, and only the machine that is shown is asked. In the list of processes an ended one stays in its row, dimmed, until a new one takes the place.
 - An app update is only offered when it is newer than the version that really runs on the machine: an app rolled out past the store could be offered an older one. Such an app has no key ("Not from the store"): the store would write its own recipe over the file on the machine. When what runs cannot be read, no app update starts.
 - The restart key was missing on a machine that has only the system service (no session agent): JulOS passes the question for its permission words to nobody there. The restart is offered now, and the agent itself refuses what its file does not allow.
 - The notice that apps and agents are missing leads to the store of JulOS, where the right is given. On a phone two long versions show the new one whole.

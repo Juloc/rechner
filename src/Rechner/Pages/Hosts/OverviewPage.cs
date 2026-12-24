@@ -83,20 +83,19 @@ public sealed class OverviewPage(ReadOverview read, HostsTicker ticker) : Page
                 RowAction.Link(ref h, "/soon/", "shutdown", "", "mb.shutdown", "power");
             },
         };
-        return
+        return LiveNumbers.Under(new Machines(_data.Hosts, null), "/",
         [
             new El(Tag.H2, new T("overview.how")).Class("sec"),
             Tiles(),
             new El(Tag.Div, Items("overview.must", _data.Must), Items("overview.risky", _data.Risky)).Class("ov-two"),
             new El(Tag.H2, new T("overview.machines")).Class("sec"),
             machines,
-        ];
+        ]);
     }
 
     public override void Define(PageBody page)
     {
         page.Title("overview.title").Sub("overview.sub");
-        if (_data!.Problem == HostProblem.None) page.Add(new MachineBar(new Machines(_data.Hosts, null), "/"));
         page.Add(LiveNumbers.Region(HostsTicker.Overview, "/overview/live", Content()));
     }
 }

@@ -218,7 +218,7 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
                 P(1, "cron", 650, "root", ProcState.Sleep, OriginKind.Service, "cron.service", 0.0, 3, 0, 0, 1, 88 * Day);
                 break;
         }
-        return new(HostReading<ProcessInfo>.Of(rows));
+        return new(HostReading<ProcessInfo>.Of(rows, complete: true));
     }
 
     // ---- services -------------------------------------------------------------------------------------------------------------------------------

@@ -58,7 +58,7 @@ public sealed class ServicesPage(ReadServices read, HostsTicker ticker) : Page
     /// <summary>What stands in the page's region: the list (search and chips in its head are not touched by an update), or why there is none.</summary>
     internal IComponent[] Content()
     {
-        if (_list!.Machines.Failed) return [ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null)];
+        if (_list!.Machines.Failed) return LiveNumbers.Under(_list.Machines, "/services", ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null));
         var host = _list.Machines.Selected!;
         IComponent empty = host.Online ? new EmptyState(Ic.Search, "svc.none", "svc.none_text") : new EmptyState("power", "host.is_off", "host.is_off_text");
         var table = new Table<MachineService>(_list!.Rows, Columns, "svc.none")
@@ -75,13 +75,12 @@ public sealed class ServicesPage(ReadServices read, HostsTicker ticker) : Page
             },
             Foot = new Say("svc.shown", ("n", _list!.Rows.Count.ToString(CultureInfo.InvariantCulture)), ("all", _list!.Counts.All.ToString(CultureInfo.InvariantCulture))),
         };
-        return [table];
+        return LiveNumbers.Under(_list.Machines, "/services", table);
     }
 
     public override void Define(PageBody page)
     {
         page.Title("svc.title").Sub("svc.sub");
-        if (_list!.Machines.All.Count > 0) page.Add(new MachineBar(_list.Machines, "/services"));
         page.Add(LiveNumbers.Region(HostsTicker.Services, With(_filter).Replace("/services?", "/services/live?"), Content()));
     }
 }

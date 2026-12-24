@@ -223,15 +223,20 @@ public sealed class LiveNumbersTests : IAsyncLifetime
         var region = Region(await Text(url + "?host=" + FakeJulos.Heim));             // opened while it is off
         Assert.StartsWith(address, region.Address);
         Assert.Contains(Off, region.Inner);
+        Assert.DoesNotContain("mb-live", region.Inner);
         Assert.Equal(region.Inner.Trim(), (await Text(region.Address, part: true)).Trim());
 
         _julos.HostsJson = online;
         await Cached();
-        Assert.DoesNotContain(Off, await Text(region.Address, part: true));
+        var back = await Text(region.Address, part: true);
+        Assert.DoesNotContain(Off, back);
+        Assert.Contains("mb-live", back);
 
         _julos.HostsJson = off;
         await Cached();
-        Assert.Contains(Off, await Text(region.Address, part: true));
+        var gone = await Text(region.Address, part: true);
+        Assert.Contains(Off, gone);
+        Assert.DoesNotContain("mb-live", gone);
     }
 
     [Theory]
@@ -246,7 +251,9 @@ public sealed class LiveNumbersTests : IAsyncLifetime
         _clock.Now += HostsTicker.Patience - TimeSpan.FromSeconds(1);
         Assert.Equal(HttpStatusCode.NotFound, (await Get(address, _token, part: true)).StatusCode);
         _clock.Now += TimeSpan.FromSeconds(1);
-        Assert.Contains(Problem, await Text(address, part: true));
+        var failed = await Text(address, part: true);
+        Assert.Contains(Problem, failed);
+        Assert.DoesNotContain("mb-live", failed);
 
         _julos.HostsFail = null;
         await Cached();
@@ -257,11 +264,35 @@ public sealed class LiveNumbersTests : IAsyncLifetime
     }
 
     [Fact]
+    public void An_ended_process_keeps_its_place_until_a_new_one_takes_it()
+    {
+        var clock = new Clock();
+        var orders = new ProcessOrders(clock);
+        var me = Guid.NewGuid();
+        var token = ProcessOrders.NewToken();
+        static string Said(IReadOnlyList<ProcessInfo> rows) => string.Join(',', rows.Select(r => r.State == ProcState.Ended ? "-" + r.Name : r.Name));
+        string Look(IReadOnlyList<ProcessInfo> shown, IReadOnlyList<ProcessInfo>? living = null) => Said(orders.Keep(token, me, shown, living ?? shown));
+        ProcessInfo a = Row(1, "a", 3), b = Row(2, "b", 2), c = Row(3, "c", 1), d = Row(4, "d", 9), e = Row(5, "e", 8);
+
+        Assert.Equal("a,b,c", Look([a, b, c]));
+        Assert.Equal("a,-b,c,d", Look([d, a, c]));                  // b ended just now: the new one goes to the end
+        clock.Now += ProcessOrders.Shown;
+        Assert.Equal("a,e,c,d", Look([e, d, a, c]));                // shown for a round: the next new one takes the place
+        Assert.Equal("-a,e,c,d", Look([e, d, c]));
+        Assert.Equal("-a,e,c,d,b", Look([e, d, c, b]));            // not yet a round: the end again
+        Assert.Equal("-a,e,c,d,b", Look([e, d, b], [e, d, b, c]));        // c only left the filter: it stays as it is
+        clock.Now += ProcessOrders.Shown;
+        Assert.Equal("a,e,c,d,b", Look([a, e, c, d, b]));
+    }
+
+    [Fact]
     public async Task The_rows_of_an_open_processes_page_do_not_jump()
     {
         static string Agent(params (int Pid, string Name, double Cpu)[] rows) => "{\"processes\":[" + string.Join(',', rows.Select(r =>
             $$$"""{"pid":{{{r.Pid}}},"ppid":0,"name":"{{{r.Name}}}","user":"root","state":"S","cpu":{{{r.Cpu.ToString(System.Globalization.CultureInfo.InvariantCulture)}}},"rss":1048576,"threads":1,"start":1700000000,"nice":0,"cmd":""}""")) + "],\"count\":" + rows.Length + ",\"truncated\":false,\"windowMs\":400}";
-        static List<string> Listed(string html) => Regex.Matches(html, "panel=[0-9a-f-]+\"[^>]*>(proc-[a-z]+)<").Select(m => m.Groups[1].Value).ToList();
+        static List<string> Listed(string html) => Regex.Matches(html, ">(proc-[a-z]+)<").Select(m => m.Groups[1].Value).ToList();
+        // the whole row of one process, and the number on the chip of all processes
+        static string Line(string html, string name) => Regex.Matches(html, "<tr[^>]*class=\"t-row[^>]*>.*?</tr>", RegexOptions.Singleline).Select(m => m.Value).Single(r => r.Contains(">" + name + "<"));
 
         _julos.SetAgent(FakeJulos.Heim, "/v1/host/processes", 200, Agent((11, "proc-a", 30), (12, "proc-b", 20), (13, "proc-c", 10)));
         var page = await Text("/processes?host=" + FakeJulos.Heim);
@@ -270,7 +301,23 @@ public sealed class LiveNumbersTests : IAsyncLifetime
 
         _julos.SetAgent(FakeJulos.Heim, "/v1/host/processes", 200, Agent((13, "proc-c", 90), (14, "proc-d", 50), (11, "proc-a", 5)));
         await Task.Delay(JulosHosts.ProcessKeep + TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
-        Assert.Equal(["proc-a", "proc-c", "proc-d"], Listed(await Text(address, part: true)));
-        Assert.Equal(["proc-c", "proc-d", "proc-a"], Listed(await Text("/processes?host=" + FakeJulos.Heim)));     // a new look sorts anew
+        // b has ended: its row stays where it was, dimmed and without anything to do; the new one goes to the end
+        var next = await Text(address, part: true);
+        Assert.Equal(["proc-a", "proc-b", "proc-c", "proc-d"], Listed(next));
+        var ended = Line(next, "proc-b");
+        Assert.Contains("t-row off", ended);
+        Assert.Contains("Ended", ended);
+        Assert.DoesNotContain("checkbox", ended);
+        Assert.DoesNotContain("/soon/", ended);
+        Assert.DoesNotContain("href=", ended);
+        Assert.Contains("checkbox", Line(next, "proc-a"));
+        Assert.DoesNotContain("value=\"12\"", next);
+        Assert.Matches("3 of 3", next);                                                                             // only the living are counted
+
+        // the next new one takes the ended place; nothing else moves
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/processes", 200, Agent((13, "proc-c", 90), (14, "proc-d", 50), (11, "proc-a", 5), (15, "proc-e", 1)));
+        await Task.Delay(JulosHosts.ProcessKeep + TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
+        Assert.Equal(["proc-a", "proc-e", "proc-c", "proc-d"], Listed(await Text(address, part: true)));
+        Assert.Equal(["proc-c", "proc-d", "proc-a", "proc-e"], Listed(await Text("/processes?host=" + FakeJulos.Heim)));     // a new look sorts anew
     }
 }

@@ -13,6 +13,7 @@ public static class Tags
             case ProcState.Run: StateTag.Write(ref h, "ok", "state.run"); break;
             case ProcState.Sleep: Badge.Write(ref h, "state.sleep", "no", "moon", true); break;
             case ProcState.Hang: Badge.Write(ref h, "state.hang", "danger", null, true); break;
+            case ProcState.Ended: Badge.Write(ref h, "state.ended", "no", "circle", true); break;
             default: Badge.Write(ref h, "state.zombie", "warn", null, true); break;
         }
     }

@@ -178,6 +178,7 @@ state.run = Läuft
 state.sleep = Schläft
 state.hang = Hängt
 state.zombie = Zombie
+state.ended = Beendet
 panel.where = PID {pid} · {host}
 panel.cpu = CPU, letzte 60 s
 panel.details = Details

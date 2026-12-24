@@ -86,23 +86,24 @@ public sealed class ProcessesPage(ReadProcesses read, HostsTicker ticker) : Page
         var ramTotalMb = Math.Max(1, host.MemTotalGb * 1024);
         return
         [
-            new("proc.col.name", (ref Html h, ProcessInfo p) => h.Text(p.Name)) { SortKey = "name", Width = ColumnWidth.Medium, Link = (ref Html h, ProcessInfo p) => h.Set(Attr.Href, "/processes?host=" + hostId + "&panel=" + panel(p)) },
+            new("proc.col.name", (ref Html h, ProcessInfo p) => h.Text(p.Name)) { SortKey = "name", Width = ColumnWidth.Medium, Link = (ref Html h, ProcessInfo p) => { if (p.State != ProcState.Ended) h.Set(Attr.Href, "/processes?host=" + hostId + "&panel=" + panel(p)); } },
             new("proc.col.state", static (ref Html h, ProcessInfo p) => Tags.Process(ref h, p.State)) { SortKey = "state", State = true },
             new("proc.col.origin", static (ref Html h, ProcessInfo p) => Origin(ref h, p)) { SortKey = "origin", From = ColumnFrom.M, Width = ColumnWidth.Medium },
-            new("proc.col.pid", static (ref Html h, ProcessInfo p) => h.Number(p.Pid)) { SortKey = "pid", End = true, From = ColumnFrom.M, PhoneHide = true },
+            new("proc.col.pid", static (ref Html h, ProcessInfo p) => { if (p.State != ProcState.Ended) h.Number(p.Pid); }) { SortKey = "pid", End = true, From = ColumnFrom.M, PhoneHide = true },
             new("proc.col.user", static (ref Html h, ProcessInfo p) => h.Text(p.User)) { SortKey = "user", From = ColumnFrom.L, PhoneHide = true },
-            new("proc.col.cpu", static (ref Html h, ProcessInfo p) => { new Meter(Math.Min(p.Cpu, 100), 100) { Bare = true, LabelKey = "proc.col.cpu", MinPercent = 0 }.Write(ref h); h.Text(" " + Fmt.Percent1(ref h, p.Cpu)); }) { SortKey = "cpu", End = true, Width = ColumnWidth.Narrow },
-            new("proc.col.ram", (ref Html h, ProcessInfo p) => { new Meter(Math.Min(p.RamMb, ramTotalMb), ramTotalMb) { Bare = true, LabelKey = "proc.col.ram", MinPercent = 0 }.Write(ref h); h.Text(" " + Fmt.Mb(ref h, p.RamMb)); }) { SortKey = "ram", End = true, From = ColumnFrom.M, PhoneHide = true, Width = ColumnWidth.Narrow },
-            new("proc.col.disk", static (ref Html h, ProcessInfo p) => h.T("proc.rw", ("r", Fmt.Mb(ref h, p.DiskReadMb)), ("w", Fmt.Mb(ref h, p.DiskWriteMb)))) { End = true, From = ColumnFrom.Xl, PhoneHide = true },
-            new("proc.col.threads", static (ref Html h, ProcessInfo p) => h.Number(p.Threads)) { End = true, From = ColumnFrom.Xl, PhoneHide = true },
-            new("proc.col.up", static (ref Html h, ProcessInfo p) => Fmt.Uptime(ref h, p.UptimeMinutes)) { SortKey = "up", End = true, From = ColumnFrom.Xl, PhoneHide = true },
+            new("proc.col.cpu", static (ref Html h, ProcessInfo p) => { if (p.State == ProcState.Ended) return; new Meter(Math.Min(p.Cpu, 100), 100) { Bare = true, LabelKey = "proc.col.cpu", MinPercent = 0 }.Write(ref h); h.Text(" " + Fmt.Percent1(ref h, p.Cpu)); }) { SortKey = "cpu", End = true, Width = ColumnWidth.Narrow },
+            new("proc.col.ram", (ref Html h, ProcessInfo p) => { if (p.State == ProcState.Ended) return; new Meter(Math.Min(p.RamMb, ramTotalMb), ramTotalMb) { Bare = true, LabelKey = "proc.col.ram", MinPercent = 0 }.Write(ref h); h.Text(" " + Fmt.Mb(ref h, p.RamMb)); }) { SortKey = "ram", End = true, From = ColumnFrom.M, PhoneHide = true, Width = ColumnWidth.Narrow },
+            new("proc.col.disk", static (ref Html h, ProcessInfo p) => { if (p.State != ProcState.Ended) h.T("proc.rw", ("r", Fmt.Mb(ref h, p.DiskReadMb)), ("w", Fmt.Mb(ref h, p.DiskWriteMb))); }) { End = true, From = ColumnFrom.Xl, PhoneHide = true },
+            new("proc.col.threads", static (ref Html h, ProcessInfo p) => { if (p.State != ProcState.Ended) h.Number(p.Threads); }) { End = true, From = ColumnFrom.Xl, PhoneHide = true },
+            new("proc.col.up", static (ref Html h, ProcessInfo p) => { if (p.State != ProcState.Ended) Fmt.Uptime(ref h, p.UptimeMinutes); }) { SortKey = "up", End = true, From = ColumnFrom.Xl, PhoneHide = true },
         ];
     }
 
     private int HostIndex(HostSummary host) { var i = _list!.Machines.All.ToList().FindIndex(m => m.Id == host.Id); return Math.Max(i, 0); }
 
     private TableSelection<ProcessInfo> Chosen() => new("/soon/end", "pid", static (ref Html h, ProcessInfo p) => h.Set(Attr.Value, p.Pid.ToString(CultureInfo.InvariantCulture)),
-        new BulkAction("act.priority", "priority", "sliders"), new BulkAction("act.force", "force", "x-circle"), new BulkAction("act.end", "end", "power", ButtonKind.Primary));
+        new BulkAction("act.priority", "priority", "sliders"), new BulkAction("act.force", "force", "x-circle"), new BulkAction("act.end", "end", "power", ButtonKind.Primary))
+    { Choosable = static p => p.State != ProcState.Ended };
 
     internal bool Loaded => _list is not null;
 
@@ -113,7 +114,7 @@ public sealed class ProcessesPage(ReadProcesses read, HostsTicker ticker) : Page
     /// <summary>What stands in the page's region: the table (search, chips and view in its head, ticks and an open menu are not touched by an update), or why there is none.</summary>
     internal IComponent[] Content()
     {
-        if (_list!.Machines.Failed) return [ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null)];
+        if (_list!.Machines.Failed) return LiveNumbers.Under(_list.Machines, "/processes", ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null));
         var host = _list!.Machines.Selected!;
         var index = HostIndex(host);
         IReadOnlyList<ProcessInfo> rows = _list!.Rows;
@@ -132,33 +133,34 @@ public sealed class ProcessesPage(ReadProcesses read, HostsTicker ticker) : Page
             LabelKey = "proc.title", Explorer = true, Key = "procs", Head = Bar(), Empty = empty, Children = children,
             Sort = _tree ? null : _sort,
             Selection = host.Online ? sel : null,
-            Panel = new TablePanel<ProcessInfo>("/processes/", "/panel", p => ProcessRef.Of(index, p.Pid)) { IsOpen = p => open is not null && p.Pid == open.Pid },
-            RowMenu = new TableMenu<ProcessInfo>(p => ProcessRef.Of(index, p.Pid),
-                MenuItem.Link("act.details", "/processes?host=" + host.Id + "&panel=" + TableMenu<ProcessInfo>.IdMark, "info"),
-                MenuItem.Link("act.priority_menu", "/soon/priority", "sliders"),
-                MenuItem.Link("act.copy_command", "/soon/copy", "copy"),
+            // an ended row is dimmed and has nothing to do: no tick, no panel, no action, no menu
+            Off = static p => p.State == ProcState.Ended,
+            Panel = new TablePanel<ProcessInfo>("/processes/", "/panel", p => ProcessRef.Of(index, p.Pid)) { Has = static p => p.State != ProcState.Ended, IsOpen = p => open is not null && p.Pid == open.Pid },
+            RowMenu = new TableMenu<ProcessInfo>(p => p.State == ProcState.Ended ? ProcessRef.Ended(index, p.Pid) : ProcessRef.Of(index, p.Pid),
+                MenuItem.Link("act.details", "/processes?host=" + host.Id + "&panel=" + TableMenu<ProcessInfo>.IdMark, "info").Not("ended"),
+                MenuItem.Link("act.priority_menu", "/soon/priority", "sliders").Not("ended"),
+                MenuItem.Link("act.copy_command", "/soon/copy", "copy").Not("ended"),
                 MenuItem.Separator(),
-                MenuItem.Link("act.end", "/soon/end", "power"),
-                MenuItem.Link("act.force_now", "/soon/force", "x-circle", danger: true)) { Button = false },
+                MenuItem.Link("act.end", "/soon/end", "power").Not("ended"),
+                MenuItem.Link("act.force_now", "/soon/force", "x-circle", danger: true).Not("ended")) { Button = false, Flags = static p => p.State == ProcState.Ended ? "ended" : "" },
             Actions = static (ref Html h, ProcessInfo p) =>
             {
-                if (p.State == ProcState.Zombie) { RowAction.Gap(ref h); RowAction.Gap(ref h); RowAction.Gap(ref h); return; }
+                if (p.State is ProcState.Zombie or ProcState.Ended) { RowAction.Gap(ref h); RowAction.Gap(ref h); RowAction.Gap(ref h); return; }
                 RowAction.Link(ref h, "/soon/", "priority", "", "act.priority", "sliders");
                 RowAction.Link(ref h, "/soon/", "force", "", "act.force", "x-circle", RowKind.Danger);
                 RowAction.Link(ref h, "/soon/", "end", "", "act.end", "power");
             },
-            Foot = new Say("proc.shown", ("n", _list!.Rows.Count.ToString(CultureInfo.InvariantCulture)), ("all", _list!.Counts.All.ToString(CultureInfo.InvariantCulture))),
+            Foot = new Say("proc.shown", ("n", _list!.Rows.Count(p => p.State != ProcState.Ended).ToString(CultureInfo.InvariantCulture)), ("all", _list!.Counts.All.ToString(CultureInfo.InvariantCulture))),
         };
-        return [table];
+        return LiveNumbers.Under(_list.Machines, "/processes", table);
     }
 
     public override void Define(PageBody page)
     {
         page.Title("proc.title").Sub("proc.sub");
-        if (_list!.Machines.All.Count > 0) page.Add(new MachineBar(_list.Machines, "/processes"));
         var live = Address().Replace("/processes?", "/processes/live?") + (_panelId is { } id ? "&" + TablePanel<ProcessInfo>.Query + "=" + id : "") + "&o=" + _order;
         page.Add(LiveNumbers.Region(HostsTicker.Processes, live, Content()));
-        if (_list.Machines.Failed) return;
+        if (_list!.Machines.Failed) return;
         var host = _list.Machines.Selected!;
         var sel = Chosen();
         if (host.Online) page.Add(new ActionBar(null, null) { Pill = true, SelectionForm = sel.FormId, SelectionActions = sel.PillActions() });

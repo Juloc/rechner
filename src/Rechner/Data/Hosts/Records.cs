@@ -38,7 +38,7 @@ public sealed record HostReading<T>(IReadOnlyList<T> Rows, HostProblem Problem =
 public enum HostState { On, Warn, Down }
 
 /// <summary>The state of a process as the machine tells it.</summary>
-public enum ProcState { Run, Sleep, Hang, Zombie }
+public enum ProcState { Run, Sleep, Hang, Zombie, Ended }
 
 /// <summary>Where a process belongs to: the system itself, a service, a container, a person's session or a schedule. <c>Name</c> of <see cref="ProcessInfo.Origin"/> is the data (the service's name).</summary>
 public enum OriginKind { System, Service, Container, User, Schedule }
