@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- The overview leads to JulOS to add a machine, and from each row to its name, its agent and its removal: JulOS keeps the one list of the machines.
 - The question before a restart says how many packages go in first when a kernel waits.
 - The app is called Machines in English and Rechner in German (the id, the address and the repository stay for now).
 - An app update is only offered when it is newer than the version that really runs on the machine: an app rolled out past the store could be offered an older one. Such an app has no key ("Not from the store"): the store would write its own recipe over the file on the machine. When what runs cannot be read, no app update starts.

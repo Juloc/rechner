@@ -667,3 +667,5 @@ upd.why_not.by_hand = Nicht aus dem Store
 updcode.own_changes = eigene Einstellungen gingen verloren
 updcode.database_major = die Datenbank müsste mit umziehen
 updcode.not_newer = es läuft schon eine neuere Version
+host.add = Rechner hinzufügen
+host.manage = In JulOS verwalten

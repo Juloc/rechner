@@ -65,6 +65,10 @@ public sealed class OverviewPage(ReadOverview read) : Page
     public override void Define(PageBody page)
     {
         page.Title("overview.title").Sub("overview.sub");
+        // the list of the machines is JulOS's: there a machine is added, and named, paired or removed (the last icon of its row)
+        var site = _data.Site;
+        if (site is not null && _data.Problem is (HostProblem.None or HostProblem.NoHosts))
+            page.Add(new ActionBar(null, null, [new LinkButton(site + "/hosts/new", "host.add", ButtonKind.Primary) { IconName = "plus", NewTab = true }]) { Pill = true });
         if (_data.Problem != HostProblem.None) { page.Add(ProblemView.For(_data.Problem, false)); return; }
         page.Add(new MachineBar(new Machines(_data.Hosts, null), "/"));
         page.Add(new El(Tag.H2, new T("overview.how")).Class("sec"));
@@ -74,14 +78,20 @@ public sealed class OverviewPage(ReadOverview read) : Page
         page.Add(new Table<HostSummary>(_data.Hosts, Columns(), "overview.none")
         {
             LabelKey = "overview.machines", Explorer = true,
-            Actions = static (ref Html h, HostSummary x) =>
+            Actions = (ref Html h, HostSummary x) =>
             {
-                if (!x.Online) { RowAction.Gap(ref h); RowAction.Gap(ref h); RowAction.Gap(ref h); RowAction.Gap(ref h); return; }
+                if (!x.Online) { RowAction.Gap(ref h); RowAction.Gap(ref h); RowAction.Gap(ref h); RowAction.Gap(ref h); Manage(ref h, site, x); return; }
                 RowAction.Link(ref h, "/performance?host=", x.Id, "", "nav.performance", "activity");
                 RowAction.Link(ref h, "/processes?host=", x.Id, "", "nav.processes", "list");
                 RowAction.Link(ref h, "/soon/", "restart", "", "mb.restart", "refresh");
                 RowAction.Link(ref h, "/soon/", "shutdown", "", "mb.shutdown", "power");
+                Manage(ref h, site, x);
             },
         });
+    }
+
+    private static void Manage(ref Html h, string? site, HostSummary x)
+    {
+        if (site is not null) RowAction.Link(ref h, site + "/hosts/", x.Id, "", "host.manage", "sliders", newTab: true);
     }
 }

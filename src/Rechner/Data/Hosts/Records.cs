@@ -120,7 +120,11 @@ public sealed record HostUpdates(string HostId, string Name, HostState State, Co
 /// <summary>Something that needs a look: its kind (the key of its texts), how bad, the machine, the thing it is about (data), two numbers for its words and where "look" leads.</summary>
 public sealed record AttentionItem(string Kind, bool Danger, string Icon, string Host, string Subject, int N, int M, string Href, string ActionKey);
 
-public sealed record OverviewData(IReadOnlyList<HostSummary> Hosts, IReadOnlyList<AttentionItem> Must, IReadOnlyList<AttentionItem> Risky, int LastCopyHour, HostProblem Problem = HostProblem.None);
+public sealed record OverviewData(IReadOnlyList<HostSummary> Hosts, IReadOnlyList<AttentionItem> Must, IReadOnlyList<AttentionItem> Risky, int LastCopyHour, HostProblem Problem = HostProblem.None)
+{
+    /// <summary>JulOS as a person opens it (https, no slash at the end), where a machine is added, named, paired and removed; null when the machines do not come from a JulOS with such an address.</summary>
+    public string? Site { get; init; }
+}
 
 /// <summary>
 /// One reading of a machine for the history: the minute it stands for (UTC, whole minute), how many minutes the row covers (1 = one minute, 5 = a folded row), the loads in per cent, the rates in MB/s, and the temperature when the machine has a sensor.

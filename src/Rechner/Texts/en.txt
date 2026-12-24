@@ -667,3 +667,5 @@ upd.why_not.by_hand = Not from the store
 updcode.own_changes = own settings would be lost
 updcode.database_major = the database would have to move too
 updcode.not_newer = a newer version already runs
+host.add = Add machine
+host.manage = Manage in JulOS
