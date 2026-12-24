@@ -13,7 +13,8 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
     public const string Heim = "heim", Werk = "werk", Pve = "pve", Win = "win";
     private const int Points = 60;
 
-    private long Minute => time.GetUtcNow().ToUnixTimeSeconds() / 60;
+    // the step the numbers follow: a minute, or 5 seconds for the set that moves
+    private long Minute => time.GetUtcNow().ToUnixTimeSeconds() / (set?.Moves == true ? 5 : 60);
 
     /// <summary>A value between -1 and 1 that depends only on the seed and the step (a small integer hash).</summary>
     internal static double Noise(int seed, long step)
@@ -193,6 +194,8 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
                 P(2, "backup-job", 9981, "root", ProcState.Hang, OriginKind.Schedule, "cron", 0.0, 54, 0, 0, 2, 3 * Day, "/usr/local/bin/backup-job --to /backup");
                 P(1, "systemd-journald", 410, "root", ProcState.Sleep, OriginKind.Service, "systemd-journald", 0.0, 46, 0, 120, 1, 41 * Day);
                 P(1, "Xorg", 1204, "root", ProcState.Sleep, OriginKind.Service, "gdm.service", 0.7, 142, 0, 0, 6, 41 * Day);
+                // the set that moves: a short job at the top of the load, 15 seconds there and 15 seconds gone, each time a new one
+                if (set?.Moves == true && m / 3 % 2 == 0) P(1, "thumbnails", 20000 + (int)(m / 6 % 1000), "media", ProcState.Run, OriginKind.Schedule, "cron", 31.0, 96, 4, 2, 4, 0, "/usr/local/bin/thumbnails");
                 break;
             case Werk:
                 P(0, "systemd", 1, "root", ProcState.Run, OriginKind.System, "", 0.0, 9, 0, 0, 1, 12 * Day, "/sbin/init");

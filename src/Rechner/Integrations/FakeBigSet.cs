@@ -4,9 +4,10 @@ using Rechner.Updates;
 namespace Rechner;
 
 /// <summary>Which made-up set the updates pages show in development: the one of the agreed design, or (setting <c>Fake:Set=big</c>) the big one.</summary>
-public sealed record FakeSet(bool Big)
+/// <param name="Moves">The numbers of the machines change every 5 seconds instead of every minute, and a process comes and goes: to look at the live pages with (<c>Fake:Moves</c> = 1).</param>
+public sealed record FakeSet(bool Big, bool Moves = false)
 {
-    public static FakeSet Of(IConfiguration settings) => new(string.Equals(settings["Fake:Set"], "big", StringComparison.OrdinalIgnoreCase));
+    public static FakeSet Of(IConfiguration settings) => new(string.Equals(settings["Fake:Set"], "big", StringComparison.OrdinalIgnoreCase), settings["Fake:Moves"] == "1");
 }
 
 /// <summary>
