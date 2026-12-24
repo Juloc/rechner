@@ -1,0 +1,112 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using Base.Web;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Rechner.Tests;
+
+/// <summary>
+/// Shutting down, restarting and restarting a service on the made-up machines: only with <c>rechner.act</c> (on the page and in the service), only after the question's own post, each order in the history; and "Later" on the first page.
+/// Nothing real is ever ordered: the only source is <see cref="FakeHosts"/> with its list of orders.
+/// </summary>
+public sealed partial class ActTests : IAsyncLifetime
+{
+    AppKit _kit = null!;
+    string _admin = "", _viewer = "";
+
+    [GeneratedRegex("name=\"__token\" value=\"([^\"]+)\"|name=\"([a-z_]*token[a-z_]*)\" value=\"([^\"]+)\"", RegexOptions.IgnoreCase)]
+    private static partial Regex Token();
+
+    public async ValueTask InitializeAsync()
+    {
+        // a person who may look and start updates but not act
+        _kit = await AppKit.StartAsync(background: false, services: null,
+            options: o => o with { Roles = [.. o.Roles, new("viewer", new Base.Core.Localized("Viewer", "Zuschauer"), ["rechner.read", "rechner.update"])] });
+        _admin = (await _kit.AddPersonAsync("Test Admin", "admin")).Token;
+        _viewer = (await _kit.AddPersonAsync("Test Viewer", "viewer")).Token;
+    }
+
+    public async ValueTask DisposeAsync() => await _kit.DisposeAsync();
+
+    FakeHosts Fake => _kit.App.Services.GetRequiredService<FakeHosts>();
+
+    async Task<(HttpStatusCode Status, string Body)> Get(string url, string who)
+    {
+        var request = _kit.Get(url, who);
+        request.Headers.Add("Accept-Language", "en");
+        var response = await _kit.Client.SendAsync(request);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    async Task<HttpResponseMessage> Post(string url, string who, params (string, string)[] fields)
+    {
+        // the form token of this person, from a page that has a form
+        var (_, html) = await Get("/", who);
+        var token = Regex.Match(html, "<input type=\"hidden\" name=\"([^\"]*)\" value=\"([^\"]*)\"");
+        var request = _kit.Get(url, who);
+        request.Method = HttpMethod.Post;
+        request.Headers.Add("Origin", "http://localhost");
+        request.Content = new FormUrlEncodedContent([new(token.Groups[1].Value, token.Groups[2].Value), .. fields.Select(f => new KeyValuePair<string, string>(f.Item1, f.Item2))]);
+        return await _kit.Client.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task Without_rechner_act_there_is_no_icon_no_page_and_no_order()
+    {
+        var (_, html) = await Get("/", _viewer);
+        Assert.DoesNotContain("/machines/", html);
+        Assert.Contains("/machines/heim/shutdown", (await Get("/", _admin)).Body);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Get("/machines/heim/shutdown", _viewer)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post("/machines/heim/shutdown", _viewer, ("confirm", "1"))).StatusCode);
+        // the key of a service on the first page is a way to the services for them; its question and its post are refused
+        Assert.Equal(HttpStatusCode.Forbidden, (await Get("/machines/heim/service?s=rsyslog", _viewer)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post("/machines/heim/service?s=rsyslog", _viewer, ("confirm", "1"))).StatusCode);
+        Assert.Empty(Fake.Orders);
+    }
+
+    [Fact]
+    public async Task A_machine_is_shut_down_only_by_the_post_of_the_question_and_it_stands_in_the_history()
+    {
+        var (status, question) = await Get("/machines/heim/shutdown", _admin);
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("switched on at the device", question);
+        Assert.Contains("JulOS", question);                                   // it runs Docker: the stronger question
+        Assert.DoesNotContain("JulOS", (await Get("/machines/pve/shutdown", _admin)).Body.Split("<main")[^1]);
+        Assert.Equal(HttpStatusCode.SeeOther, (await Post("/machines/heim/shutdown", _admin)).StatusCode);       // no "confirm": back to the question
+        Assert.Empty(Fake.Orders);
+        Assert.Equal(HttpStatusCode.SeeOther, (await Post("/machines/heim/shutdown", _admin, ("confirm", "1"))).StatusCode);
+        Assert.Equal(["poweroff heim"], Fake.Orders);
+        Assert.Equal(["machine.shutdown"], await _kit.ColumnAsync("select event from account_audit where event like 'machine.%'"));
+    }
+
+    [Fact]
+    public async Task A_restart_and_a_service_restart_order_once_and_only_a_listed_service()
+    {
+        await Post("/machines/pve/restart", _admin, ("confirm", "1"));
+        Assert.Contains("data-dialog", (await Get("/", _admin)).Body);
+        // the first page orders nothing by itself, and the question's page only by its own post
+        await Post("/", _admin, ("do", "service"), ("host", "heim"), ("unit", "rsyslog"));
+        await Post("/machines/heim/service?s=rsyslog", _admin);
+        Assert.Equal(["reboot pve"], Fake.Orders);
+        Assert.NotEqual(HttpStatusCode.SeeOther, (await Post("/machines/heim/service?s=no-such-unit", _admin, ("confirm", "1"))).StatusCode);
+        Assert.Equal(HttpStatusCode.SeeOther, (await Post("/machines/heim/service?s=rsyslog", _admin, ("confirm", "1"))).StatusCode);
+        for (var i = 0; i < 50 && Fake.Orders.Count < 2; i++) await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Equal(["reboot pve", "service heim rsyslog"], Fake.Orders);
+        Assert.Equal(["machine.restart", "service.restart"], await _kit.ColumnAsync("select event from account_audit where event like '%restart' order by id"));
+    }
+
+    [Fact]
+    public async Task Later_takes_a_need_away_for_the_person_and_undo_brings_it_back()
+    {
+        var (_, before) = await Get("/", _admin);
+        var id = Regex.Match(before, "name=\"later\" value=\"([^\"]+)\"").Groups[1].Value;
+        Assert.NotEmpty(id);
+        Assert.Equal(HttpStatusCode.SeeOther, (await Post("/", _admin, ("later", id))).StatusCode);
+        var after = (await Get("/", _admin)).Body;
+        Assert.DoesNotContain(id, after);
+        Assert.Contains("1 put off", after);
+        Assert.Contains(id, (await Get("/", _viewer)).Body);                   // only for the one who pressed
+        await Post("/?undo=" + id, _admin);
+        Assert.Contains(id, (await Get("/", _admin)).Body);
+    }
+}

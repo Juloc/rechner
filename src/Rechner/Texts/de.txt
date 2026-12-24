@@ -41,7 +41,7 @@ host.col.now = CPU
 host.col.ram_now = RAM
 host.col.disk = Platte
 host.col.updates = Updates
-host.col.up = Läuft seit
+host.col.up = Läuft
 # ---- performance
 perf.title = Leistung
 perf.sub = Alles auf einen Blick; ein Klick auf eine Kachel zeigt sie groß.
@@ -690,3 +690,5 @@ month.9 = Sep
 month.10 = Okt
 month.11 = Nov
 month.12 = Dez
+power.service_title = Dienst {name} neu starten?
+power.service_q = Er ist auf {host} für einen Moment weg.

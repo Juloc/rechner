@@ -3,30 +3,8 @@ using Rechner.Hosts;
 
 namespace Rechner;
 
-// stopgap: belongs in base (CODE-07). The tiles of the first page and of the performance page: a label over a big value over a line, the performance tile with the last minute as a line. They write classes of the kit and
+// stopgap: belongs in base (CODE-07). The tiles of the performance page: a label over a big value over a line, the performance tile with the last minute as a line. They write classes of the kit and
 // of Assets/app.css only (no style, no colour value, COLOR-01).
-
-/// <summary>One tile of the status row: its label, a big value, a line under it, a tone for what is off ("d" danger, "w" warn) and where it leads.</summary>
-public readonly record struct StatTile(string LabelKey, IComponent Value, IComponent Sub, string Tone = "", string? Href = null);
-
-/// <summary>The row of five tiles over the first page ("How is it going"): numbers first, each a link to the page that lists what it counts. The kit's <see cref="NumberStrip"/> holds four at most, so it is a part of its own here.</summary>
-public sealed class StatTiles(string labelKey, params StatTile[] tiles) : IComponent
-{
-    public void Write(ref Html h)
-    {
-        h.Open(Tag.Div); h.Class("stat-tiles"u8); h.Set(Attr.Role, "group"); h.AttrT(Attr.AriaLabel, labelKey);
-        foreach (var t in tiles)
-        {
-            h.Open(t.Href is null ? Tag.Div : Tag.A); h.Class("stat-tile"u8); if (t.Tone.Length > 0) h.Class(t.Tone);
-            if (t.Href is not null) h.Set(Attr.Href, t.Href);
-            h.Open(Tag.Span); h.Class("k"u8); h.T(t.LabelKey); h.Close(Tag.Span);
-            h.Open(Tag.B); t.Value.Write(ref h); h.Close(Tag.B);
-            h.Open(Tag.Span); h.Class("k"u8); t.Sub.Write(ref h); h.Close(Tag.Span);
-            h.Close(t.Href is null ? Tag.Div : Tag.A);
-        }
-        h.Close(Tag.Div);
-    }
-}
 
 /// <summary>The words of a performance tile and of its big view: one place for the title, the value and the line under it, so the tile and the big view say the same.</summary>
 public static class MetricWords

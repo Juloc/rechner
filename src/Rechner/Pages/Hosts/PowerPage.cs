@@ -1,5 +1,6 @@
 using Base.Core;
 using Base.Ui;
+using Rechner.Updates;
 
 namespace Rechner.Hosts;
 
@@ -78,5 +79,47 @@ public sealed class MachineRestartPage(ReadOrderQuestion read, RestartMachine or
     {
         page.Title("power.restart_bar");
         page.AddDialog(PowerQuestion.Of(_q, shutdown: false, "/machines/" + Uri.EscapeDataString(_id) + "/restart", Form.Problem));
+    }
+}
+
+/// <summary>The question before a service is restarted: what it does is away for a moment. Only the post of this question's own form orders it (also from the key of a row on the first page).</summary>
+[Page("/machines/{id}/service", RechnerPermissions.Act)]
+public sealed class ServiceRestartPage(ReadOrderQuestion read, RestartService order, TextCatalog texts) : Page
+{
+    private OrderQuestion _q = null!;
+    private string _id = "", _unit = "", _title = "";
+
+    public static string Address(string hostId, string unit) => "/machines/" + Uri.EscapeDataString(hostId) + "/service?s=" + Uri.EscapeDataString(unit);
+
+    public override async ValueTask Load(PageContext c)
+    {
+        _id = c.Route("id") ?? "";
+        _unit = c.Query("s") ?? "";
+        if (_unit.Length is 0 or > 100) { c.Fail(Error.NotFound()); return; }
+        var result = await c.Run(read, new MachineRef(_id));
+        if (!result.Ok) { c.Fail(result.Error!); return; }
+        _q = result.Value;
+        _title = new Words(texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage)).With("power.service_title", ("name", _unit));
+        if (!_q.Online && Form.Problem is null) c.Redirect("/");
+    }
+
+    public override async ValueTask<PageResult> Post(PageContext c, FormData form)
+    {
+        var id = c.Route("id") ?? "";
+        var unit = c.Query("s") ?? "";
+        if (form.Get("confirm") != "1") return PageResult.Redirect(Address(id, unit));
+        var done = await c.Run(order, new UnitRef(id, unit));
+        // pressed twice: the first press runs it, the row shows it
+        return done.Ok || done.Error!.Code == "sys.running" ? PageResult.Redirect("/") : PageResult.Again(done.Error!);
+    }
+
+    public override void Define(PageBody page)
+    {
+        page.TitleOf(_title);
+        page.AddDialog(new ConfirmDialog("power.service_title", [new El(Tag.P, new Say("power.service_q", ("host", _q.Name)))], "power.restart_go", Address(_id, _unit), "/", danger: false, icon: "restart", problem: Form.Problem)
+        {
+            TitleValues = [("name", _unit)],
+            Fields = [new HiddenField("confirm", "1")],
+        });
     }
 }

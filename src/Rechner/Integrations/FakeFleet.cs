@@ -77,7 +77,7 @@ public sealed partial class FakeHosts
         var result = new List<MachineFacts>();
         foreach (var (id, label, os, days, mem, disks) in new (string, string, string, int, double, DiskUse[])[]
         {
-            (Heim, "Homeserver", "Debian 13", 41, 32, [new("/", 480, 212), new("/backup", 2000, now >= 1 ? 1940 : 900)]),
+            (Heim, "Homeserver", "Debian 13", 41, 32, [new("/", 480, 212), new("/backup", 120, now >= 1 ? 116.4 : 48)]),
             (Pve, "Proxmox", "Proxmox VE", 88, 64, [new("/", 2000, 740)]),
             (Dev, "Entwicklung", "Debian 13", 18, 21, [new("/", 160, 96)]),
             (Werk, "Werkstatt", "Debian 12", 120, 4, [new("/", 64, soon >= 4 ? 58.4 : 31)]),
@@ -120,7 +120,7 @@ public sealed partial class FakeHosts
         return result;
     }
 
-    // a year by month, and for the disk that fills the last days at 30 GB each, so it is full in two
+    // a year by month, and for the disk that fills the last days, so it is full in two
     private static List<DiskDay> Days(IReadOnlyList<DiskUse> disks, DateOnly today)
     {
         var rows = new List<DiskDay>();
@@ -128,8 +128,8 @@ public sealed partial class FakeHosts
         {
             for (var month = 11; month >= 1; month--)
                 rows.Add(new(disk.Mount, today.AddMonths(-month), Math.Round(disk.UsedGb * (1 - 0.05 * month), 1), disk.TotalGb));
-            var fills = disk.Mount == "/backup" && disk.Percent > 90;
-            for (var day = 4; day >= 0; day--) rows.Add(new(disk.Mount, today.AddDays(-day), disk.UsedGb - (fills ? 30 * day : 0), disk.TotalGb));
+            var fills = disk.Mount == "/backup" && disk.Percent > 90;          // 1.8 GB a day: full in two
+            for (var day = 4; day >= 0; day--) rows.Add(new(disk.Mount, today.AddDays(-day), Math.Round(disk.UsedGb - (fills ? 1.8 * day : 0), 1), disk.TotalGb));
         }
         return rows;
     }

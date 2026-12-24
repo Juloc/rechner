@@ -9,7 +9,7 @@ namespace Rechner.Hosts;
 /// (<see cref="NeedsRules"/>). Without script every key is a form or a link; with script the keys answer in place and the page follows by itself.
 /// </summary>
 [Page("/", RechnerPermissions.Read)]
-public sealed class OverviewPage(ReadOverview read, HostsTicker ticker, StartSystemUpdate start, LaterNeed later, ShowNeed show, RestartService restart) : Page
+public sealed class OverviewPage(ReadOverview read, HostsTicker ticker, StartSystemUpdate start, LaterNeed later, ShowNeed show) : Page
 {
     private OverviewView? _view;
 
@@ -37,9 +37,6 @@ public sealed class OverviewPage(ReadOverview read, HostsTicker ticker, StartSys
                 if (run.Ok || run.Error!.Code == "sys.running") return PageResult.Redirect(self);
                 // what waits is not what the row stood for: the question, made of what waits now
                 return run.Error!.Code == "sys.changed" ? PageResult.Redirect(SystemInstallPage.Address(BoardRules.SystemId(host)) + "?changed=1") : PageResult.Again(run.Error!);
-            case "service":
-                var service = await c.Run(restart, new UnitRef(host, form.Get("unit")));
-                return service.Ok ? PageResult.Redirect(self) : PageResult.Again(service.Error!);
             default:
                 return PageResult.Redirect(self);
         }

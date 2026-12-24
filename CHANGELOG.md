@@ -4,6 +4,9 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- The first page says in one line how everything stands and lists what needs you in two columns, "Now" and "Soon": full disks (with how many days are left), security updates, machines that do not answer, hot machines, failed services, a long high load and a waiting restart. Each row has its key (look, update, restart) and "Later", which puts it off for a day and brings it back early when it gets worse. Below: four numbers with the last hour and the table of the machines, where a warning shows exactly when something is listed.
+- A machine can be shut down or restarted and a failed service restarted from the page, each with a question first; each order stands in your history. This needs the new right to act (administrators have it).
+- The filters of processes, services and system packages are one line with the chosen name in it.
 - On the updates pages every press stays where it is: the progress runs in the key itself (waiting, running with its share, done, try again), "Update all agents" says how far it is, a restart and the system packages are confirmed over the list, and skipping no longer reloads the page.
 - "Update all" takes the agents alone and says so. An app is started from its own row until the docker app can take all of them together.
 - Overview, Performance, Processes and Services change their numbers by themselves, without a reload: every 10, 5, 5 and 30 seconds, only while the page is looked at. Rows of the processes keep their places until the page is opened again or a column is clicked. A machine that goes off is shown as off, without "Live" above it, and only the machine that is shown is asked. In the list of processes an ended one stays in its row, dimmed, until a new one takes the place.

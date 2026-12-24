@@ -137,10 +137,9 @@ internal sealed class NeedsPart(OverviewData data, string self, OverviewQueryStr
                 };
             case NeedKind.Service:
                 if (!act) return Look("/services?host=" + id);
-                return new JobKey(self, "need.restart")
-                {
-                    Id = "k-" + n.Id, Kind = kind, IconName = "restart", State = state, Parts = ["stand", "liste"], Fields = [("do", "service"), ("host", n.HostId), ("unit", n.Subject)],
-                };
+                // asks first, like every order to a machine; the key follows the job
+                var question = ServiceRestartPage.Address(n.HostId, n.Subject);
+                return new JobKey(question, "need.restart") { Id = "k-" + n.Id, Kind = kind, IconName = "restart", State = state, Parts = ["stand", "liste"], Question = question };
             case NeedKind.Cpu: return Look("/processes?host=" + id);
             case NeedKind.Heat: return Look("/performance?host=" + id + "&tile=temp");
             case NeedKind.Memory: return Look("/performance?host=" + id + "&tile=mem");
@@ -187,6 +186,9 @@ internal sealed class NeedsPart(OverviewData data, string self, OverviewQueryStr
                 return ("power", T(ref h, "need.off.title", ("host", n.Host)), n.Number < 0 ? null : Since(ref h, n.Number));
         }
     }
+
+    // full days left; a hair under a whole one is that one, and never "0 days"
+    private static int Whole(double days) => Math.Max(1, (int)Math.Floor(days + 0.05));
 
     // "for 12 min", "for 3 h", "for 2 days"
     private static string Since(ref Html h, int minutes)

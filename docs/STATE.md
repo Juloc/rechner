@@ -1,5 +1,8 @@
 # State
 
+## 24 Dec: the first page as two columns (branch feat/job-keys)
+`Logic/NeedsRules.cs` makes needs, states and the state line; `Service/Hosts/ReadOverview` gathers the facts (memory of the sampler: `MachineMemory`, migration 009). `rechner.act`: `/machines/{id}/shutdown|restart`, restart of a service `/machines/{id}/service?s=` (`Service/Hosts/Orders.cs`). Made-up set for pictures: `--Fake:Set=fleet`, cases `?case=N-M` or `info`. Base: the tag v2.0.1-dev.97. Not checked: a real agent or JulOS, a real power or service order. 
+
 Slices 1 (read only, stand-in machines), 2 (history of the curves) and 3 (real data through JulOS) are built. Handing over:
 
 ## 24 Dec: "Update all" without the apps
@@ -51,7 +54,7 @@ Owner decisions of 13 Dec: Rechner 1.0 only with the actions; wake through anoth
 - Tests of the per-person rule: `JulosHostsTests` and `JulosPagesTests` (two people, a guessed id), `HistoryTests` (the sampler's union). Not verified: the menu badge of a person whose `sub` is not read yet shows 0 until their first page; a real JulOS (only the made-up one, written from HOSTS-DOOR.md and AGENT-DOOR.md), the connect page with the two new rights in a browser, a real agent (the process list of a big machine: 800 rows, the 600 kB limit), the sampler against JulOS for hours (disk and net history), Docker build, `base/tools/check.sh` and the walkthrough run, German and English wording of the texts read by the owner.
 
 ## Stopgaps (belong in base, CODE-07)
-`Components/MachineBar`, `Tiles` (`StatTiles`, `PerfTiles`, `FactGrid`, `CoreGrid`), `Markup`, plus `Fmt` and `Tags` (formatting helpers) and their CSS in `Assets/app.css`; `Integrations/JulosHosts` carries its own HTTP client for the hub (below).
+`Components/MachineBar`, `Tiles` (`PerfTiles`, `FactGrid`, `CoreGrid`), `Markup`, plus `Fmt` and `Tags` (formatting helpers) and their CSS in `Assets/app.css`; `Integrations/JulosHosts` carries its own HTTP client for the hub (below).
 
 ## Base gaps
 - No public client for a door of the hub: `HubDirectory.GuardedConnectAsync` (the guard against a name that resolves to an address inside) is internal, so `JulosHosts` makes its own `HttpClient` (no redirect, no proxy, no cookie, 5 s connect, bounded body) and checks the address before each call (`UrlOk`: https, or http only inside a private network). The DNS check at the moment of connecting is missing there.
