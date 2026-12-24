@@ -273,7 +273,7 @@ internal sealed class JulosReader : IDisposable
             _read[asked[i].Id] = (now, MakeMachine(asked[i], p == HostProblem.None ? AgentMap.Sys(body) : null, p, now));
         }
 
-        // an update check of a machine that has none yet runs beside it (the first page waits for it once, later ones read the memory); a view of one machine checks none
+        // an update check of a machine that has none yet runs beside it (the first page waits for it once, later ones read the memory); a view of one machine checks none, and the sampler's list checks without waiting
         var machines = new List<Machine>();
         var fetchUpdates = new List<Task>();
         var oldest = list.At;
@@ -294,14 +294,17 @@ internal sealed class JulosReader : IDisposable
             else m = new(h, null, HostProblem.None, 0, 0, Down(h, HostProblem.None) with { State = HostState.On });       // not asked: connected is all that is known
             if (m.Problem != HostProblem.None) Warn(m.Problem, i);
             machines.Add(m);
-            if (only is not null || m.Sys is null) continue;
+            if (m.Sys is null) continue;
+            // the sampler's list ("") keeps the update checks going while nobody opens a page, without waiting for them
+            if (only is "" && Stale(h.Id)) _ = RefreshQuietly(door, sub, m);
+            if (only is not null) continue;
             if (NeedsUpdates(h.Id)) fetchUpdates.Add(RefreshUpdates(door, sub, m, ct));
             else if (Stale(h.Id)) _ = RefreshQuietly(door, sub, m);
         }
         if (fetchUpdates.Count > 0) await Task.WhenAll(fetchUpdates);
         // the summaries carry the open updates: made again now that the readings are in
         var final = machines.Select(m => m with { Summary = WithUpdates(m.Summary, m.Door.Id) }).ToList();
-        if (only is null) _updatesOpen = final.Count(m => m.Summary.UpdatesOpen > 0);
+        if (only is null or "") _updatesOpen = final.Count(m => m.Summary.UpdatesOpen > 0);
         // as old as its oldest part, so no reading is kept longer than 5 s
         return new(oldest, HostProblem.None, final);
     }

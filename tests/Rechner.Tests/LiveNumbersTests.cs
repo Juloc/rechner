@@ -207,7 +207,7 @@ public sealed class LiveNumbersTests : IAsyncLifetime
         await sampler.TickAsync(at.AddSeconds(5), default);
         Assert.Equal(2, sampler.LiveMinute(FakeJulos.Heim).Count);
         Assert.Single(sampler.LiveMinute(Old));
-        Assert.Single(_julos.Requests, r => r.Path.Contains(Old));
+        Assert.Single(_julos.Requests, r => r.Path.Contains(Old) && r.AgentPath == "/v1/host/sysinfo");
         Assert.Equal(2, await sampler.TickAsync(at.AddSeconds(60), default));      // still one row per machine and minute
     }
 
