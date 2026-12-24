@@ -87,7 +87,7 @@ public static class RechnerHost
         // the history of the curves: who looks (the page's service tells it) and the worker that reads the machines and keeps the table
         builder.Services.AddSingleton<ViewTracker>();
         // the pages of the machines change by themselves while somebody looks; the processes keep their places per open view
-        builder.Services.AddSingleton<HostsTicker>();
+        builder.Services.TryAddSingleton<HostsTicker>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<HostsTicker>());
         builder.Services.AddSingleton<ProcessOrders>();
         builder.Services.AddSingleton<Sampler>();

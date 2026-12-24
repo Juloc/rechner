@@ -17,7 +17,7 @@ The owner's decisions for the look are in the project file `design/rechner-v2/en
 
 ## History of the curves
 - `Workers/HostsTicker`: the open pages (Overview, Performance, Processes, Services) read their numbers again by themselves (10, 5, 5, 30 s) while somebody looks.
-- `Workers/Sampler`: every 5 s while someone looks (the last 30 s), every 60 s otherwise, reads each online machine and keeps the live minute in memory.
+- `Workers/Sampler`: every 5 s the machine someone looks at (the last 30 s), every 60 s each other online machine, reads it and keeps the live minute in memory.
 - Table `samples` (migration): one row per machine and minute (CPU, memory, disk read/write, net in/out, temperature); rows older than 24 h are folded into 5-minute rows, kept 7 days. Ranges: Live 60 s (memory), 1 h, 24 h, 7 days.
 
 ## Slices

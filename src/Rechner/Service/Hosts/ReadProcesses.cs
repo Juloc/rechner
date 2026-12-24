@@ -21,13 +21,14 @@ public sealed class ReadProcesses(IHostSource source, IHubPerson people, Process
     protected override async ValueTask<Result<ProcessList>> Run(Call<ProcessQuery> c)
     {
         var person = await people.Sub(c.Caller.UserId, c.Sql, c.Ct);
-        var read = await source.Hosts(person);
+        var read = c.In.Alone ? await source.HostsFor(person, c.In.Host ?? "") : await source.Hosts(person);
         if (read.Problem != HostProblem.None) return new ProcessList(new([], null, read.Problem), [], ProcessRules.Count([]), null, null);
         var hosts = read.Rows;
         // a panel in the address names its own machine (the table's panel address carries no ?host=)
         var panelAsked = c.In.Panel is { } asked && ProcessRef.TryParse(asked, out var index, out var panelPid) && index < hosts.Count ? (Index: index, Pid: panelPid) : default((int Index, int Pid)?);
         var host = panelAsked is { } p0 ? hosts[p0.Index] : MachineChoice.Pick(hosts, c.In.Host);
         if (host.Problem != HostProblem.None) return new ProcessList(new(hosts, host, host.Problem), [], ProcessRules.Count([]), null, null);
+        if (c.In.Alone && c.In.Host is { Length: > 0 } wanted && host.Id != wanted) return new ProcessList(new(hosts, host), [], ProcessRules.Count([]), null, null);
         var reading = await source.Processes(person, host.Id);
         var all = reading.Rows;
         var filter = ProcessRules.FilterKey(c.In.Filter);

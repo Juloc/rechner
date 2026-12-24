@@ -14,7 +14,7 @@ public sealed record Machines(IReadOnlyList<HostSummary> All, HostSummary? Selec
 /// <param name="Sort">One of <see cref="ProcessRules.SortKeys"/>.</param>
 /// <param name="Panel">The process whose panel the address asks for (without script), as <see cref="ProcessRef"/> packs it; its machine wins over <c>Host</c>.</param>
 /// <param name="Order">The token of the open view whose rows keep their places (<see cref="ProcessOrders"/>); null sorts as asked.</param>
-public sealed record ProcessQuery(string? Host, string? Filter, string? Search, string? Sort, bool Descending, bool Tree, Guid? Panel = null, string? Order = null);
+public sealed record ProcessQuery(string? Host, string? Filter, string? Search, string? Sort, bool Descending, bool Tree, Guid? Panel = null, string? Order = null, bool Alone = false);
 
 public sealed record ProcessCounts(int All, int Mine, int System, int Container, int Attention);
 
@@ -24,7 +24,8 @@ public sealed record ProcessList(Machines Machines, IReadOnlyList<ProcessInfo> R
 /// <param name="Id">A process of a machine as the address says it: <see cref="ProcessRef"/>.</param>
 public sealed record ProcessDetail(HostSummary Host, ProcessInfo Process, string? Parent);
 
-public sealed record ServiceQuery(string? Host, string? Filter, string? Search);
+/// <param name="Alone">The view shows this one machine only: no other machine's agent is asked, and nothing is read when the machine is not <c>Host</c>.</param>
+public sealed record ServiceQuery(string? Host, string? Filter, string? Search, bool Alone = false);
 
 public sealed record ServiceCounts(int All, int Running, int Failed, int Off);
 

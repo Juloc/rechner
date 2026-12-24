@@ -14,6 +14,9 @@ public sealed class HostsTicker(LiveHub live, TimeProvider time) : BackgroundSer
     public const string Overview = "overview", Performance = "performance", Processes = "processes", Services = "services";
     public static readonly TimeSpan Step = TimeSpan.FromSeconds(5);
     public const int Kept = 3;
+    /// <summary>How long a reading may fail before a view says so instead of keeping its old numbers.</summary>
+    public static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+    private readonly ConcurrentDictionary<(Guid Person, string View), (DateTimeOffset Since, DateTimeOffset Last)> _failing = new();
 
     private readonly ConcurrentDictionary<(Guid Person, string Page), DateTimeOffset> _until = new();
     private long _ticks;
@@ -26,10 +29,22 @@ public sealed class HostsTicker(LiveHub live, TimeProvider time) : BackgroundSer
 
     public bool Watching(Guid person, string page) => _until.TryGetValue((person, page), out var until) && until > time.GetUtcNow();
 
+    /// <summary>Notes that a view could not be read; true once it has failed for <see cref="Patience"/>. A long pause between two asks starts the count again.</summary>
+    public bool Failing(Guid person, string view)
+    {
+        var now = time.GetUtcNow();
+        var run = _failing.AddOrUpdate((person, view), (now, now), (_, old) => now - old.Last > 3 * Patience ? (now, now) : (old.Since, now));
+        return now - run.Since >= Patience;
+    }
+
+    public void Answered(Guid person, string view) => _failing.TryRemove((person, view), out _);
+
     public void Tick()
     {
         var round = Interlocked.Increment(ref _ticks);
         var now = time.GetUtcNow();
+        foreach (var entry in _failing)
+            if (now - entry.Value.Last > 3 * Patience) _failing.TryRemove(entry);
         foreach (var entry in _until)
             if (entry.Value <= now) _until.TryRemove(entry);
             else if (round % (Period(entry.Key.Page).Ticks / Step.Ticks) == 0) live.PublishRegion(Topic(entry.Key.Person), entry.Key.Page);

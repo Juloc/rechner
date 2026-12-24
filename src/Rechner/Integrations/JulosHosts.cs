@@ -50,6 +50,7 @@ public sealed class JulosHosts : IHostSource, IDisposable
 
     public int UpdatesOpen(string? person) => person is null ? 0 : Reader(person).UpdatesOpen;
     public ValueTask<HostReading<HostSummary>> Hosts(string? person) => Reader(person).Hosts();
+    public ValueTask<HostReading<HostSummary>> HostsFor(string? person, string hostId) => Reader(person).Hosts(hostId);
     public ValueTask<PerformanceData?> Performance(string? person, string hostId) => Reader(person).Performance(hostId);
     public ValueTask<HostReading<ProcessInfo>> Processes(string? person, string hostId) => Reader(person).Processes(hostId);
     public ValueTask<Sample?> Sample(string? person, string hostId) => Reader(person).Sample(hostId);
@@ -130,7 +131,9 @@ internal sealed class JulosReader : IDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _state = new();
 
-    private Snapshot? _snap;
+    private Snapshot? _snap;                                             // the last reading of all machines
+    private (DateTimeOffset At, HostProblem Problem, IReadOnlyList<AgentMap.DoorHost> Hosts)? _door;
+    private readonly Dictionary<string, (DateTimeOffset At, Machine Machine)> _read = [];     // what each agent said last
     private readonly Dictionary<string, Dictionary<string, List<double>>> _series = [];
     private readonly Dictionary<string, (DateTimeOffset At, long Rx, long Tx)> _net = [];
     private readonly Dictionary<string, (DateTimeOffset At, HostReading<ProcessInfo> Reading)> _procs = [];
@@ -204,7 +207,11 @@ internal sealed class JulosReader : IDisposable
         return sub is null ? (null, null, HostProblem.NoPerson) : (door, sub, HostProblem.None);
     }
 
-    private async ValueTask<Snapshot> Current(CancellationToken ct = default)
+    /// <summary>
+    /// The machines as they are now. With <paramref name="only"/> only that machine's agent is asked ("" asks none): the others are what was read last, else only whether their agent is connected. Each reading of an agent is kept 5 s,
+    /// whoever asked for it.
+    /// </summary>
+    private async ValueTask<Snapshot> Current(CancellationToken ct = default, string? only = null)
     {
         var snap = _snap;
         if (snap is not null && _time.GetUtcNow() - snap.At < SnapshotKeep) return snap;
@@ -213,52 +220,90 @@ internal sealed class JulosReader : IDisposable
         {
             snap = _snap;
             if (snap is not null && _time.GetUtcNow() - snap.At < SnapshotKeep) return snap;
-            return _snap = await Build(ct);
+            _round = [];
+            try { snap = await Build(only, ct); }
+            finally
+            {
+                if (only is null) _warned = _round;
+                else _warned.UnionWith(_round);
+            }
+            if (only is null) _snap = snap;
+            return snap;
         }
         finally { _gate.Release(); }
     }
 
-    private async Task<Snapshot> Build(CancellationToken ct)
+    private async Task<(DateTimeOffset At, HostProblem Problem, IReadOnlyList<AgentMap.DoorHost> Hosts)> Door(HubDoor door, string sub, CancellationToken ct)
     {
         var now = _time.GetUtcNow();
-        _round = [];
-        try { return await BuildRound(now, ct); }
-        finally { _warned = _round; }
-    }
-
-    private async Task<Snapshot> BuildRound(DateTimeOffset now, CancellationToken ct)
-    {
-        var (door, sub, problem) = await Connection(ct);
-        if (door is null || sub is null) return new(now, problem, []);
+        if (_door is { } kept && now - kept.At < SnapshotKeep) return kept;
         var list = await Send(door, sub, HttpMethod.Get, "/api/hosts/v1", null, TimeSpan.FromSeconds(10), ct);
         if (OfReply(list) is var listed && listed != HostProblem.None)
         {
-            Warn(listed);
-            return new(now, listed is HostProblem.Unreadable or HostProblem.NoAgent or HostProblem.Offline ? HostProblem.Away : listed, []);
+            _door = (now, listed is HostProblem.Unreadable or HostProblem.NoAgent or HostProblem.Offline ? HostProblem.Away : listed, []);
         }
-        var hosts = AgentMap.DoorHosts(list.Body);
-        if (hosts.Count == 0) return new(now, HostProblem.NoHosts, []);
+        else
+        {
+            var found = AgentMap.DoorHosts(list.Body);
+            _door = (now, found.Count == 0 ? HostProblem.NoHosts : HostProblem.None, found);
+        }
+        return _door.Value;
+    }
 
-        // sysinfo of every online agent, together; an update check of a machine that has none yet runs beside it (the first page waits for it once, later ones read the memory)
-        var sys = await Task.WhenAll(hosts.Select(h => h.Agent is { Online: true } ? Ask(door, sub, h.Id, "/v1/host/sysinfo", 10, ct) : Task.FromResult<(HostProblem, JsonElement)>((HostProblem.None, default))));
+    private async Task<Snapshot> Build(string? only, CancellationToken ct)
+    {
+        var now = _time.GetUtcNow();
+        var (door, sub, problem) = await Connection(ct);
+        if (door is null || sub is null) return new(now, problem, []);
+        var list = await Door(door, sub, ct);
+        if (list.Problem != HostProblem.None)
+        {
+            if (list.Problem != HostProblem.NoHosts) Warn(list.Problem);
+            return new(list.At, list.Problem, []);
+        }
+        var hosts = list.Hosts;
+        bool Fresh(string id) => _read.TryGetValue(id, out var r) && now - r.At < SnapshotKeep;
+
+        // sysinfo of the asked agents, together
+        var asked = hosts.Where(h => h.Agent is { Online: true } && (only is null || h.Id == only) && !Fresh(h.Id)).ToList();
+        var sys = await Task.WhenAll(asked.Select(h => Ask(door, sub, h.Id, "/v1/host/sysinfo", 10, ct)));
+        for (var i = 0; i < asked.Count; i++)
+        {
+            var (p, body) = sys[i];
+            _read[asked[i].Id] = (now, MakeMachine(asked[i], p == HostProblem.None ? AgentMap.Sys(body) : null, p, now));
+        }
+
+        // an update check of a machine that has none yet runs beside it (the first page waits for it once, later ones read the memory); a view of one machine checks none
         var machines = new List<Machine>();
         var fetchUpdates = new List<Task>();
+        var oldest = list.At;
         for (var i = 0; i < hosts.Count; i++)
         {
             var h = hosts[i];
-            var (p, body) = sys[i];
-            var offline = h.Agent is null ? HostProblem.NoAgent : !h.Agent.Online ? HostProblem.Offline : p;
-            AgentSys? info = offline == HostProblem.None ? AgentMap.Sys(body) : null;
-            if (offline != HostProblem.None) Warn(offline, i);
-            machines.Add(MakeMachine(h, info, offline, now));
-            if (info is not null && NeedsUpdates(h.Id)) fetchUpdates.Add(RefreshUpdates(door, sub, machines[^1], ct));
-            else if (info is not null && Stale(h.Id)) _ = RefreshQuietly(door, sub, machines[^1]);
+            Machine m;
+            if (h.Agent is not { Online: true })
+            {
+                _read.Remove(h.Id);
+                m = MakeMachine(h, null, h.Agent is null ? HostProblem.NoAgent : HostProblem.Offline, now);
+            }
+            else if (_read.TryGetValue(h.Id, out var r) && (r.Machine.Problem == HostProblem.None || Fresh(h.Id)))
+            {
+                m = r.Machine with { Door = h };
+                if (r.At < oldest) oldest = r.At;
+            }
+            else m = new(h, null, HostProblem.None, 0, 0, Down(h, HostProblem.None) with { State = HostState.On });       // not asked: connected is all that is known
+            if (m.Problem != HostProblem.None) Warn(m.Problem, i);
+            machines.Add(m);
+            if (only is not null || m.Sys is null) continue;
+            if (NeedsUpdates(h.Id)) fetchUpdates.Add(RefreshUpdates(door, sub, m, ct));
+            else if (Stale(h.Id)) _ = RefreshQuietly(door, sub, m);
         }
         if (fetchUpdates.Count > 0) await Task.WhenAll(fetchUpdates);
         // the summaries carry the open updates: made again now that the readings are in
         var final = machines.Select(m => m with { Summary = WithUpdates(m.Summary, m.Door.Id) }).ToList();
-        _updatesOpen = final.Count(m => m.Summary.UpdatesOpen > 0);
-        return new(now, HostProblem.None, final);
+        if (only is null) _updatesOpen = final.Count(m => m.Summary.UpdatesOpen > 0);
+        // as old as its oldest part, so no reading is kept longer than 5 s
+        return new(oldest, HostProblem.None, final);
     }
 
     private HashSet<string> _warned = [], _round = [];
@@ -338,9 +383,9 @@ internal sealed class JulosReader : IDisposable
 
     private Machine? Find(Snapshot snap, string hostId) => snap.Machines.FirstOrDefault(m => m.Door.Id == hostId);
 
-    public async ValueTask<HostReading<HostSummary>> Hosts()
+    public async ValueTask<HostReading<HostSummary>> Hosts(string? only = null)
     {
-        var snap = await Current();
+        var snap = await Current(only: only);
         return snap.Problem != HostProblem.None ? HostReading<HostSummary>.Failed(snap.Problem) : HostReading<HostSummary>.Of([.. snap.Machines.Select(m => m.Summary)]);
     }
 
@@ -523,7 +568,7 @@ internal sealed class JulosReader : IDisposable
 
     public async ValueTask<HostReading<ProcessInfo>> Processes(string hostId)
     {
-        var snap = await Current();
+        var snap = await Current(only: hostId);
         if (Find(snap, hostId) is not { } m) return HostReading<ProcessInfo>.Failed(snap.Problem);
         if (m.Problem != HostProblem.None) return HostReading<ProcessInfo>.Failed(m.Problem);
         if (m.Door.Agent is { } agent && !AgentMap.VersionAtLeast(agent.Version, JulosHosts.FirstVersionWithProcesses)) return HostReading<ProcessInfo>.Failed(HostProblem.TooOld);
@@ -538,7 +583,7 @@ internal sealed class JulosReader : IDisposable
 
     public async ValueTask<HostReading<MachineService>> Services(string hostId)
     {
-        var snap = await Current();
+        var snap = await Current(only: hostId);
         if (Find(snap, hostId) is not { } m) return HostReading<MachineService>.Failed(snap.Problem);
         if (m.Problem != HostProblem.None) return HostReading<MachineService>.Failed(m.Problem);
         lock (_state) if (_services.TryGetValue(hostId, out var kept) && _time.GetUtcNow() - kept.At < ServiceKeep) return kept.Reading;
@@ -554,7 +599,7 @@ internal sealed class JulosReader : IDisposable
 
     public async ValueTask<Sample?> Sample(string hostId)
     {
-        var snap = await Current();
+        var snap = await Current(only: hostId);
         if (Find(snap, hostId) is not { Sys: { } s } m) return null;
         var minute = _time.GetUtcNow();
         minute = new DateTimeOffset(minute.Year, minute.Month, minute.Day, minute.Hour, minute.Minute, 0, TimeSpan.Zero);
@@ -563,7 +608,7 @@ internal sealed class JulosReader : IDisposable
 
     public async ValueTask<PerformanceData?> Performance(string hostId)
     {
-        var snap = await Current();
+        var snap = await Current(only: hostId);
         if (Find(snap, hostId) is not { } m) return null;
         var host = m.Summary;
         if (m.Sys is not { } s) return new(host, [], [], [], new Dictionary<string, IReadOnlyList<Fact>>());

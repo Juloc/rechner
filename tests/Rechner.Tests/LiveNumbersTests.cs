@@ -15,6 +15,7 @@ public sealed class LiveNumbersTests : IAsyncLifetime
 {
     FakeJulos _julos = null!;
     FakePerson _person = null!;
+    readonly Clock _clock = new();
     AppKit _kit = null!;
     Guid _id;
     string _token = "";
@@ -28,6 +29,7 @@ public sealed class LiveNumbersTests : IAsyncLifetime
             services.AddSingleton(new FakeAllowed(false));
             services.AddSingleton<IHubLink>(new FakeLink(_julos));
             services.AddSingleton<IHubPerson>(_person);
+            services.AddSingleton(sp => new HostsTicker(sp.GetRequiredService<LiveHub>(), _clock));
         }, o => o with { Roles = [.. o.Roles, new AppRole("starter", new Localized("Starter", "Starter"), [RechnerPermissions.Update])] });
         (_id, _token) = await _kit.AddPersonAsync("Test Admin", "admin");
     }
@@ -177,6 +179,81 @@ public sealed class LiveNumbersTests : IAsyncLifetime
         Assert.Equal(1, orders.Count);
         for (var i = 0; i < ProcessOrders.Views + 5; i++) orders.Keep(ProcessOrders.NewToken(), me, next);
         Assert.Equal(ProcessOrders.Views, orders.Count);
+    }
+
+    const string Old = "00000000-0000-7000-8000-0000000000b4", Problem = "JulOS does not answer", Off = "The agent is not connected";
+
+    static Task Cached() => Task.Delay(JulosHosts.SnapshotKeep + TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
+
+    List<string> Reads() => [.. _julos.Requests.Select(r => r.AgentPath is null ? r.Path : r.Path.Split('/')[^2] + " " + r.AgentPath).Order()];
+
+    [Theory]
+    [InlineData("/performance/live", "/v1/host/processes")]
+    [InlineData("/processes/live", "/v1/host/processes")]
+    [InlineData("/services/live", "/v1/host/units")]
+    public async Task A_part_of_one_machine_asks_that_machines_agent_only(string url, string path)
+    {
+        await Text(url + "?host=" + FakeJulos.Heim, part: true);
+        Assert.Equal(new[] { "/api/hosts/v1", FakeJulos.Heim + " /v1/host/sysinfo", FakeJulos.Heim + " " + path }.Order(), Reads());
+    }
+
+    [Fact]
+    public async Task The_sampler_reads_only_the_watched_machine_every_round()
+    {
+        var sampler = _kit.App.Services.GetRequiredService<Sampler>();
+        var at = new DateTimeOffset(2026, 3, 10, 12, 0, 5, TimeSpan.Zero);
+        _kit.App.Services.GetRequiredService<ViewTracker>().Touch(FakeJulos.Heim);
+        await sampler.TickAsync(at, default);
+        await sampler.TickAsync(at.AddSeconds(5), default);
+        Assert.Equal(2, sampler.LiveMinute(FakeJulos.Heim).Count);
+        Assert.Single(sampler.LiveMinute(Old));
+        Assert.Single(_julos.Requests, r => r.Path.Contains(Old));
+        Assert.Equal(2, await sampler.TickAsync(at.AddSeconds(60), default));      // still one row per machine and minute
+    }
+
+    [Theory]
+    [InlineData("/performance", "/performance/live")]
+    [InlineData("/processes", "/processes/live")]
+    [InlineData("/services", "/services/live")]
+    public async Task A_machine_that_is_off_is_shown_as_off_and_comes_back(string url, string address)
+    {
+        var online = _julos.HostsJson;
+        var off = new Regex("\"online\":true").Replace(online, "\"online\":false", 1);       // the first machine
+        _julos.HostsJson = off;
+        var region = Region(await Text(url + "?host=" + FakeJulos.Heim));             // opened while it is off
+        Assert.StartsWith(address, region.Address);
+        Assert.Contains(Off, region.Inner);
+        Assert.Equal(region.Inner.Trim(), (await Text(region.Address, part: true)).Trim());
+
+        _julos.HostsJson = online;
+        await Cached();
+        Assert.DoesNotContain(Off, await Text(region.Address, part: true));
+
+        _julos.HostsJson = off;
+        await Cached();
+        Assert.Contains(Off, await Text(region.Address, part: true));
+    }
+
+    [Theory]
+    [InlineData("/overview/live")]
+    [InlineData("/performance/live?host=" + FakeJulos.Heim)]
+    [InlineData("/processes/live?host=" + FakeJulos.Heim)]
+    [InlineData("/services/live?host=" + FakeJulos.Heim)]
+    public async Task A_short_failure_keeps_the_numbers_and_a_long_one_shows_the_problem(string address)
+    {
+        _julos.HostsFail = (503, "");
+        Assert.Equal(HttpStatusCode.NotFound, (await Get(address, _token, part: true)).StatusCode);
+        _clock.Now += HostsTicker.Patience - TimeSpan.FromSeconds(1);
+        Assert.Equal(HttpStatusCode.NotFound, (await Get(address, _token, part: true)).StatusCode);
+        _clock.Now += TimeSpan.FromSeconds(1);
+        Assert.Contains(Problem, await Text(address, part: true));
+
+        _julos.HostsFail = null;
+        await Cached();
+        Assert.DoesNotContain(Problem, await Text(address, part: true));
+        _julos.HostsFail = (503, "");                                                // a new failure counts from the start
+        await Cached();
+        Assert.Equal(HttpStatusCode.NotFound, (await Get(address, _token, part: true)).StatusCode);
     }
 
     [Fact]

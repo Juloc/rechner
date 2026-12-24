@@ -63,10 +63,14 @@ public sealed class OverviewPage(ReadOverview read, HostsTicker ticker) : Page
         new("host.col.up", static (ref Html h, HostSummary x) => { if (x.Online) h.T("uptime.d", "n", x.UptimeDays.ToString(CultureInfo.InvariantCulture)); else h.T("host.off_short"); }) { End = true, From = ColumnFrom.Xl, PhoneHide = true },
     ];
 
-    /// <summary>The numbers of the page, the content of its region; null when there are none to show.</summary>
-    internal IComponent[]? Numbers()
+    internal bool Loaded => _data is not null;
+
+    internal HostProblem Trouble => _data!.Problem != HostProblem.None ? _data.Problem : _data.Hosts.Select(h => h.Problem).FirstOrDefault(LiveNumbers.Momentary);
+
+    /// <summary>What stands in the page's region: the numbers, or why there are none.</summary>
+    internal IComponent[] Content()
     {
-        if (_data is null || _data.Problem != HostProblem.None) return null;
+        if (_data!.Problem != HostProblem.None) return [ProblemView.For(_data.Problem, false)];
         var machines = new Table<HostSummary>(_data!.Hosts, Columns(), "overview.none")
         {
             LabelKey = "overview.machines", Explorer = true,
@@ -92,9 +96,8 @@ public sealed class OverviewPage(ReadOverview read, HostsTicker ticker) : Page
     public override void Define(PageBody page)
     {
         page.Title("overview.title").Sub("overview.sub");
-        if (Numbers() is not { } numbers) { page.Add(ProblemView.For(_data!.Problem, false)); return; }
-        page.Add(new MachineBar(new Machines(_data!.Hosts, null), "/"));
-        page.Add(LiveNumbers.Region(HostsTicker.Overview, "/overview/live", numbers));
+        if (_data!.Problem == HostProblem.None) page.Add(new MachineBar(new Machines(_data.Hosts, null), "/"));
+        page.Add(LiveNumbers.Region(HostsTicker.Overview, "/overview/live", Content()));
     }
 }
 
@@ -102,15 +105,15 @@ public sealed class OverviewPage(ReadOverview read, HostsTicker ticker) : Page
 [Part("/overview/live", RechnerPermissions.Read)]
 public sealed class OverviewLivePart(ReadOverview read, HostsTicker ticker) : Part
 {
-    private IComponent[]? _numbers;
+    private IComponent[] _content = [];
 
     public override async ValueTask Load(PageContext c)
     {
         var page = new OverviewPage(read, ticker);
         await page.Load(c);
-        _numbers = page.Numbers();
-        if (_numbers is null) c.Fail(Base.Core.Error.NotFound());
+        if (!page.Loaded || LiveNumbers.Keep(c, ticker, HostsTicker.Overview, null, page.Trouble)) { c.Fail(Base.Core.Error.NotFound()); return; }
+        _content = page.Content();
     }
 
-    public override IComponent Define() => new LivePiece(_numbers!);
+    public override IComponent Define() => new LivePiece(_content);
 }

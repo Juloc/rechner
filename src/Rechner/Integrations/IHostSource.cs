@@ -19,6 +19,9 @@ public interface IHostSource
     /// <summary>The machines as the updates pages show them: the same list, except for the made-up machines, which show the ones of the agreed design there.</summary>
     ValueTask<HostReading<HostSummary>> UpdateHosts(string? person) => Hosts(person);
 
+    /// <summary>The same list for a view of one machine: only <paramref name="hostId"/> is read from its agent ("" reads none), the others are what is in memory, or only whether their agent is connected. A source that reads nothing answers <see cref="Hosts"/>.</summary>
+    ValueTask<HostReading<HostSummary>> HostsFor(string? person, string hostId) => Hosts(person);
+
     /// <summary>Everything the performance page shows of one machine; null for an unknown id. A machine that is off has no tiles.</summary>
     ValueTask<PerformanceData?> Performance(string? person, string hostId);
 
