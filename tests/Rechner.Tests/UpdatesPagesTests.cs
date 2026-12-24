@@ -77,7 +77,7 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
     public async Task The_list_shows_every_update_by_machine_with_buttons_only_where_one_may_start()
     {
         var html = await Page("/updates");
-        foreach (var words in new[] { "Todo", "Notes", "JulOS agent", "Debian system", "3 packages", "Update all apps", "Check for updates" })
+        foreach (var words in new[] { "Todo", "Notes", "JulOS agent", "Debian system", "3 packages", "Update all agents", "Check for updates" })
             Assert.Contains(words, html);
         Assert.DoesNotContain("name=\"id\" value=\"julos\"", html);
         Assert.Contains("name=\"id\" value=\"app:todo\"", html);
@@ -151,7 +151,7 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_start_goes_out_once_and_all_starts_JulOS_last_and_counts_refusals()
+    public async Task A_start_goes_out_once_and_all_takes_the_agents_alone()
     {
         var token = await FormToken(_token);
         var one = await Post("/updates", _token, token, ("id", "app:todo"));
@@ -159,10 +159,9 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
         Assert.Equal(["app:todo"], _julos.Started);
         _julos.Started.Clear();
         _julos.UpdatesList = FakeJulos.DefaultUpdates.Replace("\"state\":\"ready\",\"startable\":false", "\"state\":\"ready\",\"startable\":true");
-        _julos.StartFails["app:notes"] = (409, "install_busy");
         var all = await Post("/updates", _token, token, ("all", "1"));
         Assert.Equal(HttpStatusCode.SeeOther, all.StatusCode);
-        Assert.Equal(["app:todo", Agent, "julos"], _julos.Started);
+        Assert.Equal([Agent], _julos.Started);          // no app and not JulOS, until the docker app can take all of them together
     }
 
     [Fact]

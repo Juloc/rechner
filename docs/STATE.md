@@ -2,6 +2,9 @@
 
 Slices 1 (read only, stand-in machines), 2 (history of the curves) and 3 (real data through JulOS) are built. Handing over:
 
+## 24 Dec: "Update all" without the apps
+The key takes the agents alone (`BoardRules.InAll`). The apps come back as soon as the docker app says that all of them may be updated together (steps in between for an app with a database of its own); then `InAll` names them again, with JulOS last, and the key says "Update all".
+
 ## 22 Dec: agent 0.18.0 on `feat/agent-wake-targets` (not merged)
 The JulOS agent's changes since the copy are ported: roles `host`/`desktop`, `--code-stdin`, app-set wake targets (`docs/AGENT.md`), installer for two agents and the move from JulOS. Not run: a real installer run, systemd, a real packet or link. Next: review, merge, then JulOS drops its copy (step A5 of DESIGN.md; the live switch needs the owner's yes).
 
