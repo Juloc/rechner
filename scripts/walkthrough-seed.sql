@@ -91,3 +91,9 @@ on conflict (host_id, minute) do nothing;
 -- one finished install of system packages on the machine where nothing waits, so the page of its packages shows its steps (Rechner.Updates.SystemRun)
 insert into system_updates (id, host_id, sub, started_by, started_at, ended_at, packages, done, total, state, code, restart)
 values ('00000000-0000-7000-8000-0000000000f1', 'werk', '', '00000000-0000-7000-8000-0000000000a1', now() - interval '2 hours', now() - interval '1 hour', '[]', 5, 5, 'done', 'ok', true);
+
+-- A few days of the disks of the made-up home server, so the first page says how long its disks last (Rechner.Hosts.MachineMemory reads them).
+insert into disk_days (host_id, mount, day, used_gb, total_gb)
+select 'heim', d.mount, current_date - g, d.used - d.grows * g, d.total
+from (values ('/', 212.0, 0.3, 480.0), ('/backup', 1860.0, 25.0, 2000.0)) as d(mount, used, grows, total), generate_series(0, 6) as g
+on conflict (host_id, mount, day) do nothing;

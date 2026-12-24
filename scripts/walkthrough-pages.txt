@@ -64,3 +64,9 @@
 /performance?host=heim&range=24h
 /performance?host=heim&tile=disk0&range=7d
 /performance?host=pve&tile=net&range=7d
+# the first page with everything shown, and the questions before an order (only ever opened here, never posted: the walkthrough follows addresses and sends no form of these)
+/?all=1
+/machines/heim/shutdown
+/machines/pve/shutdown
+/machines/pve/restart
+/machines/heim/service?s=rsyslog
