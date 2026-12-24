@@ -10,11 +10,25 @@ namespace Rechner.Hosts;
 /// </summary>
 internal static class PowerQuestion
 {
-    public static ConfirmDialog Of(OrderQuestion q, bool shutdown, string address, Error? problem)
+    /// <summary>
+    /// The page a question was opened on, to go back to: a word of a fixed list, never an address of the request. Anything else is <paramref name="otherwise"/>.
+    /// </summary>
+    public static string Back(string? from, string hostId, string otherwise = "/") => from switch
+    {
+        "overview" => "/",
+        "performance" or "processes" or "services" => "/" + from + "?host=" + Uri.EscapeDataString(hostId),
+        _ => otherwise,
+    };
+
+    /// <summary>The same word again for the post's address; nothing for an unknown one.</summary>
+    public static string Keep(string? from, char sign = '?') => from is "overview" or "performance" or "processes" or "services" ? sign + "from=" + from : "";
+
+    public static ConfirmDialog Of(OrderQuestion q, bool shutdown, string address, string back, Error? problem)
     {
         var words = new List<IComponent> { new El(Tag.P, new T(shutdown ? "power.off_q" : "power.restart_q")) };
+        if (q.Guests) words.Add(new El(Tag.P, new El(Tag.B, new T(shutdown ? "power.off_guests" : "power.restart_guests"))));
         if (q.Docker) words.Add(new El(Tag.P, new El(Tag.B, new T(shutdown ? "power.off_julos" : "power.restart_julos"))));
-        return new ConfirmDialog(shutdown ? "power.off_title" : "power.restart_title", [.. words], shutdown ? "power.off_go" : "power.restart_go", address, "/", danger: shutdown || q.Docker, icon: "power", problem: problem)
+        return new ConfirmDialog(shutdown ? "power.off_title" : "power.restart_title", [.. words], shutdown ? "power.off_go" : "power.restart_go", address, back, danger: shutdown || q.Docker || q.Guests, icon: "power", problem: problem)
         {
             TitleValues = [("name", q.Name)],
             Fields = [new HiddenField("confirm", "1")],
@@ -27,6 +41,7 @@ public sealed class ShutdownPage(ReadOrderQuestion read, ShutDownMachine order) 
 {
     private OrderQuestion _q = null!;
     private string _id = "";
+    private string? _from;
 
     public override async ValueTask Load(PageContext c)
     {
@@ -34,21 +49,22 @@ public sealed class ShutdownPage(ReadOrderQuestion read, ShutDownMachine order) 
         var result = await c.Run(read, new MachineRef(_id));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _q = result.Value;
-        if (!_q.Online && Form.Problem is null) c.Redirect("/");
+        _from = c.Query("from");
+        if (!_q.Online && Form.Problem is null) c.Redirect(PowerQuestion.Back(_from, _id));
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var id = c.Route("id") ?? "";
-        if (form.Get("confirm") != "1") return PageResult.Redirect("/machines/" + Uri.EscapeDataString(id) + "/shutdown");
+        if (form.Get("confirm") != "1") return PageResult.Redirect("/machines/" + Uri.EscapeDataString(id) + "/shutdown" + PowerQuestion.Keep(c.Query("from")));
         var done = await c.Run(order, new MachineRef(id));
-        return done.Ok ? PageResult.Redirect("/", "power.off_sent") : PageResult.Again(done.Error!);
+        return done.Ok ? PageResult.Redirect(PowerQuestion.Back(c.Query("from"), id), "power.off_sent") : PageResult.Again(done.Error!);
     }
 
     public override void Define(PageBody page)
     {
         page.Title("power.off_bar");
-        page.AddDialog(PowerQuestion.Of(_q, shutdown: true, "/machines/" + Uri.EscapeDataString(_id) + "/shutdown", Form.Problem));
+        page.AddDialog(PowerQuestion.Of(_q, shutdown: true, "/machines/" + Uri.EscapeDataString(_id) + "/shutdown" + PowerQuestion.Keep(_from), PowerQuestion.Back(_from, _id), Form.Problem));
     }
 }
 
@@ -57,6 +73,7 @@ public sealed class MachineRestartPage(ReadOrderQuestion read, RestartMachine or
 {
     private OrderQuestion _q = null!;
     private string _id = "";
+    private string? _from;
 
     public override async ValueTask Load(PageContext c)
     {
@@ -64,21 +81,22 @@ public sealed class MachineRestartPage(ReadOrderQuestion read, RestartMachine or
         var result = await c.Run(read, new MachineRef(_id));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _q = result.Value;
-        if (!_q.Online && Form.Problem is null) c.Redirect("/");
+        _from = c.Query("from");
+        if (!_q.Online && Form.Problem is null) c.Redirect(PowerQuestion.Back(_from, _id));
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var id = c.Route("id") ?? "";
-        if (form.Get("confirm") != "1") return PageResult.Redirect("/machines/" + Uri.EscapeDataString(id) + "/restart");
+        if (form.Get("confirm") != "1") return PageResult.Redirect("/machines/" + Uri.EscapeDataString(id) + "/restart" + PowerQuestion.Keep(c.Query("from")));
         var done = await c.Run(order, new MachineRef(id));
-        return done.Ok ? PageResult.Redirect("/", "power.restart_sent") : PageResult.Again(done.Error!);
+        return done.Ok ? PageResult.Redirect(PowerQuestion.Back(c.Query("from"), id), "power.restart_sent") : PageResult.Again(done.Error!);
     }
 
     public override void Define(PageBody page)
     {
         page.Title("power.restart_bar");
-        page.AddDialog(PowerQuestion.Of(_q, shutdown: false, "/machines/" + Uri.EscapeDataString(_id) + "/restart", Form.Problem));
+        page.AddDialog(PowerQuestion.Of(_q, shutdown: false, "/machines/" + Uri.EscapeDataString(_id) + "/restart" + PowerQuestion.Keep(_from), PowerQuestion.Back(_from, _id), Form.Problem));
     }
 }
 
@@ -89,7 +107,8 @@ public sealed class ServiceRestartPage(ReadOrderQuestion read, RestartService or
     private OrderQuestion _q = null!;
     private string _id = "", _unit = "", _title = "";
 
-    public static string Address(string hostId, string unit) => "/machines/" + Uri.EscapeDataString(hostId) + "/service?s=" + Uri.EscapeDataString(unit);
+    public static string Address(string hostId, string unit, string? from = null) => "/machines/" + Uri.EscapeDataString(hostId) + "/service?s=" + Uri.EscapeDataString(unit) + PowerQuestion.Keep(from, '&');
+    private string? _from;
 
     public override async ValueTask Load(PageContext c)
     {
@@ -100,23 +119,24 @@ public sealed class ServiceRestartPage(ReadOrderQuestion read, RestartService or
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _q = result.Value;
         _title = new Words(texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage)).With("power.service_title", ("name", _unit));
-        if (!_q.Online && Form.Problem is null) c.Redirect("/");
+        _from = c.Query("from");
+        if (!_q.Online && Form.Problem is null) c.Redirect(PowerQuestion.Back(_from, _id));
     }
 
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         var id = c.Route("id") ?? "";
         var unit = c.Query("s") ?? "";
-        if (form.Get("confirm") != "1") return PageResult.Redirect(Address(id, unit));
+        if (form.Get("confirm") != "1") return PageResult.Redirect(Address(id, unit, c.Query("from")));
         var done = await c.Run(order, new UnitRef(id, unit));
         // pressed twice: the first press runs it, the row shows it
-        return done.Ok || done.Error!.Code == "sys.running" ? PageResult.Redirect("/") : PageResult.Again(done.Error!);
+        return done.Ok || done.Error!.Code == "sys.running" ? PageResult.Redirect(PowerQuestion.Back(c.Query("from"), id)) : PageResult.Again(done.Error!);
     }
 
     public override void Define(PageBody page)
     {
         page.TitleOf(_title);
-        page.AddDialog(new ConfirmDialog("power.service_title", [new El(Tag.P, new Say("power.service_q", ("host", _q.Name)))], "power.restart_go", Address(_id, _unit), "/", danger: false, icon: "restart", problem: Form.Problem)
+        page.AddDialog(new ConfirmDialog("power.service_title", [new El(Tag.P, new Say("power.service_q", ("host", _q.Name)))], "power.restart_go", Address(_id, _unit, _from), PowerQuestion.Back(_from, _id), danger: false, icon: "restart", problem: Form.Problem)
         {
             TitleValues = [("name", _unit)],
             Fields = [new HiddenField("confirm", "1")],

@@ -142,7 +142,7 @@ public sealed partial class FakeHosts
         return
         [
             new(Heim, "Homeserver", HostState.On, CopyKind.Btrfs, all.Count, all.Count(p => p.Kind == PackageKind.Security), true, all, ListsCheckedAt: read),
-            new(Pve, "Proxmox", HostState.On, CopyKind.Zfs, 0, 0, false, [], ListsCheckedAt: read),
+            new(Pve, "Proxmox", HostState.On, CopyKind.Zfs, 0, 0, false, [], ListsCheckedAt: read, Guests: true),
             new(Dev, "Entwicklung", HostState.On, CopyKind.ListOnly, dev.Count, 0, false, dev, ListsCheckedAt: read),
             new(Werk, "Werkstatt", HostState.On, CopyKind.ListOnly, 0, 0, false, [], ListsCheckedAt: read),
             new(Win, "Büro-PC", HostState.On, CopyKind.Unknown, 0, 0, false, [], ListsCheckedAt: read),

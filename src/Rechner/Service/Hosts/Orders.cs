@@ -13,8 +13,8 @@ public sealed record MachineRef(string HostId);
 /// <summary>A service of a machine to restart.</summary>
 public sealed record UnitRef(string HostId, string Unit);
 
-/// <summary>What the question before an order shows. <paramref name="Docker"/>: the machine runs Docker, so JulOS may run on it.</summary>
-public sealed record OrderQuestion(string Name, bool Online, bool Docker);
+/// <summary>What the question before an order shows. <paramref name="Docker"/>: the machine runs Docker, so JulOS may run on it. <paramref name="Guests"/>: other machines run on it.</summary>
+public sealed record OrderQuestion(string Name, bool Online, bool Docker, bool Guests = false);
 
 /// <summary>
 /// What the orders share: the machine is one of the person's own, it answers, no other run of this app is at work on it, and the order stands in the person's history (every order, also a refused one of the agent).
@@ -52,8 +52,12 @@ public sealed class ReadOrderQuestion(IHostSource hosts, IHubPerson people) : Se
 
     protected override async ValueTask<Result<OrderQuestion>> Run(Call<MachineRef> c)
     {
-        var read = await hosts.Hosts(await people.Sub(c.Caller.UserId, c.Sql, c.Ct));
-        return read.Rows.FirstOrDefault(h => h.Id == c.In.HostId) is { } m ? new OrderQuestion(m.Name, m.Online, m.Docker) : Error.NotFound();
+        var person = await people.Sub(c.Caller.UserId, c.Sql, c.Ct);
+        var read = await hosts.Hosts(person);
+        if (read.Rows.FirstOrDefault(h => h.Id == c.In.HostId) is not { } m) return Error.NotFound();
+        // the system's name too: a machine whose packages could not be read says nothing about its guests
+        var guests = m.Os.StartsWith("Proxmox", StringComparison.OrdinalIgnoreCase) || (await hosts.Updates(person)).Any(u => u.HostId == m.Id && u.Guests);
+        return new OrderQuestion(m.Name, m.Online, m.Docker, guests);
     }
 }
 

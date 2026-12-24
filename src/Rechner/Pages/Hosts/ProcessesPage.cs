@@ -24,8 +24,11 @@ public sealed class ProcessesPage(ReadProcesses read, HostsTicker ticker) : Page
     /// <summary>The token of the view whose order the part keeps (its query <c>o</c>); a page makes a new one, so a click on a column sorts anew.</summary>
     internal string? PartOrder { get; init; }
 
+    private bool _act;
+
     public override async ValueTask Load(PageContext c)
     {
+        _act = c.Allows(RechnerPermissions.Act);
         if (c.Caller is { } me) ticker.Watch(me.UserId, HostsTicker.Processes);
         _order = PartOrder ?? ProcessOrders.NewToken();
         _search = (c.Query("q") ?? "").Trim();
@@ -108,7 +111,7 @@ public sealed class ProcessesPage(ReadProcesses read, HostsTicker ticker) : Page
     /// <summary>What stands in the page's region: the table (search, chips and view in its head, ticks and an open menu are not touched by an update), or why there is none.</summary>
     internal IComponent[] Content()
     {
-        if (_list!.Machines.Failed) return LiveNumbers.Under(_list.Machines, "/processes", ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null));
+        if (_list!.Machines.Failed) return LiveNumbers.Under(_list.Machines, "/processes", _act, ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null));
         var host = _list!.Machines.Selected!;
         var index = HostIndex(host);
         IReadOnlyList<ProcessInfo> rows = _list!.Rows;
@@ -146,7 +149,7 @@ public sealed class ProcessesPage(ReadProcesses read, HostsTicker ticker) : Page
             },
             Foot = new Say("proc.shown", ("n", _list!.Rows.Count(p => p.State != ProcState.Ended).ToString(CultureInfo.InvariantCulture)), ("all", _list!.Counts.All.ToString(CultureInfo.InvariantCulture))),
         };
-        return LiveNumbers.Under(_list.Machines, "/processes", table);
+        return LiveNumbers.Under(_list.Machines, "/processes", _act, table);
     }
 
     public override void Define(PageBody page)

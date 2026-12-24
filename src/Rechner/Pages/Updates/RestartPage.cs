@@ -10,6 +10,7 @@ public sealed class RestartPage(ReadRestartQuestion read, StartRestart start, Te
 {
     private RestartQuestion _question = null!;
     private string _id = "", _title = "";
+    private string? _from;
 
     public static string Address(string hostId) => "/updates/" + BoardRules.SystemId(hostId) + "/restart";
 
@@ -19,6 +20,7 @@ public sealed class RestartPage(ReadRestartQuestion read, StartRestart start, Te
     {
         if (Host(c.Route("id")) is not { } host) { c.Fail(Error.NotFound()); return; }
         _id = host;
+        _from = c.Query("from");
         var result = await c.Run(read, host);
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _question = result.Value;
@@ -30,10 +32,10 @@ public sealed class RestartPage(ReadRestartQuestion read, StartRestart start, Te
     public override async ValueTask<PageResult> Post(PageContext c, FormData form)
     {
         if (Host(c.Route("id")) is not { } host) return PageResult.Fail(Error.NotFound());
-        if (form.Get("confirm") != "1") return PageResult.Redirect(Address(host));
+        if (form.Get("confirm") != "1") return PageResult.Redirect(Address(host) + PowerQuestion.Keep(c.Query("from")));
         var one = await c.Run(start, host);
         // pressed twice: the first press runs it, the list shows it
-        return one.Ok || one.Error!.Code == "sys.running" ? PageResult.Redirect("/updates") : UpdatesPage.Answer(one.Error!);
+        return one.Ok || one.Error!.Code == "sys.running" ? PageResult.Redirect(PowerQuestion.Back(c.Query("from"), host, "/updates")) : UpdatesPage.Answer(one.Error!);
     }
 
     // what the press does: the packages that go in first (all that wait, when a kernel is among them), then how long the machine is away
@@ -60,7 +62,7 @@ public sealed class RestartPage(ReadRestartQuestion read, StartRestart start, Te
             return;
         }
         page.TitleOf(_title);          // on a phone the bar shows it when the question is a page of its own
-        page.AddDialog(new ConfirmDialog("sys.restart_title", What(), "sys.restart_go", Address(_id), "/updates", danger: false, icon: "power", problem: Form.Problem)
+        page.AddDialog(new ConfirmDialog("sys.restart_title", What(), "sys.restart_go", Address(_id) + PowerQuestion.Keep(_from), PowerQuestion.Back(_from, _id, "/updates"), danger: false, icon: "power", problem: Form.Problem)
         {
             TitleValues = [("name", _question.Name)],
             Fields = [new HiddenField("confirm", "1")],

@@ -22,8 +22,11 @@ public sealed class PerformancePage(ReadPerformance read, HostsTicker ticker) : 
     /// <summary>Set by the part: only what its region holds is read (the shown machine, no history for a range).</summary>
     internal bool RegionOnly { get; init; }
 
+    private bool _act;
+
     public override async ValueTask Load(PageContext c)
     {
+        _act = c.Allows(RechnerPermissions.Act);
         if (c.Caller is { } me) ticker.Watch(me.UserId, HostsTicker.Performance);
         var range = c.Query("range");
         _range = Array.IndexOf(Ranges, range) >= 0 ? range! : "live";
@@ -113,9 +116,9 @@ public sealed class PerformancePage(ReadPerformance read, HostsTicker ticker) : 
         // the bar says what the region says: not "Live" over a machine that cannot be read
         var machines = _view!.Machines with { Problem = Trouble };
         if (Numbers is not { } data)
-            return LiveNumbers.Under(machines, "/performance", Trouble != HostProblem.None ? ProblemView.For(Trouble, machines.Selected is not null) : new Card(null, new EmptyState("power", "host.is_off", "host.is_off_text")));
+            return LiveNumbers.Under(machines, "/performance", _act, Trouble != HostProblem.None ? ProblemView.For(Trouble, machines.Selected is not null) : new Card(null, new EmptyState("power", "host.is_off", "host.is_off_text")));
         var tiles = new PerfTiles(data, _tile, "/performance");
-        return LiveNumbers.Under(machines, "/performance", _range == "live" ? [tiles, Big(data.Tiles.First(t => t.Id == _tile)), Lower()] : [tiles]);
+        return LiveNumbers.Under(machines, "/performance", _act, _range == "live" ? [tiles, Big(data.Tiles.First(t => t.Id == _tile)), Lower()] : [tiles]);
     }
 
     private IComponent Lower() => new El(Tag.Div, new Card("perf.cores", _view!.Data!.Cores.Count > 0 ? new CoreGrid(_view.Data.Cores) : new EmptyState("download", "problem.tooold", "problem.tooold_cores")), Consumers()).Class("rk-two");

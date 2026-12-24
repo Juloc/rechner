@@ -13,8 +13,11 @@ public sealed class ServicesPage(ReadServices read, HostsTicker ticker) : Page
     /// <summary>Set by the part: only the shown machine is asked.</summary>
     internal bool RegionOnly { get; init; }
 
+    private bool _act;
+
     public override async ValueTask Load(PageContext c)
     {
+        _act = c.Allows(RechnerPermissions.Act);
         if (c.Caller is { } me) ticker.Watch(me.UserId, HostsTicker.Services);
         _search = (c.Query("q") ?? "").Trim();
         if (_search.Length > 100) _search = _search[..100];
@@ -57,24 +60,25 @@ public sealed class ServicesPage(ReadServices read, HostsTicker ticker) : Page
     /// <summary>What stands in the page's region: the list (search and chips in its head are not touched by an update), or why there is none.</summary>
     internal IComponent[] Content()
     {
-        if (_list!.Machines.Failed) return LiveNumbers.Under(_list.Machines, "/services", ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null));
+        if (_list!.Machines.Failed) return LiveNumbers.Under(_list.Machines, "/services", _act, ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null));
         var host = _list.Machines.Selected!;
         IComponent empty = host.Online ? new EmptyState(Ic.Search, "svc.none", "svc.none_text") : new EmptyState("power", "host.is_off", "host.is_off_text");
         var table = new Table<MachineService>(_list!.Rows, Columns, "svc.none")
         {
             LabelKey = "svc.title", Explorer = true, Head = Bar(), Empty = empty,
-            Actions = static (ref Html h, MachineService s) =>
+            Actions = (ref Html h, MachineService s) =>
             {
                 var running = s.State is ServiceState.Run or ServiceState.Start;
                 // the name in the address also tells the rows apart, so the live region changes the right one
                 var of = "?s=" + Uri.EscapeDataString(s.Name);
                 RowAction.Link(ref h, "/soon/", running ? "stop" : "start", of, running ? "act.stop" : "act.start", running ? "pause" : "play");
-                RowAction.Link(ref h, "/soon/", "restart-service", of, "act.restart", "refresh");
+                if (_act) RowAction.Link(ref h, "/machines/", host.Id, "/service?s=" + Uri.EscapeDataString(s.Name) + "&from=services", "act.restart", "refresh", dialog: true);
+                else RowAction.Gap(ref h);
                 RowAction.Link(ref h, "/soon/", "logs", of, "act.logs", "file");
             },
             Foot = new Say("svc.shown", ("n", _list!.Rows.Count.ToString(CultureInfo.InvariantCulture)), ("all", _list!.Counts.All.ToString(CultureInfo.InvariantCulture))),
         };
-        return LiveNumbers.Under(_list.Machines, "/services", table);
+        return LiveNumbers.Under(_list.Machines, "/services", _act, table);
     }
 
     public override void Define(PageBody page)

@@ -4,10 +4,10 @@ using Rechner.Hosts;
 namespace Rechner;
 
 // stopgap: belongs in base (CODE-07). The bar over the pages of one machine (the owner's decision 7 of 10 December): the machine switch, what the machine is (system and kernel, cores, memory, free disk, how long it has run),
-// the Live mark and the two icons that restart and shut it down (they come with V1.1: today they lead to the page that says so). On the pages of all machines it says how many there are and how many are on.
+// the Live mark and the two icons that ask before they restart or shut it down (only with <c>rechner.act</c>). On the pages of all machines it says how many there are and how many are on.
 
 /// <summary>The machine bar. <paramref name="path"/> is the page it stands on: a machine of the switch is a link to the same page with <c>?host=</c>, so it works without script.</summary>
-public sealed class MachineBar(Machines machines, string path) : IComponent
+public sealed class MachineBar(Machines machines, string path, bool act) : IComponent
 {
     private static void Item(ref Html h, string key, params (string Name, string Value)[] values)
     {
@@ -44,16 +44,27 @@ public sealed class MachineBar(Machines machines, string path) : IComponent
         if (machines.Selected is { Online: true })
         {
             h.Open(Tag.Span); h.Class("mb-ic"u8);
-            IconLink(ref h, "restart", "refresh", "mb.restart");
-            IconLink(ref h, "shutdown", "power", "mb.shutdown");
+            var on = machines.Selected;
+            var from = "?from=" + path.TrimStart('/');
+            var id = Uri.EscapeDataString(on.Id);
+            // only a person who may act has them: an empty place else
+            if (!act) { RowAction.Gap(ref h); RowAction.Gap(ref h); }
+            else
+            {
+                // a restart the machine waits for has its own question
+                var waits = on.NeedsReboot && !on.Os.StartsWith("Proxmox", StringComparison.OrdinalIgnoreCase);
+                IconLink(ref h, waits ? "/updates/system:" + id + "/restart" + from : "/machines/" + id + "/restart" + from, "refresh", "mb.restart");
+                IconLink(ref h, "/machines/" + id + "/shutdown" + from, "power", "mb.shutdown");
+            }
             h.Close(Tag.Span);
         }
         h.Close(Tag.Div);
     }
 
-    private static void IconLink(ref Html h, string what, string icon, string labelKey)
+    private static void IconLink(ref Html h, string to, string icon, string labelKey)
     {
-        h.Open(Tag.A); h.Class("btn"u8); h.Class("sm"u8); h.Class("quiet"u8); h.Class("icon-only"u8); h.Set(Attr.Href, "/soon/" + what); h.AttrT(Attr.AriaLabel, labelKey); h.AttrT(Attr.Title, labelKey);
+        h.Use("c/DialogHost.js");
+        h.Open(Tag.A); h.Class("btn"u8); h.Class("sm"u8); h.Class("quiet"u8); h.Class("icon-only"u8); h.Set(Attr.Href, to); h.Flag(Attr.DataDialog); h.AttrT(Attr.AriaLabel, labelKey); h.AttrT(Attr.Title, labelKey);
         Base.Ui.Icon.Write(ref h, icon);
         h.Close(Tag.A);
     }

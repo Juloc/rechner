@@ -386,7 +386,7 @@ public sealed partial class FakeHosts(TimeProvider time, FakeSet? set = null) : 
         [
             new(Heim, "Home server", HostState.On, CopyKind.Btrfs, heim.Count, heim.Count(p => p.Kind == PackageKind.Security), true, heim, ListsCheckedAt: read),
             new(Werk, "Office PC", HostState.On, CopyKind.ListOnly, office.Count, 1, false, office, ListsCheckedAt: time.GetUtcNow().AddHours(-1)),
-            new(Pve, "Proxmox", HostState.Warn, CopyKind.Zfs, 0, 0, false, [], ListsCheckedAt: time.GetUtcNow().AddDays(-4), ListsOld: true),
+            new(Pve, "Proxmox", HostState.Warn, CopyKind.Zfs, 0, 0, false, [], ListsCheckedAt: time.GetUtcNow().AddDays(-4), ListsOld: true, Guests: true),
             new(Win, "Laptop", HostState.On, CopyKind.Unknown, 0, 0, false, [], ListsCheckedAt: read),
         ];
         if (set?.Big == true) list = FakeBigSet.Packages(list, time.GetUtcNow());

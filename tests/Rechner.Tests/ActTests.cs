@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using Base.Web;
+using Rechner.Hosts;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Rechner.Tests;
@@ -93,6 +94,30 @@ public sealed partial class ActTests : IAsyncLifetime
         for (var i = 0; i < 50 && Fake.Orders.Count < 2; i++) await Task.Delay(100, TestContext.Current.CancellationToken);
         Assert.Equal(["reboot pve", "service heim rsyslog"], Fake.Orders);
         Assert.Equal(["machine.restart", "service.restart"], await _kit.ColumnAsync("select event from account_audit where event like '%restart' order by id"));
+    }
+
+    [Fact]
+    public async Task The_question_for_a_machine_that_others_run_on_says_they_go_off_too()
+    {
+        string Question(string html) => html.Split("<main")[^1];
+        var pve = Question((await Get("/machines/pve/shutdown", _admin)).Body);
+        Assert.Contains("All machines that run on this one go off too.", pve);
+        Assert.DoesNotContain("JulOS", pve);
+        Assert.Contains("go off with it", Question((await Get("/machines/pve/restart", _admin)).Body));
+        Assert.DoesNotContain("All machines", Question((await Get("/machines/heim/shutdown", _admin)).Body));
+    }
+
+    [Fact]
+    public async Task After_an_order_the_person_is_back_on_the_page_they_came_from_and_never_on_an_address_of_the_request()
+    {
+        Assert.Contains("/machines/pve/shutdown?from=services", (await Get("/services?host=pve", _admin)).Body);
+        Assert.DoesNotContain("/soon/shutdown", (await Get("/performance?host=heim", _admin)).Body);
+        Assert.DoesNotContain("/machines/", (await Get("/performance?host=heim", _viewer)).Body);
+        Assert.DoesNotContain("/soon/restart-service", (await Get("/services?host=heim", _viewer)).Body);
+        async Task<string> Back(string url) => (await Post(url, _admin, ("confirm", "1"))).Headers.Location!.OriginalString;
+        Assert.Equal("/services?host=pve", await Back("/machines/pve/restart?from=services"));
+        Assert.Equal("/", await Back("/machines/pve/restart?from=https://example.com/x"));
+        Assert.Equal("/", await Back("/machines/pve/restart?from=//example.com"));
     }
 
     [Fact]

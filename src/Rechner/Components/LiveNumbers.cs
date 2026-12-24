@@ -12,7 +12,7 @@ public static class LiveNumbers
         new(page, address, HostsTicker.Stream, inner) { Readings = true };
 
     /// <summary>The machine bar over what a region shows: part of the region, so its facts and its "Live" follow the numbers. Without a list of machines there is no bar.</summary>
-    public static IComponent[] Under(Machines machines, string path, params IComponent[] content) => machines.All.Count > 0 ? [new MachineBar(machines, path), .. content] : content;
+    public static IComponent[] Under(Machines machines, string path, bool act, params IComponent[] content) => machines.All.Count > 0 ? [new MachineBar(machines, path, act), .. content] : content;
 
     /// <summary>A problem that may be gone at the next ask: JulOS or the agent did not answer. Everything else is JulOS's or the agent's answer.</summary>
     public static bool Momentary(HostProblem problem) => problem is HostProblem.Away or HostProblem.Unreadable;

@@ -1,4 +1,6 @@
 using System.Net;
+using System.Text.RegularExpressions;
+using Rechner.Hosts;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Rechner.Tests;
@@ -44,6 +46,28 @@ public sealed class JulosPagesTests : IAsyncLifetime
         var response = await _kit.Client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return await response.Content.ReadAsStringAsync();
+    }
+
+    [Fact]
+    public async Task A_failed_service_is_on_the_first_page_without_a_look_at_the_services_and_a_machine_that_cannot_say_them_is_quiet()
+    {
+        _julos.SetAgent(FakeJulos.Old, "/v1/host/units", 403, """{"error":"not_permitted","need":"services"}""");
+        Assert.DoesNotContain("rsyslog", await Page("/"));
+        await _kit.App.Services.GetRequiredService<Sampler>().TickAsync(DateTimeOffset.UtcNow, TestContext.Current.CancellationToken);
+        var html = await Page("/");
+        Assert.Contains("Service rsyslog has failed", html);
+        Assert.Contains(_julos.Requests, r => r.AgentPath == "/v1/host/units");
+        Assert.Single(Regex.Matches(html, "Service [a-z0-9.-]+ has failed"));
+    }
+
+    [Fact]
+    public async Task A_machine_with_Docker_and_guests_is_asked_about_with_both_sentences()
+    {
+        _julos.HostsJson = FakeJulos.DefaultHosts.Replace("[\"host\",\"sysinfo\",\"updates\",\"services\"]", "[\"host\",\"sysinfo\",\"updates\",\"services\",\"docker\"]");
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/updates", 200, FakeJulos.UpdatesJson.Replace("\"manager\":\"apt\"", "\"manager\":\"apt\",\"proxmox\":true"));
+        var html = await Page("/machines/" + FakeJulos.Heim + "/shutdown");
+        Assert.Contains("All machines that run on this one go off too.", html);
+        Assert.Contains("If JulOS runs on this machine, JulOS is gone too", html);
     }
 
     // ---- the data of JulOS on the pages -----------------------------------------------------------------------------------------------------
