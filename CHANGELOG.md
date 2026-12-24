@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- A Proxmox host that needs a restart has the key "Neu starten" on the first page and its own row on the updates page; the agent's own word tells that it is Proxmox, not only the name of the system.
 - The restart icon in the table and in the bar of a machine is a round arrow, not the sign of "update".
 - A waiting new system kernel is one entry with one key, "Neu starten", on the first page and on the updates page. Every restart of such a machine asks the same question and puts the kernel in first. The security entry counts only what an update can install now.
 - The first page says in one line how everything stands and lists what needs you in two columns, "Now" and "Soon": full disks (with how many days are left), security updates, machines that do not answer, hot machines, failed services, a long high load and a waiting restart. Each row has its key (look, update, restart) and "Later", which puts it off for a day and brings it back early when it gets worse. Below: four numbers with the last hour and the table of the machines, where a warning shows exactly when something is listed.

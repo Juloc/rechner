@@ -53,6 +53,8 @@ public sealed record RestartRow(string HostId, string Machine, RestartStage Stag
 {
     /// <summary>The kernel is not installed yet: the restart puts it in first.</summary>
     public bool Waits { get; init; }
+    /// <summary>A Proxmox host: the key asks the plain question of the machine (who may act).</summary>
+    public bool Plain { get; init; }
 }
 
 /// <summary>What the question page shows: the machine's name, whether a restart is offered and whether one runs already.</summary>

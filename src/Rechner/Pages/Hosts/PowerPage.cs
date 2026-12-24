@@ -16,12 +16,13 @@ internal static class PowerQuestion
     public static string Back(string? from, string hostId, string otherwise = "/") => from switch
     {
         "overview" => "/",
+        "updates" => "/updates",
         "performance" or "processes" or "services" => "/" + from + "?host=" + Uri.EscapeDataString(hostId),
         _ => otherwise,
     };
 
     /// <summary>The same word again for the post's address; nothing for an unknown one.</summary>
-    public static string Keep(string? from, char sign = '?') => from is "overview" or "performance" or "processes" or "services" ? sign + "from=" + from : "";
+    public static string Keep(string? from, char sign = '?') => from is "overview" or "updates" or "performance" or "processes" or "services" ? sign + "from=" + from : "";
 
     /// <summary>In place of the question: why this machine is not shut down from here.</summary>
     public static DialogCard No(OrderQuestion q, string back) =>

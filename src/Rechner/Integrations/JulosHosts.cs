@@ -391,6 +391,7 @@ internal sealed class JulosReader : IDisposable
         {
             Disks = [.. s.Disks.Take(8).Select(d => new DiskUse(d.Mount, Math.Round(d.TotalBytes / Gb, 1), Math.Round((d.TotalBytes - d.FreeBytes) / Gb, 1)))],
             NewKernel = s.NewKernel is { Length: > 0 },
+            SaysProxmox = s.Proxmox == true,
             // an agent that names no abilities at all does not say whether there is Docker either
             Shutdown = ShutdownRules.Known(s.Os.Length > 0 ? s.Os : h.Os ?? "", s.Proxmox, h.Agent is { Caps.Count: > 0 } ? RunsDocker(h) : null),
         };

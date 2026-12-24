@@ -15,13 +15,14 @@ namespace Rechner.Updates;
 public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAllUpdates all, SearchUpdates search, SkipUpdate skip, UnskipUpdate unskip, RepairRestart fix, TimeProvider time) : Page
 {
     private UpdateBoard _board = null!;
-    private bool _canUpdate;
+    private bool _canUpdate, _canAct;
     private DateTimeOffset _now;
 
     public override async ValueTask Load(PageContext c)
     {
         _now = time.GetUtcNow();
         _canUpdate = c.Allows(RechnerPermissions.Update);
+        _canAct = c.Allows(RechnerPermissions.Act);
         var result = await c.Run(read, default);
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _board = result.Value;
@@ -88,7 +89,7 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
             if (_board.Restarting) page.Add(new NoScriptRefresh(5));
             return;
         }
-        var view = new BoardView(_board, _canUpdate);
+        var view = new BoardView(_board, _canUpdate, canAct: _canAct);
         var running = _board.Rows.Any(r => r.State == UpdateStates.Running);
         var list = new LiveRegion(UpdatesTicker.Region, "/updates/live", running || _board.Restarting ? UpdatesTicker.Stream : null, view);
         // a press exchanges this part: what starts then brings the region with its stream
@@ -145,11 +146,12 @@ public sealed class UpdatesKeysPart(ReadUpdateBoard read, TimeProvider time) : B
 public sealed class UpdatesBoardPart(ReadUpdateBoard read) : Base.Ui.Part
 {
     private UpdateBoard _board = null!;
-    private bool _canUpdate;
+    private bool _canUpdate, _canAct;
 
     public override async ValueTask Load(PageContext c)
     {
         _canUpdate = c.Allows(RechnerPermissions.Update);
+        _canAct = c.Allows(RechnerPermissions.Act);
         var result = await c.Run(read, default);
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _board = result.Value;
@@ -157,5 +159,5 @@ public sealed class UpdatesBoardPart(ReadUpdateBoard read) : Base.Ui.Part
         if (_board.Machines.Failed && _board.Restarting) c.Fail(StartSystemUpdate.Refused("away"));
     }
 
-    public override IComponent Define() => new BoardView(_board, _canUpdate, part: true);
+    public override IComponent Define() => new BoardView(_board, _canUpdate, part: true, canAct: _canAct);
 }

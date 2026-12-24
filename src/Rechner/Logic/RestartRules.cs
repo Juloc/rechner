@@ -81,9 +81,11 @@ public static class RestartRules
         return (word, share);
     }
 
-    /// <summary>The restart row of a machine, or null. <paramref name="run"/> is the newest restart of the machine.</summary>
+    /// <summary>The restart row of a machine, or null (a Proxmox host has one only while it needs a restart). <paramref name="run"/> is the newest restart of the machine.</summary>
     public static RestartRow? Row(HostSummary host, RestartReading? r, RestartRun? run, DateTimeOffset now)
     {
+        // a Proxmox host has no restart with a kernel at the agent: what it needs is the plain restart of the machine
+        if (host.Proxmox) return host.Online && host.NeedsReboot ? new(host.Id, host.Name, RestartStage.Need, host.NewKernel, Offered: true) { Plain = true } : null;
         var kernel = r is { } k && (k.KernelWaits || k.NewKernel is { Length: > 0 });
         if (run is { State: RestartStates.Running })
         {

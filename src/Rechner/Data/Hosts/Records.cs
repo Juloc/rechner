@@ -64,7 +64,9 @@ public sealed record HostSummary(
     /// <summary>A new kernel is among the waiting packages: it is not installed yet, the restart of the updates page puts it in first.</summary>
     public bool KernelWaits { get; init; }
     /// <summary>A Proxmox host: other machines run on it, and it has no restart with a kernel.</summary>
-    public bool Proxmox => Os.StartsWith("Proxmox", StringComparison.OrdinalIgnoreCase);
+    public bool Proxmox => SaysProxmox || Os.StartsWith("Proxmox", StringComparison.OrdinalIgnoreCase);
+    /// <summary>The agent's own word: a real host's system says "Debian GNU/Linux".</summary>
+    public bool SaysProxmox { get; init; }
     public double MemPercent => MemTotalGb > 0 ? 100 * MemUsedGb / MemTotalGb : 0;
     public double DiskPercent => DiskTotalGb > 0 ? 100 * (DiskTotalGb - DiskFreeGb) / DiskTotalGb : 0;
 }

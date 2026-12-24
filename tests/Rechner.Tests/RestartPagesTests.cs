@@ -373,4 +373,21 @@ public sealed class RestartPagesTests : IAsyncLifetime
         Assert.DoesNotContain("New system kernel", list);
         Assert.DoesNotContain("security update", list);
     }
+
+    [Fact]
+    public async Task A_Proxmox_host_that_needs_a_restart_has_the_plain_one_on_both_pages()
+    {
+        // a real host says its system is Debian: only the agent says that it is Proxmox
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/sysinfo", 200, FakeJulos.SysinfoJson.Replace("\"rebootRequired\":false", "\"rebootRequired\":true,\"proxmox\":true", StringComparison.Ordinal));
+        NewAgent(Reading("idle").Replace("\"blocked\":null", "\"blocked\":\"proxmox\"", StringComparison.Ordinal));
+        var (_, first) = await Get("/?all=1");
+        Assert.Contains("Restart needed", first);
+        Assert.Contains("href=\"" + MachineRestart + "\"", first);
+        var (_, list) = await Get("/updates");
+        Assert.Contains("Restart needed", list);
+        Assert.Contains("href=\"" + MachineRestart + "?from=updates\"", list);
+        Assert.Contains("go off with it", (await Get(MachineRestart)).Body);
+        await Post(MachineRestart, ("confirm", "1"));
+        Assert.Equal(["/v1/host/reboot"], _julos.Orders.Select(o => o.Path));
+    }
 }

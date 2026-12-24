@@ -9,7 +9,7 @@ namespace Rechner.Updates;
 /// The content of the updates page that changes while something runs (the owner's design of 22 December): the facts as large tags, a notice when apps and agents cannot be read, one list per machine (JulOS and the apps on the machine that runs them,
 /// its system packages, its agent), a card per machine that is up to date, the skipped ones apart, the line about the safety net and what was updated lately. The words are made while it is written, in the person's language. Built from the base's parts only.
 /// </summary>
-public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = false) : IComponent
+public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = false, bool canAct = false) : IComponent
 {
     private static string N(int n) => n.ToString(CultureInfo.InvariantCulture);
 
@@ -36,7 +36,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
         h.Use("p/UpdatesPage.js");
         // the restart rows: the offer only for who may restart
         var restarts = new Dictionary<string, RestartRow>(StringComparer.Ordinal);
-        foreach (var r in board.Restarts ?? []) if (canUpdate || r.Stage != RestartStage.Need) restarts.TryAdd(r.Machine, r);
+        foreach (var r in board.Restarts ?? []) if (r.Plain ? canAct : canUpdate || r.Stage != RestartStage.Need) restarts.TryAdd(r.Machine, r);
         var reboot = BoardRules.Rebooting(board.Machines.All);
         if (board.Source != UpdateProblem.None) SourceNotice(board.Source, board.Store).Write(ref h);
         var groups = Groups(restarts);
@@ -116,7 +116,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
                 };
             default:
                 // the same words as the first page's need
-                return new UpdateRow(w[r.Waits ? "need.kernel.title" : "need.restart.title"], RestartPage.Address(r.HostId))
+                return new UpdateRow(w[r.Waits ? "need.kernel.title" : "need.restart.title"], Ask(r))
                 {
                     Id = id, Symbol = "power", From = w[r.Waits ? "need.kernel.line" : r.Kernel ? "need.restart.kernel" : "need.restart.line"], Key = OwnKey(r), Do = RestartKey(r, JobKeyState.Ready),
                 };
@@ -124,12 +124,14 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
     }
 
     // what the row is (no update, its own words); the key that stands there is RestartKey
-    private static UpdateRowKey OwnKey(RestartRow? r) => new("upd.restart_go", "power", r is null ? null : RestartPage.Address(r.HostId));
+    private static UpdateRowKey OwnKey(RestartRow? r) => new("upd.restart_go", "power", r is null ? null : Ask(r));
+
+    private static string Ask(RestartRow r) => r.Plain ? "/machines/" + Uri.EscapeDataString(r.HostId) + "/restart?from=updates" : RestartPage.Address(r.HostId);
 
     // the key that asks first and then shows the restart; the same shape in every state, so it takes over the next one in place
-    private JobKey? RestartKey(RestartRow r, JobKeyState state) => !canUpdate ? null : new JobKey("/updates", "upd.restart_go")
+    private JobKey? RestartKey(RestartRow r, JobKeyState state) => !(r.Plain ? canAct : canUpdate) ? null : new JobKey("/updates", "upd.restart_go")
     {
-        Id = "go-restart:" + r.HostId, IconName = "power", Kind = ButtonKind.Outline, Parts = Parts, Question = RestartPage.Address(r.HostId), State = state,
+        Id = "go-restart:" + r.HostId, IconName = "power", Kind = ButtonKind.Outline, Parts = Parts, Question = Ask(r), State = state,
     };
 
     // the key of an update's row in every state; null for who may only look. A row with no key today but a reason has it locked; a system one asks first
