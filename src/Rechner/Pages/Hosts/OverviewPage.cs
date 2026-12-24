@@ -99,7 +99,7 @@ public sealed class OverviewPage(ReadOverview read, HostsTicker ticker) : Page
     {
         page.Title("overview.title").Sub("overview.sub");
         // the list of the machines is JulOS's: there a machine is added, and named, paired or removed (the last icon of its row)
-        if (_data.Site is { } site && _data.Problem is (HostProblem.None or HostProblem.NoHosts))
+        if (_data!.Site is { } site && _data.Problem is (HostProblem.None or HostProblem.NoHosts))
             page.Add(new ActionBar(null, null, [new LinkButton(site + "/hosts/new", "host.add", ButtonKind.Primary) { IconName = "plus", NewTab = true }]) { Pill = true });
         page.Add(LiveNumbers.Region(HostsTicker.Overview, "/overview/live", Content()));
     }
