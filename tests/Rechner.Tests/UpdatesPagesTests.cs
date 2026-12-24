@@ -245,6 +245,17 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_overview_leads_to_JulOS_to_add_and_to_manage_a_machine_when_its_address_is_known()
+    {
+        Assert.DoesNotContain("/hosts/", await Page("/"));
+        _link.Site = "https://os.example.com";
+        var html = await Page("/");
+        Assert.Contains("href=\"https://os.example.com/hosts/new\"", html);
+        Assert.Contains("href=\"https://os.example.com/hosts/" + FakeJulos.Heim + "\"", html);
+        Assert.Contains("href=\"https://os.example.com/hosts/" + FakeJulos.Off + "\"", html);          // also a machine that is off
+    }
+
+    [Fact]
     public async Task Without_the_right_the_packages_stay_and_one_notice_says_how_to_get_it()
     {
         _link.Scopes = [HubDoor.Hosts, HubDoor.Agent];
