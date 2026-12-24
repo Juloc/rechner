@@ -22,7 +22,7 @@ public static class NeedsRules
     {
         NeedKind.Disk => need.Value - mark.Value >= 2,
         NeedKind.Heat => need.Value - mark.Value >= 3,
-        NeedKind.Security => need.Value - mark.Value >= 1,
+        NeedKind.Security or NeedKind.Service => need.Value - mark.Value >= 1,      // of services only the row of many has a number
         _ => false,
     };
 
@@ -83,6 +83,9 @@ public static class NeedsRules
         return new([.. shown.OrderBy(n => n.Need.Level).ThenBy(n => n.Need.Kind).ThenBy(n => n.Machine).Select(n => n.Need)], put, states);
     }
 
+    /// <summary>More failed services than this on one machine are one row.</summary>
+    public const int SingleServices = 2;
+
     private static bool Matches(HostNeed need, MachineJob job) => need.Kind == job.Kind && (job.Kind != NeedKind.Service || need.Subject == job.Subject);
 
     private static HostNeed Kept(MachineFacts m, MachineJob job) =>
@@ -112,8 +115,11 @@ public static class NeedsRules
                 yield return Make(NeedKind.Disk, full ? NeedLevel.Now : NeedLevel.Soon, disk.Mount, disk.Percent, days: days, free: disk.FreeGb);
         }
         if (m.Security > 0) yield return Make(NeedKind.Security, NeedLevel.Now, "", m.Security, m.Security, m.Packages);
-        foreach (var service in m.Failed)
-            yield return Make(NeedKind.Service, NeedLevel.Now, service.Name, 0, note: service.Description ?? service.DescriptionKey);
+        if (m.Failed.Count > SingleServices)
+            yield return Make(NeedKind.Service, NeedLevel.Now, "", m.Failed.Count, m.Failed.Count, note: string.Join(", ", m.Failed.Take(3).Select(s => s.Name)) + (m.Failed.Count > 3 ? " …" : ""));
+        else
+            foreach (var service in m.Failed)
+                yield return Make(NeedKind.Service, NeedLevel.Now, service.Name, 0, note: service.Description ?? service.DescriptionKey);
         if (Sustained(m.History.Recent, now, x => x.Temp, HotCelsius, HotFor) is { } hot) yield return Make(NeedKind.Heat, NeedLevel.Now, "", hot.Mean, (int)Math.Round(hot.Mean));
         if (h.NeedsReboot) yield return Make(NeedKind.Restart, NeedLevel.Soon, "", 0, h.NewKernel ? 1 : 0);
         if (Sustained(m.History.Recent, now, x => x.Cpu, LoadPercent, LoadFor) is { } cpu) yield return Make(NeedKind.Cpu, NeedLevel.Soon, "", cpu.Mean, (int)Math.Round(cpu.Mean), cpu.Minutes, note: m.TopProcess);

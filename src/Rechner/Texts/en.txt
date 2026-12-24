@@ -692,3 +692,6 @@ month.11 = Nov
 month.12 = Dec
 power.service_title = Restart service {name}?
 power.service_q = It is away on {host} for a moment.
+need.services.title = {n} services have failed
+power.off_guests = All machines that run on this one go off too.
+power.restart_guests = All machines that run on this one go off with it.

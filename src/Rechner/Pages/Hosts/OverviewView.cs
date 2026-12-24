@@ -135,6 +135,8 @@ internal sealed class NeedsPart(OverviewData data, string self, OverviewQueryStr
                 {
                     Id = "k-" + n.Id, Kind = kind, IconName = "power", State = state, Parts = ["stand", "liste"], Question = RestartPage.Address(n.HostId),
                 };
+            // many at once: the services page shows them
+            case NeedKind.Service when n.Subject.Length == 0: return Look("/services?host=" + id + "&f=failed");
             case NeedKind.Service:
                 if (!act) return Look("/services?host=" + id);
                 // asks first, like every order to a machine; the key follows the job
@@ -173,6 +175,7 @@ internal sealed class NeedsPart(OverviewData data, string self, OverviewQueryStr
                     On(T(ref h, "need.security.line", ("n", n.Total.ToString(CultureInfo.InvariantCulture)))));
             case NeedKind.Gone: return ("plug", T(ref h, "need.gone.title", ("host", n.Host)), On(Since(ref h, n.Number)));
             case NeedKind.Heat: return ("thermometer", T(ref h, "need.heat.title", ("host", n.Host)), On(count + " °C"));
+            case NeedKind.Service when n.Subject.Length == 0: return ("bolt", T(ref h, "need.services.title", ("n", count)), On(n.Note ?? ""));
             case NeedKind.Service:
                 var what = n.Note is null ? h.Plain("need.service.line") : n.Note.StartsWith("svc.desc.", StringComparison.Ordinal) ? h.Plain(n.Note) : n.Note;
                 return ("bolt", T(ref h, "need.service.title", ("name", n.Subject)), On(what));

@@ -91,6 +91,19 @@ public sealed class NeedsRulesTests
     }
 
     [Fact]
+    public void More_than_two_failed_services_are_one_row_that_comes_back_when_their_number_grows()
+    {
+        MachineFacts With(params string[] names) => Facts(failed: [.. names.Select(n => new FailedService(n, null, null))]);
+        var three = With("a", "b", "c");
+        var row = Assert.Single(Of(three).Needs);
+        Assert.Equal((NeedKind.Service, "", 3, 3.0), (row.Kind, row.Subject, row.Number, row.Value));
+        var mark = new LaterMark(row.Id, row.Level, row.Value, Now.AddHours(1));
+        Assert.Empty(NeedsRules.Evaluate([three], [], [mark], Now).Needs);
+        Assert.Equal(4, Assert.Single(NeedsRules.Evaluate([With("a", "b", "c", "d")], [], [mark], Now).Needs).Number);
+        Assert.Equal(2, Of(With("a", "b")).Needs.Count);
+    }
+
+    [Fact]
     public void A_restart_is_soon()
     {
         Assert.Equal(NeedLevel.Soon, One(Facts(Host(reboot: true)), NeedKind.Restart)?.Level);

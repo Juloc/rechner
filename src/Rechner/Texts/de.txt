@@ -692,3 +692,6 @@ month.11 = Nov
 month.12 = Dez
 power.service_title = Dienst {name} neu starten?
 power.service_q = Er ist auf {host} für einen Moment weg.
+need.services.title = {n} Dienste sind ausgefallen
+power.off_guests = Alle Maschinen, die auf diesem Rechner laufen, gehen mit aus.
+power.restart_guests = Alle Maschinen, die auf diesem Rechner laufen, gehen dabei mit aus.
