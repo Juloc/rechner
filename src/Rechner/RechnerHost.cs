@@ -96,6 +96,8 @@ public static class RechnerHost
         builder.Services.AddSingleton<Sampler>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Sampler>());
         builder.Services.AddSingleton<Updates.WaitingCounts>();
+        builder.Services.AddSingleton<Updates.FirstCounts>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Updates.FirstCounts>());
         builder.Services.AddSingleton<Updates.StartedUpdates>();
         builder.Services.AddSingleton<IMenuBadges, RechnerBadges>();
         builder.AddBase(options is null ? Options : options(Options));

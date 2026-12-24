@@ -70,6 +70,16 @@ public sealed class JulosPagesTests : IAsyncLifetime
         Assert.Contains("If JulOS runs on this machine, JulOS is gone too", html);
     }
 
+    [Fact]
+    public async Task The_menu_badge_is_right_on_the_first_page_after_the_start()
+    {
+        await _kit.App.Services.GetRequiredService<Rechner.Updates.FirstCounts>().TickAsync(TestContext.Current.CancellationToken);
+        var first = Badge(await Page("/"));
+        Assert.Equal(Badge(await Page("/updates")), first);
+        Assert.NotEqual("", first);
+        static string Badge(string html) => Regex.Match(html, "(?s)href=\"/updates\".*?class=\"nav-badge[^>]*>(?:<[^>]+>)*([0-9]+)").Groups[1].Value;
+    }
+
     // ---- the data of JulOS on the pages -----------------------------------------------------------------------------------------------------
 
     [Theory]

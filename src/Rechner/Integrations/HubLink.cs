@@ -53,4 +53,7 @@ public interface IHubPerson
 
     /// <summary>The subs of all active people that signed in through JulOS (the sampler reads the union of their machines).</summary>
     ValueTask<IReadOnlyList<string>> All(CancellationToken ct = default);
+
+    /// <summary>The same people with their account here (what they skipped hangs on it).</summary>
+    ValueTask<IReadOnlyList<(Guid User, string Sub)>> Users(CancellationToken ct = default);
 }

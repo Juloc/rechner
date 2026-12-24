@@ -271,5 +271,6 @@ internal sealed class FakePerson(string? sub = FakeJulos.Sub) : IHubPerson
     public ValueTask<string?> Sub(Guid userId, Base.Data.SqlScope sql, CancellationToken ct = default) => new(Known(userId));
     public ValueTask<string?> SubOwn(Guid userId, CancellationToken ct = default) => new(Known(userId));
     public string? Known(Guid userId) => ByUser.TryGetValue(userId, out var s) ? s : Value;
+    public ValueTask<IReadOnlyList<(Guid User, string Sub)>> Users(CancellationToken ct = default) => new([.. ByUser.Where(u => u.Value is not null).Select(u => (u.Key, u.Value!)).Append((Guid.Empty, Value ?? "")).Where(u => u.Item2.Length > 0)]);
     public ValueTask<IReadOnlyList<string>> All(CancellationToken ct = default) => new([.. ByUser.Values.Append(Value).Where(v => v is not null).Select(v => v!).Distinct()]);
 }

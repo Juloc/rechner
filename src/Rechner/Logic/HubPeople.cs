@@ -13,7 +13,7 @@ public sealed class HubPeople(NpgsqlDataSource db, TimeProvider time) : IHubPers
 {
     private static readonly TimeSpan Keep = TimeSpan.FromMinutes(1);
     private readonly ConcurrentDictionary<Guid, (DateTimeOffset At, string? Sub)> _known = new();
-    private (DateTimeOffset At, IReadOnlyList<string> Subs)? _all;
+    private (DateTimeOffset At, IReadOnlyList<(Guid User, string Sub)> Users)? _all;
 
     public async ValueTask<string?> Sub(Guid userId, SqlScope sql, CancellationToken ct = default)
     {
@@ -36,14 +36,16 @@ public sealed class HubPeople(NpgsqlDataSource db, TimeProvider time) : IHubPers
 
     public string? Known(Guid userId) => _known.TryGetValue(userId, out var last) ? last.Sub : null;
 
-    public async ValueTask<IReadOnlyList<string>> All(CancellationToken ct = default)
+    public async ValueTask<IReadOnlyList<string>> All(CancellationToken ct = default) => [.. (await Users(ct)).Select(u => u.Sub)];
+
+    public async ValueTask<IReadOnlyList<(Guid User, string Sub)>> Users(CancellationToken ct = default)
     {
-        if (_all is { } kept && time.GetUtcNow() - kept.At < Keep) return kept.Subs;
-        await using var cmd = db.CreateCommand("select hub_sub from users where hub_sub is not null and state = 'active' order by created_at, id");
+        if (_all is { } kept && time.GetUtcNow() - kept.At < Keep) return kept.Users;
+        await using var cmd = db.CreateCommand("select id, hub_sub from users where hub_sub is not null and state = 'active' order by created_at, id");
         await using var reader = await cmd.ExecuteReaderAsync(ct);
-        var subs = new List<string>();
-        while (await reader.ReadAsync(ct)) subs.Add(reader.GetString(0));
-        _all = (time.GetUtcNow(), subs);
-        return subs;
+        var users = new List<(Guid, string)>();
+        while (await reader.ReadAsync(ct)) users.Add((reader.GetGuid(0), reader.GetString(1)));
+        _all = (time.GetUtcNow(), users);
+        return users;
     }
 }
