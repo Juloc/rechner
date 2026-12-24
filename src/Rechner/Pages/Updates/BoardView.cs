@@ -207,8 +207,8 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
         return Startable > 0 ? w["upd.all"] : "";
     }
 
-    /// <summary>"Update all" leaves the system packages out: they are installed per machine, after their own question; the skipped ones are not among the rows.</summary>
-    public int Startable => board.Rows.Count(r => r.Kind != BoardRow.System && BoardRules.CanStart(r));
+    /// <summary>How many "Update all" starts (<see cref="BoardRules.InAll"/>). It leaves the system packages out: they are installed per machine, after their own question; the skipped ones are not among the rows.</summary>
+    public int Startable => board.Rows.Count(r => BoardRules.InAll(r.Kind) && BoardRules.CanStart(r));
 
     public int Percent => BoardRules.HeroOf(board)?.Percent ?? 0;
 

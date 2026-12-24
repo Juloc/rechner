@@ -125,10 +125,10 @@ public sealed class BoardRulesTests
     }
 
     [Fact]
-    public void All_starts_every_startable_ready_one_with_JulOS_last()
+    public void All_starts_the_ready_agents_and_no_app_for_now()
     {
-        var order = BoardRules.StartOrder([Item("julos", "julos"), Item("app:x", "app"), Item("app:y", "app", "running"), Item("app:z", "app", startable: false), Item("agent:a", "agent", machine: "a")]);
-        Assert.Equal(["app:x", "agent:a", "julos"], order.Select(i => i.Id));
+        var order = BoardRules.StartOrder([Item("julos", "julos"), Item("app:x", "app"), Item("app:y", "app", "running"), Item("app:z", "app", startable: false), Item("agent:a", "agent", machine: "a"), Item("agent:b", "agent", "running", machine: "b")]);
+        Assert.Equal(["agent:a"], order.Select(i => i.Id));
     }
 
     [Fact]

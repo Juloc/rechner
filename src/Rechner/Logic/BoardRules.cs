@@ -42,9 +42,12 @@ public static class BoardRules
     /// <summary>The same on the detail page, where a put back or failed update can be tried again.</summary>
     public static bool CanTry(BoardRow r) => r.Startable && r.State is UpdateStates.Ready or UpdateStates.PutBack or UpdateStates.Failed or UpdateStates.Unknown;
 
-    /// <summary>The order of "Update all": every one that may start now, JulOS itself last (it restarts the centre the others go through).</summary>
+    /// <summary>What "Update all" takes. For now the agents alone: an app is started one by one until the docker app says that all of them may go together (an app with a database of its own needs steps in between). Then the apps and JulOS come back here.</summary>
+    public static bool InAll(string kind) => kind == UpdateStates.Agent;
+
+    /// <summary>The order of "Update all": every one it takes (<see cref="InAll"/>) that may start now, JulOS itself last (it restarts the centre the others go through).</summary>
     public static IReadOnlyList<UpdateItem> StartOrder(IReadOnlyList<UpdateItem> items) =>
-        [.. items.Where(i => i.Startable && i.State == UpdateStates.Ready).OrderBy(i => i.Kind == UpdateStates.Julos ? 1 : 0)];
+        [.. items.Where(i => InAll(i.Kind) && i.Startable && i.State == UpdateStates.Ready).OrderBy(i => i.Kind == UpdateStates.Julos ? 1 : 0)];
 
     public static BoardRow Row(UpdateItem i, UpdateJob? job = null) =>
         // the door's restart is the thing updated restarting; the tag stands only where the machine or JulOS itself restarts
