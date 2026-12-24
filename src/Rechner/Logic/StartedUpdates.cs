@@ -36,5 +36,11 @@ public sealed class StartedUpdates(TimeProvider time)
     public void All(string? person, IReadOnlyList<string> started, int refused) =>
         _batches[person ?? ""] = (new UpdateBatch(started.ToHashSet(StringComparer.Ordinal), refused), time.GetUtcNow());
 
-    public UpdateBatch? Batch(string? person) => _batches.TryGetValue(person ?? "", out var b) && time.GetUtcNow() - b.At < KeepBatch ? b.Batch : null;
+    /// <summary>The last "Update all" of a person while it is fresh; <paramref name="running"/> says whether one of its items runs now, and the first time none does is kept as its end.</summary>
+    public UpdateBatch? Batch(string? person, Func<IReadOnlySet<string>, bool> running)
+    {
+        if (!_batches.TryGetValue(person ?? "", out var b) || time.GetUtcNow() - b.At >= KeepBatch) return null;
+        if (b.Batch.Ended is null && !running(b.Batch.Started)) _batches[person ?? ""] = b = (b.Batch with { Ended = time.GetUtcNow() }, b.At);
+        return b.Batch;
+    }
 }

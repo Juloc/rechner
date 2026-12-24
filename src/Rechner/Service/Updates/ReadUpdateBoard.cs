@@ -41,7 +41,7 @@ public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IH
         var restarting = restarts.Any(r => r.Stage == RestartStage.Running);
         if (restarting || list.Items.Any(i => i.State == UpdateStates.Running) || runs.Values.Any(r => r.State == RunStates.Running)) ticker.Watch(c.Caller.UserId);
         var board = new UpdateBoard(new(read.Rows, null), list.Problem, list.CheckedAt, shown, SkipRules.Left(quiet, groups, shown, skipped, read.Rows), history, skipped, restarts, restarting)
-            { Store = list.Problem == UpdateProblem.NoRight && (await link.Open(c.Ct))?.Site is { } site ? site + "/store" : null, Batch = started.Batch(person) };
+            { Store = list.Problem == UpdateProblem.NoRight && (await link.Open(c.Ct))?.Site is { } site ? site + "/store" : null, Batch = started.Batch(person, ids => shown.Any(g => g.Rows.Any(r => r.State == UpdateStates.Running && ids.Contains(r.Id)))) };
         var waiting = board.Rows.Where(r => r.Open).ToList();
         counts.Set(person, waiting.Count, waiting.Any(r => r.Security), skipped.Count(r => r.State == UpdateStates.Ready));
         return board;

@@ -54,11 +54,14 @@ public static class BoardRules
     public static JobKeyState RunningState(BoardRow r) =>
         r.Job is not { } job ? JobKeyState.Running() : job.Outcome is null && job.Steps.All(s => s.State == UpdateStates.Wait) ? JobKeyState.Waiting : JobKeyState.Running(ProgressOf(job).Percent);
 
+    /// <summary>How long after the end of its last one "Update all" still says how it ended.</summary>
+    public static readonly TimeSpan DoneShownFor = TimeSpan.FromSeconds(30);
+
     /// <summary>
     /// The state of "Update all" in the head, or null when there is no key: running over every row it started ("3 of 7" and the share, ended ones count whole), else over whatever runs; ready while something may start;
     /// after a run of its own done, taken back or failed.
     /// </summary>
-    public static JobKeyState? AllState(UpdateBoard board)
+    public static JobKeyState? AllState(UpdateBoard board, DateTimeOffset now)
     {
         var rows = board.Rows.ToList();
         var batch = board.Batch;
@@ -71,10 +74,11 @@ public static class BoardRules
             return JobKeyState.Running((int)Math.Round(100 * share / set.Count, MidpointRounding.AwayFromZero), step: ended, of: set.Count);
         }
         var startable = rows.Any(r => InAll(r.Kind) && CanStart(r));
-        if (batch is { Refused: > 0 } && (startable || batch.Started.Count == 0)) return JobKeyState.Failed("upd.short_failed");
+        if (batch is { Refused: > 0 } && startable) return JobKeyState.Failed("upd.short_failed");
         if (startable) return JobKeyState.Ready;
-        // a run of its own keeps its key, also when nothing of it is left to see: the script looks for the key it pressed
-        if (batch is null) return null;
+        // a run of its own keeps its key for a moment after its last one ended, so that the page read that follows the end finds it; a page opened later has none
+        if (batch is null || (set.Select(r => EndedAt(r.Job)).Max() ?? batch.Ended) is not { } ended || now - ended > DoneShownFor) return null;
+        if (batch.Started.Count == 0 && batch.Refused > 0) return JobKeyState.Failed("upd.short_failed");
         return batch.Refused > 0 || set.Any(r => r.State is UpdateStates.PutBack or UpdateStates.Failed) ? JobKeyState.RolledBack("upd.short_failed") : JobKeyState.Done();
     }
 

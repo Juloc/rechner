@@ -347,9 +347,9 @@ internal static class DetailKeys
         // a machine that cannot be asked has no key
         if (detail.Row is not { } row || detail.Problem != HostProblem.None) return keys;
         var running = row.State == UpdateStates.Running;
-        // old lists: look again; after a look the key stays and says done, also when the lists are fresh now
+        // old lists: look again; after a look the key stays, ready for another, also when the lists are fresh now (a key of the bar cannot go away in place)
         if (row.Kind == BoardRow.System && detail.Host is { } host && !running && (host.ListsOld || searched))
-            keys.Add(new JobKey(Address(row), "upd.search_now") { Id = "det-search", IconName = "search", Kind = ButtonKind.Primary, Parts = Look, Fields = [("search", "1")], State = searched ? JobKeyState.Done() : JobKeyState.Ready });
+            keys.Add(new JobKey(Address(row), "upd.search_now") { Id = "det-search", IconName = "search", Kind = ButtonKind.Primary, Parts = Look, Fields = [("search", "1")] });
         if (Main(detail) is { } main) keys.Add(main);
         if (detail.Skipped)
             keys.Add(new JobKey(Address(row), "upd.show_again") { Id = "det-skip", IconName = "refund", Kind = ButtonKind.Quiet, Parts = Run, Fields = [("unskip", "1")] });

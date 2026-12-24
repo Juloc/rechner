@@ -134,12 +134,14 @@ public sealed class UpdatesKeysTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Check_for_updates_says_that_it_is_done()
+    public async Task Check_for_updates_is_ready_again_at_once()
     {
-        var answer = await Post("/updates", ("search", "1"));
-        Assert.Equal("/updates?searched=1", answer.Headers.Location!.OriginalString);
-        Assert.Equal("done", State(await Page("/updates?searched=1"), "upd-search"));
-        Assert.Equal("ready", State(await Page("/updates"), "upd-search"));
+        for (var i = 0; i < 2; i++)
+        {
+            var answer = await Post("/updates", ("search", "1"));
+            Assert.Equal("/updates", answer.Headers.Location!.OriginalString);
+            Assert.Equal("ready", State(await Page("/updates"), "upd-search"));
+        }
     }
 
     [Fact]
@@ -154,21 +156,56 @@ public sealed class UpdatesKeysTests : IAsyncLifetime
         Assert.Equal("running", State(await Page("/updates/detail-keys?id=app%3Atodo"), "det-go"));
     }
 
+    static readonly DateTimeOffset Now = new(2026, 12, 24, 12, 0, 0, TimeSpan.Zero);
+
+    static UpdateItem Item(string id, string state) => new(id, UpdateStates.Agent, "h", "Server", "JulOS agent", "1", "2", false, false, null, state, true, null);
+
+    static UpdateBoard Board(UpdateBatch? batch, params UpdateItem[] items) =>
+        new(new([], null), UpdateProblem.None, null, [new BoardGroup("Server", null, [.. items.Select(i => BoardRules.Row(i))])], []) { Batch = batch };
+
+    static JobKeyState? All(UpdateBatch? batch, params UpdateItem[] items) => BoardRules.AllState(Board(batch, items), Now);
+
+    static UpdateBatch Both(DateTimeOffset? ended = null) => new(new HashSet<string> { "agent:a", "agent:b" }, 0, ended);
+
     [Fact]
     public void Update_all_is_ready_running_done_or_failed_by_what_it_started()
     {
-        static UpdateItem Item(string id, string state) => new(id, UpdateStates.Agent, "h", "Server", "JulOS agent", "1", "2", false, false, null, state, true, null);
-        static UpdateBoard Board(UpdateBatch? batch, params UpdateItem[] items) =>
-            new(new([], null), UpdateProblem.None, null, [new BoardGroup("Server", null, [.. items.Select(i => BoardRules.Row(i))])], []) { Batch = batch };
-        var both = new UpdateBatch(new HashSet<string> { "agent:a", "agent:b" }, 0);
-
-        Assert.Equal("ready", BoardRules.AllState(Board(null, Item("agent:a", UpdateStates.Ready)))!.Name);
-        Assert.Null(BoardRules.AllState(Board(null, Item("agent:a", UpdateStates.Done))));
-        var half = BoardRules.AllState(Board(both, Item("agent:a", UpdateStates.Done), Item("agent:b", UpdateStates.Running)))!;
+        Assert.Equal("ready", All(null, Item("agent:a", UpdateStates.Ready))!.Name);
+        Assert.Null(All(null, Item("agent:a", UpdateStates.Done)));
+        var half = All(Both(), Item("agent:a", UpdateStates.Done), Item("agent:b", UpdateStates.Running))!;
         Assert.Equal(("running", 50, 1, 2), (half.Name, half.Percent!.Value, half.Step, half.Of));
-        Assert.Equal("done", BoardRules.AllState(Board(both, Item("agent:a", UpdateStates.Done), Item("agent:b", UpdateStates.Done)))!.Name);
-        Assert.Equal("back", BoardRules.AllState(Board(both, Item("agent:a", UpdateStates.Done), Item("agent:b", UpdateStates.PutBack)))!.Name);
-        Assert.Equal("failed", BoardRules.AllState(Board(new UpdateBatch(new HashSet<string>(), 1), Item("agent:a", UpdateStates.Ready)))!.Name);
+        Assert.Equal("done", All(Both(Now), Item("agent:a", UpdateStates.Done), Item("agent:b", UpdateStates.Done))!.Name);
+        Assert.Equal("back", All(Both(Now), Item("agent:a", UpdateStates.Done), Item("agent:b", UpdateStates.PutBack))!.Name);
+        Assert.Equal("failed", All(new UpdateBatch(new HashSet<string>(), 1), Item("agent:a", UpdateStates.Ready))!.Name);
+    }
+
+    [Fact]
+    public void Done_stands_for_half_a_minute_after_the_last_one_ended_and_then_there_is_no_key()
+    {
+        var items = new[] { Item("agent:a", UpdateStates.Done), Item("agent:b", UpdateStates.Done) };
+        Assert.Equal("done", All(Both(Now.AddSeconds(-29)), items)!.Name);
+        Assert.Null(All(Both(Now.AddSeconds(-31)), items));
+        Assert.Null(All(Both(Now.AddSeconds(-31)), Item("agent:a", UpdateStates.Done), Item("agent:b", UpdateStates.PutBack) with { Startable = false }));
+        // the job's own time of the end counts before the time the app saw it
+        static BoardRow Ended(string id, DateTimeOffset at) =>
+            BoardRules.Row(Item(id, UpdateStates.Done), new UpdateJob(Guid.NewGuid(), id, [new JobStep("check", UpdateStates.Done, [], null, null, null, null, at)], UpdateStates.Done, null, 1));
+        static UpdateBoard At(DateTimeOffset last) => new(new([], null), UpdateProblem.None, null, [new BoardGroup("Server", null, [Ended("agent:a", last.AddMinutes(-5)), Ended("agent:b", last)])], []) { Batch = Both(Now) };
+        Assert.Equal("done", BoardRules.AllState(At(Now.AddSeconds(-20)), Now)!.Name);
+        Assert.Null(BoardRules.AllState(At(Now.AddMinutes(-2)), Now));
+    }
+
+    [Fact]
+    public void The_end_of_an_update_all_is_the_first_time_none_of_it_runs()
+    {
+        var time = new Clock();
+        var started = new StartedUpdates(time);
+        started.All("p", ["agent:a"], 0);
+        Assert.Null(started.Batch("p", _ => true)!.Ended);
+        time.Now += TimeSpan.FromSeconds(40);
+        var seen = time.Now;
+        Assert.Equal(seen, started.Batch("p", _ => false)!.Ended);
+        time.Now += TimeSpan.FromSeconds(40);
+        Assert.Equal(seen, started.Batch("p", _ => false)!.Ended);
     }
 
     [Fact]

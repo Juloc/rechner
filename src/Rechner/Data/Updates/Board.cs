@@ -36,8 +36,8 @@ public sealed record UpdateBoard(Machines Machines, UpdateProblem Source, DateTi
     public IEnumerable<BoardRow> Rows => Groups.SelectMany(g => g.Rows);
 }
 
-/// <summary>What one press on "Update all" started (item ids) and how many starts were refused.</summary>
-public sealed record UpdateBatch(IReadOnlySet<string> Started, int Refused);
+/// <summary>What one press on "Update all" started (item ids) and how many starts were refused. <paramref name="Ended"/> is when it was first seen that none of them runs any more (for a source that says no time of its own).</summary>
+public sealed record UpdateBatch(IReadOnlySet<string> Started, int Refused, DateTimeOffset? Ended = null);
 
 public sealed record UpdateDetailQuery(string Id, string? Filter = null, string? Search = null);
 

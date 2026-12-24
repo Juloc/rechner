@@ -12,14 +12,15 @@ namespace Rechner.Updates;
 /// </summary>
 [Page("/updates", RechnerPermissions.Read)]
 [Budget(Kb = 170)]
-public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAllUpdates all, SearchUpdates search, SkipUpdate skip, UnskipUpdate unskip, RepairRestart fix) : Page
+public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAllUpdates all, SearchUpdates search, SkipUpdate skip, UnskipUpdate unskip, RepairRestart fix, TimeProvider time) : Page
 {
     private UpdateBoard _board = null!;
-    private bool _canUpdate, _searched;
+    private bool _canUpdate;
+    private DateTimeOffset _now;
 
     public override async ValueTask Load(PageContext c)
     {
-        _searched = c.Query("searched") == "1";
+        _now = time.GetUtcNow();
         _canUpdate = c.Allows(RechnerPermissions.Update);
         var result = await c.Run(read, default);
         if (!result.Ok) { c.Fail(result.Error!); return; }
@@ -31,7 +32,7 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
         if (form.Get("search") == "1")
         {
             var looked = await c.Run(search, default);
-            return looked.Ok ? PageResult.Redirect("/updates?searched=1", "upd.searched") : Answer(looked.Error!);
+            return looked.Ok ? PageResult.Redirect("/updates", "upd.searched") : Answer(looked.Error!);
         }
         if (form.Get("all") == "1")
         {
@@ -94,37 +95,36 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
         page.Add(new SwapPart(BoardView.BoardPart, problem is null ? [list] : [problem, list]));
         if (!_canUpdate) return;
         // both stand there, none behind a "⋮"; with nothing to start "Check for updates" is the main key
-        var all = HeadKeys.All(_board);
-        var look = HeadKeys.Search(all is null, _searched);
+        var all = HeadKeys.All(_board, _now);
+        var look = HeadKeys.Search(all is null);
         page.Add(new ActionBar(null, null, all is null ? [look] : [all, look]) { Pill = true });
     }
 }
 
 /// <summary>
 /// The two keys of the list's action bar, both showing their job themselves: "Update all agents" (its share and "3 of 7" over what it started, asked from <see cref="UpdatesKeysPart"/> while it runs, since it stands outside the list's region)
-/// and "Check for updates" (done when the post is answered).
+/// and "Check for updates" (ready again when the post is answered, so a second search is possible at once; the line "last looked" says that it happened).
 /// </summary>
 internal static class HeadKeys
 {
     private static readonly string[] Parts = [BoardView.BoardPart];
 
     /// <param name="ended">The state when there is no key any more: the part that is asked answers one all the same, so the running key hears of its end.</param>
-    public static JobKey? All(UpdateBoard board, JobKeyState? ended = null) => (BoardRules.AllState(board) ?? ended) is not { } state ? null : new JobKey("/updates", "upd.all")
+    public static JobKey? All(UpdateBoard board, DateTimeOffset now, JobKeyState? ended = null) => (BoardRules.AllState(board, now) ?? ended) is not { } state ? null : new JobKey("/updates", "upd.all")
     {
         Id = "upd-all", State = state, Fields = [("all", "1")], Kind = ButtonKind.Primary, Counts = true, Parts = Parts,
         Source = "/updates/keys", Stream = UpdatesTicker.Stream, Region = UpdatesTicker.Region,
     };
 
-    public static JobKey Search(bool main, bool done) => new("/updates", "upd.search_now")
+    public static JobKey Search(bool main) => new("/updates", "upd.search_now")
     {
         Id = "upd-search", IconName = "search", Fields = [("search", "1")], Kind = main ? ButtonKind.Primary : ButtonKind.Quiet, Parts = Parts,
-        State = done ? JobKeyState.Done() : JobKeyState.Ready,
     };
 }
 
 /// <summary>"Update all agents" again while it runs.</summary>
 [Part("/updates/keys", RechnerPermissions.Update)]
-public sealed class UpdatesKeysPart(ReadUpdateBoard read) : Base.Ui.Part
+public sealed class UpdatesKeysPart(ReadUpdateBoard read, TimeProvider time) : Base.Ui.Part
 {
     private UpdateBoard _board = null!;
 
@@ -137,7 +137,7 @@ public sealed class UpdatesKeysPart(ReadUpdateBoard read) : Base.Ui.Part
         if (_board.Machines.Failed) c.Fail(StartSystemUpdate.Refused("away"));
     }
 
-    public override IComponent Define() => new El(Tag.Div, HeadKeys.All(_board, JobKeyState.Done())!);
+    public override IComponent Define() => new El(Tag.Div, HeadKeys.All(_board, time.GetUtcNow(), JobKeyState.Done())!);
 }
 
 /// <summary>The list again, for the region of the page while something runs.</summary>
