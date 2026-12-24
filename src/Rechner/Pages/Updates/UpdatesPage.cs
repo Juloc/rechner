@@ -8,8 +8,10 @@ namespace Rechner.Updates;
 /// <summary>
 /// Every waiting update of the person, grouped by machine, two keys per row (update, skip) and in the page head "Update all" and "Check for updates" (the owner's design of 22 December). The system packages of a machine are one row that leads to their table; its button asks first (<see cref="SystemInstallPage"/>), and "Update all" leaves them out.
 /// Every key shows its job in itself and nothing reloads (JobKey, and a swap of the parts for skip). While something runs the list reads itself again (the region, and without script a refresh).
+/// Its budget of HTML is larger than the usual 100 kB: every key is written with the words of all its states (so none of them moves anything), and a home with many apps has some twenty of them.
 /// </summary>
 [Page("/updates", RechnerPermissions.Read)]
+[Budget(Kb = 170)]
 public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAllUpdates all, SearchUpdates search, SkipUpdate skip, UnskipUpdate unskip, RepairRestart fix) : Page
 {
     private UpdateBoard _board = null!;

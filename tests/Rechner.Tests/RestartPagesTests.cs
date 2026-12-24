@@ -157,13 +157,13 @@ public sealed class RestartPagesTests : IAsyncLifetime
         const string key = "id=\"go-restart:" + FakeJulos.Heim + "\" data-state=\"running\"";
         Assert.Contains(key, (await Get("/updates")).Body);
         _julos.HostsFail = (502, "away");
-        await Task.Delay(2100);
+        await Task.Delay(JulosHosts.SnapshotKeep + TimeSpan.FromMilliseconds(200));      // the list of machines is kept that long
         // the script keeps the row and its keys, and asks again
         Assert.NotEqual(HttpStatusCode.OK, (await Get("/updates/live")).Status);
         Assert.NotEqual(HttpStatusCode.OK, (await Get("/updates/keys")).Status);
         Assert.Equal(HttpStatusCode.OK, (await Get("/updates")).Status);
         _julos.HostsFail = null;
-        await Task.Delay(2100);
+        await Task.Delay(JulosHosts.SnapshotKeep + TimeSpan.FromMilliseconds(200));
         Assert.Contains(key, (await Get("/updates/live")).Body);
     }
 
