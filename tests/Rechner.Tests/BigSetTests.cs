@@ -27,4 +27,24 @@ public sealed class BigSetTests
             foreach (var words in new[] { "120 Pakete", "Workshop computer under the stairs", "Proxmox", "Laptop" }) Assert.Contains(words, body);
         }
     }
+
+    [Fact]
+    public async Task The_columns_of_a_share_are_as_high_as_the_share_and_those_of_the_net_fill_to_its_highest()
+    {
+        await using var kit = await AppKit.StartAsync(background: false, services => services.AddSingleton(new FakeSet(false, Fleet: true)));
+        var admin = await kit.AddPersonAsync("Test Admin", "admin");
+        var body = await (await kit.Client.SendAsync(kit.Get("/", admin.Token))).Content.ReadAsStringAsync();
+        // processor, memory, disks, net: the heights of each graph beside the values its table says
+        var graphs = Regex.Matches(body, "(?s)<div class=\"number-spark\">(.*?)</table>").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(4, graphs.Count);
+        foreach (var graph in graphs.Take(3))
+        {
+            var said = Regex.Matches(graph, "<td>([0-9.,]+)").Select(m => double.Parse(m.Groups[1].Value.Replace(',', '.'), System.Globalization.CultureInfo.InvariantCulture)).ToList();
+            var high = Regex.Matches(graph, "sp-v-([0-9]+)").Select(m => int.Parse(m.Groups[1].Value)).ToList();
+            Assert.NotEmpty(said);
+            Assert.Equal(said.Count, high.Count);
+            for (var i = 0; i < said.Count; i++) Assert.InRange(high[i], said[i] - 1, said[i] + 1);
+        }
+        Assert.Contains("sp-v-100", graphs[3]);
+    }
 }

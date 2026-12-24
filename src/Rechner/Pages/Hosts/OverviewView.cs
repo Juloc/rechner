@@ -246,7 +246,8 @@ internal sealed class NumbersStrip(OverviewData data, TimeZoneInfo zone) : IComp
                 : TimeZoneInfo.ConvertTime(curve[i].At, zone).ToString("HH:mm", CultureInfo.InvariantCulture);
             moments.Add(new(at, Fmt.Number(ref h, curve[i].Value, 1) + unit));
         }
-        return new NumberBox(icon, text, key, "/performance") { ShowIcon = true, Cat = cat, Spark = values, SparkForm = PartForm.B, SparkMoments = moments, Sub = sub };
+        // a share stands as high as it is (0 to 100 %); a rate has no top of its own, there the highest value is the top
+        return new NumberBox(icon, text, key, "/performance") { ShowIcon = true, Cat = cat, Spark = values, SparkForm = PartForm.B, SparkMax = unit == " %" ? 100 : null, SparkMoments = moments, Sub = sub };
     }
 }
 

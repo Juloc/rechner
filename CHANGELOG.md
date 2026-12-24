@@ -5,6 +5,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 ## Unreleased
 
 - The first page says in one line how everything stands and lists what needs you in two columns, "Now" and "Soon": full disks (with how many days are left), security updates, machines that do not answer, hot machines, failed services, a long high load and a waiting restart. Each row has its key (look, update, restart) and "Later", which puts it off for a day and brings it back early when it gets worse. Below: four numbers with the last hour and the table of the machines, where a warning shows exactly when something is listed.
+- The small columns under processor, memory and disks stand on a scale from 0 to 100 %, so a share is as high as it is; the net fills to its highest value.
 - A machine can be shut down or restarted and a failed service restarted from the page, each with a question first; each order stands in your history. The icons above a machine and beside a service lead to the same questions, and the question for a machine that others run on says that they go off too. More than two failed services are one row. This needs the new right to act (administrators have it).
 - The filters of processes, services and system packages are one line with the chosen name in it.
 - On the updates pages every press stays where it is: the progress runs in the key itself (waiting, running with its share, done, try again), "Update all agents" says how far it is, a restart and the system packages are confirmed over the list, and skipping no longer reloads the page.
