@@ -169,7 +169,8 @@ public sealed partial class ActTests : IAsyncLifetime
         var (status, page) = await Get("/machines/heim/disk?m=%2Fbackup", _viewer);
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Contains("of 2,000 GB free", page.Replace("2000", "2,000", StringComparison.Ordinal));
-        Assert.Contains("The machine keeps running.", page);
+        Assert.Contains("What lies on this disk may stop then.", page);
+        foreach (var mount in new[] { "%2F", "%2Ftank" }) Assert.Contains("Machines whose disk lies here may stop.", (await Get("/machines/pve/disk?m=" + mount, _viewer)).Body);
         Assert.Contains("/performance?host=heim&amp;tile=disk1", page);
         foreach (var url in new[] { "/machines/no-such/disk?m=%2F", "/machines/heim/disk?m=%2Fnowhere", "/machines/heim/disk", "/machines/win/disk?m=%2F" })
             Assert.Equal(HttpStatusCode.NotFound, (await Get(url, _admin)).Status);

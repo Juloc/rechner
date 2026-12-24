@@ -40,7 +40,7 @@ public sealed class DiskPage(ReadDisk read, TextCatalog texts) : Page
             Text = h.Plain("disk.free").Replace("{free}", Fmt.Gb(ref h, disk.FreeGb), StringComparison.Ordinal).Replace("{total}", Fmt.Gb(ref h, disk.TotalGb), StringComparison.Ordinal),
         }.Write(ref h));
         page.AddDialog(new DialogCard(TitleKey, "/",
-            [new El(Tag.Div, meter, new El(Tag.P, new T("disk.full_" + word)), new El(Tag.P, new T("disk.help_" + word)), new Muted(new Say("disk.place", ("mount", disk.Mount)))).Class("stack")],
+            [new El(Tag.Div, meter, new El(Tag.P, new T(_view.Proxmox && word != "boot" ? "disk.full_proxmox" : "disk.full_" + word)), new El(Tag.P, new T("disk.help_" + word)), new Muted(new Say("disk.place", ("mount", disk.Mount)))).Class("stack")],
             [],
             [
                 new LinkButton("/performance?host=" + Uri.EscapeDataString(_id) + "&tile=disk" + _view.Index.ToString(CultureInfo.InvariantCulture), "disk.history", ButtonKind.Outline) { IconName = "activity" },

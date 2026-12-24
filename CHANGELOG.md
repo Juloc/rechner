@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- The window of a full disk no longer promises that the machine keeps running: what lies on the disk may stop, on a Proxmox host the machines whose disk lies there.
 - Fixed: opened from the home screen of a phone the app showed the sign-in although the person was signed in (base 2.0.1-dev.106).
 - For development: `?case=kernel` shows the made-up machines with a waiting system kernel.
 - A container is not counted as a second machine: it says which machine it runs on, and it cannot be restarted or shut down from here.
