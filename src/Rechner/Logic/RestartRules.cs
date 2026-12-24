@@ -16,11 +16,9 @@ public static class RestartRules
 
     private const int UsualSeconds = 180;
 
-    private static bool IsProxmox(HostSummary host) => host.Os.StartsWith("Proxmox", StringComparison.OrdinalIgnoreCase);
-
     /// <summary>Whether a restart is offered: the machine needs one (or a kernel waits and may be installed), nothing blocks it, its permission file allows it, and none runs. A Proxmox machine never.</summary>
     public static bool Offered(HostSummary host, RestartReading? r) =>
-        r is { Problem: HostProblem.None, Blocked: null, CanReboot: true } && !IsProxmox(host) && !RestartPhases.Runs(r.Phase) && (r.Needed || r.KernelWaits && r.CanUpdate);
+        r is { Problem: HostProblem.None, Blocked: null, CanReboot: true } && !host.Proxmox && !RestartPhases.Runs(r.Phase) && (r.Needed || r.KernelWaits && r.CanUpdate);
 
     /// <summary>Whether the order asks the machine to put the waiting kernel in first: only with the right to install.</summary>
     public static bool InstallsKernel(RestartReading r) => r.KernelWaits && r.CanUpdate;
@@ -101,7 +99,7 @@ public static class RestartRules
         var offered = Offered(host, r);
         // said for a while instead of falling back to "restart needed" without a word
         if (recent && run!.State == RestartStates.Failed) return new(host.Id, host.Name, RestartStage.Failed, kernel, Reason: Reason(run.Code), Offered: offered && run.Code != NotPermitted);
-        if (offered) return new(host.Id, host.Name, RestartStage.Need, kernel, Offered: true);
+        if (offered) return new(host.Id, host.Name, RestartStage.Need, kernel, Offered: true) { Waits = r!.KernelWaits };
         if (recent && (run!.State == RestartStates.Done || run.State == RestartStates.Partial && told?.Phase == RestartPhases.Done))
         {
             // one that only had to be started is no news; one that was stuck is, and after "Fix" the one it was pressed for

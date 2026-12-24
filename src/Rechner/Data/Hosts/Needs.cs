@@ -37,7 +37,16 @@ public sealed record InstallOrder(string Shown, bool Restart, bool Containers, b
 public sealed record FailedService(string Name, string? DescriptionKey, string? Description);
 
 /// <summary>Everything the rule needs of one machine.</summary>
-public sealed record MachineFacts(HostSummary Host, MachineHistory History, IReadOnlyList<FailedService> Failed, int Packages, int Security, string? TopProcess = null, InstallOrder? Order = null);
+public sealed record MachineFacts(HostSummary Host, MachineHistory History, IReadOnlyList<FailedService> Failed, int Packages, int Security, string? TopProcess = null, InstallOrder? Order = null)
+{
+    /// <summary>Of the packages, and of the security ones among them: what an install holds back (only a restart with the kernel, or nothing, puts them in).</summary>
+    public int Kept { get; init; }
+    public int KeptSecurity { get; init; }
+
+    /// <summary>The same with what <paramref name="waiting"/> holds back.</summary>
+    public MachineFacts Holding(HostUpdates? waiting) =>
+        this with { Kept = waiting?.Packages.Count(p => p.Kept) ?? 0, KeptSecurity = waiting?.Packages.Count(p => p.Kept && p.Kind == PackageKind.Security) ?? 0 };
+}
 
 /// <summary>A job this app runs for a need of a machine (<paramref name="Subject"/>: the service's name, else empty).</summary>
 public sealed record MachineJob(string HostId, NeedKind Kind, string Subject, JobPhase Phase, int Percent = 0);

@@ -169,4 +169,39 @@ public sealed class NeedsRulesTests
         Assert.Equal(0, done.Count(NeedLevel.Now));
         Assert.Equal(HostState.On, done.States["a"]);
     }
+
+    static MachineFacts Kernel(bool waits, bool installed = false, int security = 0, int kept = 0, string os = "Debian", bool reboot = false) =>
+        Facts(Host(reboot: reboot || installed) with { Os = os, KernelWaits = waits, NewKernel = installed }, security: security) with { Kept = kept, KeptSecurity = kept };
+
+    [Fact]
+    public void A_waiting_security_kernel_is_one_need_and_now()
+    {
+        var need = Assert.Single(Of(Kernel(true, security: 2, kept: 2)).Needs);
+        Assert.Equal((NeedKind.Restart, NeedLevel.Now, 1.0), (need.Kind, need.Level, need.Value));
+    }
+
+    [Fact]
+    public void With_a_normal_security_package_only_that_one_is_the_updates_need()
+    {
+        var needs = Of(Kernel(true, security: 3, kept: 2)).Needs;
+        Assert.Equal([NeedKind.Security, NeedKind.Restart], needs.Select(n => n.Kind));
+        Assert.Equal((1, 1), (needs[0].Number, needs[0].Total));
+    }
+
+    [Fact]
+    public void An_installed_kernel_is_soon_and_a_waiting_one_brings_later_back()
+    {
+        var installed = One(Kernel(false, installed: true), NeedKind.Restart)!;
+        Assert.Equal((NeedLevel.Soon, 1, 0.0), (installed.Level, installed.Number, installed.Value));
+        var mark = new LaterMark(installed.Id, installed.Level, installed.Value, Now.AddHours(1));
+        Assert.Empty(NeedsRules.Evaluate([Kernel(false, installed: true)], [], [mark], Now).Needs);
+        Assert.Single(NeedsRules.Evaluate([Kernel(true, installed: true)], [], [mark], Now).Needs);
+    }
+
+    [Fact]
+    public void A_Proxmox_host_only_says_a_restart_it_needs()
+    {
+        Assert.Null(One(Kernel(true, os: "Proxmox VE"), NeedKind.Restart));
+        Assert.Equal(0, One(Kernel(true, os: "Proxmox VE", reboot: true), NeedKind.Restart)!.Value);
+    }
 }

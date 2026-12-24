@@ -26,6 +26,8 @@ public sealed class RestartFollower(IHostSource source, NpgsqlDataSource db, Tim
             await using var tx = await SqlTx.BeginAsync(db, ct);
             await RestartLog.Finish(tx, run.Id, end.State, end.Code, time.GetUtcNow(), ct);
             await tx.CommitAsync(ct);
+            // what waited before the restart is read anew: a list from before it would keep the need on the pages
+            await source.ReadPackages(person, run.HostId);
         }
     }
 

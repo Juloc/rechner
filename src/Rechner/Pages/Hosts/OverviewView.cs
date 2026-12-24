@@ -129,12 +129,10 @@ internal sealed class NeedsPart(OverviewData data, string self, OverviewQueryStr
                     Question = order.Containers ? SystemInstallPage.Address(BoardRules.SystemId(n.HostId)) : null,
                 };
             case NeedKind.Restart:
-                // a host of other machines has no restart of this kind
-                if (!update || m.Host.Os.StartsWith("Proxmox", StringComparison.OrdinalIgnoreCase)) return Look("/updates");
-                return new JobKey(RestartPage.Address(n.HostId), "need.restart")
-                {
-                    Id = "k-" + n.Id, Kind = kind, IconName = "power", State = state, Parts = ["stand", "liste"], Question = RestartPage.Address(n.HostId),
-                };
+                // the restart of the machine asks the one question and hands over where a kernel goes in; a host of other machines has only that one
+                var ask = act ? "/machines/" + id + "/restart" : update && !m.Host.Proxmox ? RestartPage.Address(n.HostId) : null;
+                if (ask is null) return Look("/updates");
+                return new JobKey(ask, "need.restart") { Id = "k-" + n.Id, Kind = kind, IconName = "power", State = state, Parts = ["stand", "liste"], Question = ask };
             // many at once: the services page shows them
             case NeedKind.Service when n.Subject.Length == 0: return Look("/services?host=" + id + "&f=failed");
             case NeedKind.Service:
@@ -179,6 +177,7 @@ internal sealed class NeedsPart(OverviewData data, string self, OverviewQueryStr
             case NeedKind.Service:
                 var what = n.Note is null ? h.Plain("need.service.line") : n.Note.StartsWith("svc.desc.", StringComparison.Ordinal) ? h.Plain(n.Note) : n.Note;
                 return ("bolt", T(ref h, "need.service.title", ("name", n.Subject)), On(what));
+            case NeedKind.Restart when n.Value > 0: return ("power", h.Plain("need.kernel.title"), On(h.Plain("need.kernel.line")));
             case NeedKind.Restart: return ("power", h.Plain("need.restart.title"), On(h.Plain(n.Number == 1 ? "need.restart.kernel" : "need.restart.line")));
             case NeedKind.Cpu:
             case NeedKind.Memory:
@@ -307,9 +306,9 @@ internal static class MachineTable
                 if (!x.Online) { for (var i = 0; i < 4; i++) RowAction.Gap(ref h); Manage(ref h, site, x); return; }
                 RowAction.Link(ref h, "/performance?host=", x.Id, "", "nav.performance", "activity");
                 RowAction.Link(ref h, "/processes?host=", x.Id, "", "nav.processes", "list");
-                // a restart the machine waits for has its own question (and row); any other one is asked for like the shutdown
-                if (update && x.NeedsReboot && !x.Os.StartsWith("Proxmox", StringComparison.OrdinalIgnoreCase)) RowAction.Link(ref h, "/updates/system:", x.Id, "/restart", "mb.restart", "refresh", dialog: true);
-                else if (act) RowAction.Link(ref h, "/machines/", x.Id, "/restart", "mb.restart", "refresh", dialog: true);
+                // the restart of a machine asks the right question itself; who may only update has the question of a restart the machine waits for
+                if (act) RowAction.Link(ref h, "/machines/", x.Id, "/restart", "mb.restart", "refresh", dialog: true);
+                else if (update && (x.NeedsReboot || x.KernelWaits) && !x.Proxmox) RowAction.Link(ref h, "/updates/system:", x.Id, "/restart", "mb.restart", "refresh", dialog: true);
                 else RowAction.Gap(ref h);
                 if (act && x.Shutdown != ShutdownLock.None) RowAction.Link(ref h, "/machines/", x.Id, "/shutdown", ShutdownRules.MenuKey(x.Shutdown), Ic.Lock, dialog: true);
                 else if (act) RowAction.Link(ref h, "/machines/", x.Id, "/shutdown", "mb.shutdown", "power", dialog: true);

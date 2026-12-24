@@ -49,9 +49,17 @@ public enum RestartStage { Need, Running, Done, NotOk, Failed }
 /// <paramref name="Offered"/> that a restart can be asked for again, <paramref name="Fixable"/> that "Fix" can help.
 /// </summary>
 public sealed record RestartRow(string HostId, string Machine, RestartStage Stage, bool Kernel = false, string? Word = null, int Percent = 0, string? Name = null, int Count = 0, bool Repaired = false,
-    bool NotChecked = false, string? Reason = null, bool Offered = false, bool Fixable = false);
+    bool NotChecked = false, string? Reason = null, bool Offered = false, bool Fixable = false)
+{
+    /// <summary>The kernel is not installed yet: the restart puts it in first.</summary>
+    public bool Waits { get; init; }
+}
 
 /// <summary>What the question page shows: the machine's name, whether a restart is offered and whether one runs already.</summary>
 /// <param name="Installs">The restart puts the waiting packages in first, all of them, because a kernel waits (<see cref="RestartRules.InstallsKernel"/>).</param>
 /// <param name="Packages">How many those are; 0 when the machine did not say.</param>
-public sealed record RestartQuestion(string Name, bool Offered, bool Running, bool Installs = false, int Packages = 0);
+public sealed record RestartQuestion(string Name, bool Offered, bool Running, bool Installs = false, int Packages = 0)
+{
+    /// <summary>Every package that goes in first is a kernel.</summary>
+    public bool OnlyKernel { get; init; }
+}

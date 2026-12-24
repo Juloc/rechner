@@ -77,9 +77,10 @@ public sealed class ShutdownPage(ReadOrderQuestion read, ShutDownMachine order, 
 }
 
 [Page("/machines/{id}/restart", RechnerPermissions.Act)]
-public sealed class MachineRestartPage(ReadOrderQuestion read, RestartMachine order, TextCatalog texts) : Page
+public sealed class MachineRestartPage(ReadOrderQuestion read, ReadRestartQuestion waiting, RestartMachine order, TextCatalog texts) : Page
 {
     private OrderQuestion _q = null!;
+    private RestartQuestion? _kernel;
     private string _id = "", _title = "";
     private string? _from;
 
@@ -92,6 +93,7 @@ public sealed class MachineRestartPage(ReadOrderQuestion read, RestartMachine or
         // on a phone the bar shows it: the name of the machine is in it
         _title = new Words(texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage)).With("power.restart_title", ("name", _q.Name));
         _from = c.Query("from");
+        _kernel = await Offered(c, _id);
         if (!_q.Online && Form.Problem is null) c.Redirect(PowerQuestion.Back(_from, _id));
     }
 
@@ -99,15 +101,25 @@ public sealed class MachineRestartPage(ReadOrderQuestion read, RestartMachine or
     {
         var id = c.Route("id") ?? "";
         if (form.Get("confirm") != "1") return PageResult.Redirect("/machines/" + Uri.EscapeDataString(id) + "/restart" + PowerQuestion.Keep(c.Query("from")));
+        var handed = await Offered(c, id) is not null;
         var done = await c.Run(order, new MachineRef(id));
-        return done.Ok ? PageResult.Redirect(PowerQuestion.Back(c.Query("from"), id), "power.restart_sent") : PageResult.Again(done.Error!);
+        var back = PowerQuestion.Back(c.Query("from"), id);
+        // the handed over restart says itself in its row how it goes; pressed twice, the first press runs it
+        if (handed && (done.Ok || done.Error!.Code == "sys.running")) return PageResult.Redirect(back);
+        return done.Ok ? PageResult.Redirect(back, "power.restart_sent") : PageResult.Again(done.Error!);
     }
 
     public override void Define(PageBody page)
     {
         page.TitleOf(_title);
-        page.AddDialog(PowerQuestion.Of(_q, shutdown: false, "/machines/" + Uri.EscapeDataString(_id) + "/restart" + PowerQuestion.Keep(_from), PowerQuestion.Back(_from, _id), Form.Problem));
+        var address = "/machines/" + Uri.EscapeDataString(_id) + "/restart" + PowerQuestion.Keep(_from);
+        if (_kernel is not null) page.AddDialog(RestartPage.Dialog(_kernel, address, PowerQuestion.Back(_from, _id), Form.Problem));
+        else page.AddDialog(PowerQuestion.Of(_q, shutdown: false, address, PowerQuestion.Back(_from, _id), Form.Problem));
     }
+
+    // the question of the updates page's restart, when that one is offered to this person
+    private async ValueTask<RestartQuestion?> Offered(PageContext c, string id) =>
+        c.Allows(RechnerPermissions.Update) && await c.Run(waiting, id) is { Ok: true } found && found.Value.Offered ? found.Value : null;
 }
 
 /// <summary>The question before a service is restarted: what it does is away for a moment. Only the post of this question's own form orders it (also from the key of a row on the first page).</summary>

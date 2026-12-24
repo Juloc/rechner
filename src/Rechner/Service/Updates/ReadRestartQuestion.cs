@@ -24,6 +24,6 @@ public sealed class ReadRestartQuestion(IHostSource hosts, IHubPerson people) : 
         // the reading the list was drawn from; a list the agent cut short is no count
         var waiting = installs ? (await hosts.Updates(person)).FirstOrDefault(h => h.HostId == c.In) : null;
         var packages = waiting is { Problem: HostProblem.None, Truncated: false } ? waiting.Packages.Count : 0;
-        return new RestartQuestion(machine.Name, offered, running, installs, packages);
+        return new RestartQuestion(machine.Name, offered, running, installs, packages) { OnlyKernel = packages > 0 && waiting!.Packages.All(p => p.Kernel) };
     }
 }

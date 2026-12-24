@@ -61,7 +61,8 @@ public sealed partial class FakeHosts
         {
             var host = Off([m.Host])[0];
             var waiting = packages.GetValueOrDefault(host.Id);
-            return m with { Host = host, Order = waiting is null ? null : SystemRunRules.Order(waiting, host.NeedsReboot) };
+            host = host with { KernelWaits = waiting?.Packages.Any(p => p.Kernel) == true };
+            return (m with { Host = host, Order = waiting is null ? null : SystemRunRules.Order(waiting, host.NeedsReboot) }).Holding(host.Online ? waiting : null);
         })];
     }
 

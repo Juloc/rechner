@@ -400,7 +400,7 @@ internal sealed class JulosReader : IDisposable
     {
         lock (_state)
             return _updates.TryGetValue(id, out var u) && summary.Problem == HostProblem.None
-                ? summary with { UpdatesOpen = u.Updates.Open, UpdatesSecurity = u.Updates.Security, }
+                ? summary with { UpdatesOpen = u.Updates.Open, UpdatesSecurity = u.Updates.Security, KernelWaits = u.Updates.Packages.Any(p => p.Kernel) }
                 : summary;
     }
 

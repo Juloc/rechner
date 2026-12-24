@@ -23,6 +23,7 @@ public static class NeedsRules
         NeedKind.Disk => need.Value - mark.Value >= 2,
         NeedKind.Heat => need.Value - mark.Value >= 3,
         NeedKind.Security or NeedKind.Service => need.Value - mark.Value >= 1,      // of services only the row of many has a number
+        NeedKind.Restart => need.Value - mark.Value >= 1,                           // from "installed" to "waits": 0 to 1
         _ => false,
     };
 
@@ -88,8 +89,12 @@ public static class NeedsRules
 
     private static bool Matches(HostNeed need, MachineJob job) => need.Kind == job.Kind && (job.Kind != NeedKind.Service || need.Subject == job.Subject);
 
-    private static HostNeed Kept(MachineFacts m, MachineJob job) =>
-        new(Id(job.Kind, m.Host.Id, job.Subject), job.Kind == NeedKind.Restart ? NeedLevel.Soon : NeedLevel.Now, job.Kind, m.Host.Id, m.Host.Name, job.Subject, m.Security, m.Security, m.Packages);
+    private static HostNeed Kept(MachineFacts m, MachineJob job)
+    {
+        var restart = job.Kind == NeedKind.Restart;
+        var security = restart ? 0 : m.Security - m.KeptSecurity;
+        return new(Id(job.Kind, m.Host.Id, job.Subject), restart ? NeedLevel.Soon : NeedLevel.Now, job.Kind, m.Host.Id, m.Host.Name, job.Subject, security, security, m.Packages - m.Kept);
+    }
 
     private static IEnumerable<HostNeed> Of(MachineFacts m, DateTimeOffset now)
     {
@@ -114,14 +119,17 @@ public static class NeedsRules
             if (full || disk.Percent >= DiskSoonPercent)
                 yield return Make(NeedKind.Disk, full ? NeedLevel.Now : NeedLevel.Soon, disk.Mount, disk.Percent, days: days, free: disk.FreeGb);
         }
-        if (m.Security > 0) yield return Make(NeedKind.Security, NeedLevel.Now, "", m.Security, m.Security, m.Packages);
+        // only what an install puts in now: what it holds back is the restart's, or nothing a key here could do
+        if (m.Security - m.KeptSecurity is var goes and > 0) yield return Make(NeedKind.Security, NeedLevel.Now, "", goes, goes, m.Packages - m.Kept);
         if (m.Failed.Count > SingleServices)
             yield return Make(NeedKind.Service, NeedLevel.Now, "", m.Failed.Count, m.Failed.Count, note: string.Join(", ", m.Failed.Take(3).Select(s => s.Name)) + (m.Failed.Count > 3 ? " …" : ""));
         else
             foreach (var service in m.Failed)
                 yield return Make(NeedKind.Service, NeedLevel.Now, service.Name, 0, note: service.Description ?? service.DescriptionKey);
         if (Sustained(m.History.Recent, now, x => x.Temp, HotCelsius, HotFor) is { } hot) yield return Make(NeedKind.Heat, NeedLevel.Now, "", hot.Mean, (int)Math.Round(hot.Mean));
-        if (h.NeedsReboot) yield return Make(NeedKind.Restart, NeedLevel.Soon, "", 0, h.NewKernel ? 1 : 0);
+        // one need for a kernel that waits and one that is installed; Value 1 while it waits, Number 1 when it is installed. A Proxmox host has no restart with a kernel: it only says what is in already
+        var waits = h.KernelWaits && !h.Proxmox;
+        if (waits || h.NeedsReboot) yield return Make(NeedKind.Restart, waits && m.KeptSecurity > 0 ? NeedLevel.Now : NeedLevel.Soon, "", waits ? 1 : 0, waits ? 0 : h.NewKernel ? 1 : 0);
         if (Sustained(m.History.Recent, now, x => x.Cpu, LoadPercent, LoadFor) is { } cpu) yield return Make(NeedKind.Cpu, NeedLevel.Soon, "", cpu.Mean, (int)Math.Round(cpu.Mean), cpu.Minutes, note: m.TopProcess);
         if (Sustained(m.History.Recent, now, x => x.Mem, LoadPercent, LoadFor) is { } mem) yield return Make(NeedKind.Memory, NeedLevel.Soon, "", mem.Mean, (int)Math.Round(mem.Mean), mem.Minutes);
     }

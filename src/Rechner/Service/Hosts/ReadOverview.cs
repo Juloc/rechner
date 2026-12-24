@@ -67,7 +67,7 @@ public sealed class ReadOverview(IHostSource source, IHubPerson people, IHubLink
             if (host.Online && NeedsRules.Sustained(history.Recent, now, m => m.Cpu, NeedsRules.LoadPercent, NeedsRules.LoadFor) is not null)
                 top = (await source.Processes(person, host.Id)).Rows.OrderByDescending(p => p.Cpu).FirstOrDefault()?.Name;
             var order = waiting is { Problem: HostProblem.None } ? SystemRunRules.Order(waiting, host.NeedsReboot) : null;
-            facts.Add(new(host, history, failed ?? [], waiting?.Packages.Count ?? host.UpdatesOpen, host.Online ? host.UpdatesSecurity : 0, top, order));
+            facts.Add(new MachineFacts(host, history, failed ?? [], waiting?.Packages.Count ?? host.UpdatesOpen, host.Online ? host.UpdatesSecurity : 0, top, order).Holding(waiting));
         }
         return (HostProblem.None, facts);
     }

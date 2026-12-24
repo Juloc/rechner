@@ -97,10 +97,10 @@ public sealed class RestartPagesTests : IAsyncLifetime
     public async Task A_known_permission_file_without_the_word_offers_no_restart()
     {
         NewAgent(Reading("idle"));
-        Assert.Contains("Restart now", (await Get("/updates")).Body);          // the words are not known: offered
+        Assert.Contains("id=\"go-restart:", (await Get("/updates")).Body);          // the words are not known: offered
         await Task.Delay(2100);
         _julos.SetAgent(FakeJulos.Heim, Health, 200, """{"ok":true,"allow":["updates"]}""");
-        Assert.DoesNotContain("Restart now", (await Get("/updates")).Body);
+        Assert.DoesNotContain("id=\"go-restart:", (await Get("/updates")).Body);
     }
 
     [Fact]
@@ -112,7 +112,7 @@ public sealed class RestartPagesTests : IAsyncLifetime
         Assert.Equal(["failed not_permitted"], await States());
         var (_, list) = await Get("/updates");
         Assert.Contains("Not allowed", list);
-        Assert.DoesNotContain("Restart now", list);
+        Assert.DoesNotContain("href=\"" + Question + "\"", list);
     }
 
     [Fact]
@@ -120,7 +120,7 @@ public sealed class RestartPagesTests : IAsyncLifetime
     {
         NewAgent(Reading("idle").Replace("\"kernelWaits\":false", "\"kernelWaits\":true", StringComparison.Ordinal));
         var (_, question) = await Get(Question);
-        Assert.Contains("Installs 3 packages first.", question);
+        Assert.Contains("Installs 3 updates first, the new system kernel among them.", question);
         Assert.Contains("Everything on it is away for about 3 minutes.", question);
     }
 
@@ -130,9 +130,9 @@ public sealed class RestartPagesTests : IAsyncLifetime
         NewAgent(Reading("idle"));
         var (_, list) = await Get("/updates");
         Assert.Contains("Restart needed", list);
-        Assert.Contains("New kernel", list);
+        Assert.Contains("the new system kernel works only after it", list);
         Assert.Contains("href=\"" + Question + "\"", list);
-        Assert.Contains("Restart now", list);
+        Assert.Contains("id=\"go-restart:", list);
         var (_, question) = await Get(Question);
         Assert.Contains("Restart Server?", question);
         Assert.Contains("Everything on it is away for about 3 minutes.", question);
@@ -256,7 +256,7 @@ public sealed class RestartPagesTests : IAsyncLifetime
         Assert.Contains("Not restarted", list);
         Assert.Contains(words, list);
         Assert.Contains("href=\"" + Question + "\"", list);
-        Assert.Contains("Restart now", list);
+        Assert.Contains("id=\"go-restart:", list);
     }
 
     [Fact]
@@ -317,5 +317,60 @@ public sealed class RestartPagesTests : IAsyncLifetime
         Assert.Contains("Server is back", list);
         Assert.Contains("Containers not checked", list);
         Assert.DoesNotContain("All apps are running", list);
+    }
+
+    // the real case: a meta package and the new kernel it brings, both security and both held back by `upgrade`
+    const string RealCase = """{"manager":"apt","count":2,"security":2,"proxmox":false,"keptBack":["linux-image-amd64"],"packages":[{"name":"linux-image-amd64","from":"6.12.5-1","to":"6.12.119-1","security":true,"new":false},{"name":"linux-image-6.12.119-amd64","from":"","to":"6.12.119-1","security":true,"new":true}]}""";
+    const string NoneWaiting = """{"manager":"apt","count":0,"security":0,"proxmox":false,"packages":[]}""";
+    const string Kernel = """{"needed":false,"newKernel":null,"kernelWaits":true,"blocked":null,"phase":"idle","job":""}""";
+    const string MachineRestart = "/machines/" + FakeJulos.Heim + "/restart";
+
+    void RealMachine()
+    {
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/updates", 200, RealCase);
+        NewAgent(Kernel);
+    }
+
+    [Fact]
+    public async Task A_waiting_kernel_is_one_entry_with_one_key_on_both_pages()
+    {
+        RealMachine();
+        var (_, first) = await Get("/");
+        Assert.Contains("New system kernel", first);
+        Assert.Contains("goes in with the restart", first);
+        Assert.DoesNotContain("security update", first);
+        var (_, list) = await Get("/updates");
+        Assert.Contains("New system kernel", list);
+        Assert.Contains("goes in with the restart", list);
+        Assert.DoesNotContain("id=\"go-system:" + FakeJulos.Heim + "\"", list);       // the row of the two packages stays hidden
+        var (_, question) = await Get(MachineRestart);
+        Assert.Contains("Installs the new system kernel first (2 packages).", question);
+        Assert.Contains("Everything on it is away for about 3 minutes.", question);
+    }
+
+    [Fact]
+    public async Task The_restart_of_the_machine_puts_the_kernel_in_and_never_reboots_plain()
+    {
+        RealMachine();
+        Assert.Equal(HttpStatusCode.SeeOther, (await Post(MachineRestart, ("confirm", "1"))).StatusCode);
+        var order = Assert.Single(_julos.Orders);
+        Assert.Equal(Path, order.Path);
+        Assert.True(order.Body.GetProperty("kernel").GetBoolean());
+        Assert.Equal(0, Ordered("/v1/host/reboot"));
+        Assert.Equal(["running -"], await States());
+
+        // back again: the packages are read anew, and neither page shows the need
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/updates", 200, RealCase);
+        await Get("/");
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/updates", 200, NoneWaiting);
+        NewAgent(Reading("done", await Job()));
+        await Task.Delay(2100);                                          // what the machine said about its restart is kept that long
+        await new RestartFollower(_kit.App.Services.GetRequiredService<IHostSource>(), _kit.App.Services.GetRequiredService<NpgsqlDataSource>(), TimeProvider.System, NullLogger<RestartFollower>.Instance).TickAsync(default);
+        Assert.Equal(["done ok"], await States());
+        await Task.Delay(JulosHosts.SnapshotKeep + TimeSpan.FromMilliseconds(200));
+        Assert.DoesNotContain("New system kernel", (await Get("/")).Body);
+        var (_, list) = await Get("/updates");
+        Assert.DoesNotContain("New system kernel", list);
+        Assert.DoesNotContain("security update", list);
     }
 }

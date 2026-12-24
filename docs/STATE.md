@@ -86,6 +86,9 @@ Owner decisions of 13 Dec: Rechner 1.0 only with the actions; wake through anoth
 - One agent source: JulOS (new) ships `rechner-agent.py` and the installer from a Rechner dev tag (agreed with the JulOS chief, 13 Dec); the old JulOS gets no agent changes. The NAS app wakes its machine through `/v1/host/wol`.
 - Next: the app's actions (branch v11-actions), then the confirmed app fixes A and E of `docs/reviews/2026-12-13-FIXES.md` (B is on branch fix-history), the stopgap switch when base dev.4 is tagged, then A3 (install and update from the app), A4 (link server in the app).
 
+## One key for a waiting kernel (branch feat/job-keys, 0.2.0-dev.12)
+- `HostSummary.KernelWaits` and `Proxmox`; one restart need per machine (`NeedsRules`). Every restart of a machine asks the question of `RestartPage` where `RestartRules.Offered`; `RestartMachine` hands over to `StartRestart.Go`, so no road skips the kernel. `RestartFollower` reads the packages anew when a run ends.
+
 ## Restart of a machine (branch feat/restart-row)
 - Built: table `restarts` (008), `RestartRules`, the host source (JulOS and made-up), start and repair services, `RestartFollower`, the question page, the rows. Spec: handover plan "Restart of a machine".
 - Not mergeable yet: the base's `UpdateRow` has no key with words and a symbol of its own, so "Jetzt neu starten" and "Beheben" are missing. The row "Neustart nötig" leads to the question when tapped. Base needs `ActionKey` and `ActionIcon` on `UpdateRow`; then set them in `BoardView.RestartRowOf`, with post fields `fix` (handled) and a `restart` post that leads to the question.

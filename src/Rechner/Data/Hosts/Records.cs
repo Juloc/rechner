@@ -61,6 +61,10 @@ public sealed record HostSummary(
     public ShutdownLock Shutdown { get; init; } = ShutdownLock.Unclear;
     /// <summary>A new kernel waits for the restart.</summary>
     public bool NewKernel { get; init; }
+    /// <summary>A new kernel is among the waiting packages: it is not installed yet, the restart of the updates page puts it in first.</summary>
+    public bool KernelWaits { get; init; }
+    /// <summary>A Proxmox host: other machines run on it, and it has no restart with a kernel.</summary>
+    public bool Proxmox => Os.StartsWith("Proxmox", StringComparison.OrdinalIgnoreCase);
     public double MemPercent => MemTotalGb > 0 ? 100 * MemUsedGb / MemTotalGb : 0;
     public double DiskPercent => DiskTotalGb > 0 ? 100 * (DiskTotalGb - DiskFreeGb) / DiskTotalGb : 0;
 }

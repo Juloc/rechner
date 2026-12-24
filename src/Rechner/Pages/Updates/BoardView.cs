@@ -115,7 +115,11 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
                     Do = offered ? RestartKey(r, JobKeyState.Ready) : !canUpdate ? null : new JobKey("/updates", "updaterow.go") { Id = "go-" + id, Kind = ButtonKind.Outline, Parts = Parts, State = JobKeyState.RolledBack("upd.short_failed") },
                 };
             default:
-                return new UpdateRow(w["upd.restart_need"], RestartPage.Address(r.HostId)) { Id = id, Symbol = "power", From = w[r.Kernel ? "upd.restart_kernel" : "upd.restart_for_updates"], Key = OwnKey(r), Do = RestartKey(r, JobKeyState.Ready) };
+                // the same words as the first page's need
+                return new UpdateRow(w[r.Waits ? "need.kernel.title" : "need.restart.title"], RestartPage.Address(r.HostId))
+                {
+                    Id = id, Symbol = "power", From = w[r.Waits ? "need.kernel.line" : r.Kernel ? "need.restart.kernel" : "need.restart.line"], Key = OwnKey(r), Do = RestartKey(r, JobKeyState.Ready),
+                };
         }
     }
 

@@ -38,20 +38,6 @@ public sealed class RestartPage(ReadRestartQuestion read, StartRestart start, Te
         return one.Ok || one.Error!.Code == "sys.running" ? PageResult.Redirect(PowerQuestion.Back(c.Query("from"), host, "/updates")) : UpdatesPage.Answer(one.Error!);
     }
 
-    // what the press does: the packages that go in first (all that wait, when a kernel is among them), then how long the machine is away
-    private IComponent[] What()
-    {
-        var away = new El(Tag.P, new T("sys.restart_q"));
-        if (!_question.Installs) return [away];
-        IComponent first = _question.Packages switch
-        {
-            0 => new T("sys.restart_all"),
-            1 => new T("sys.restart_one"),
-            var n => new Say("sys.restart_n", ("n", n.ToString(System.Globalization.CultureInfo.InvariantCulture))),
-        };
-        return [new El(Tag.P, first), away];
-    }
-
     public override void Define(PageBody page)
     {
         if (!_question.Offered)
@@ -62,10 +48,26 @@ public sealed class RestartPage(ReadRestartQuestion read, StartRestart start, Te
             return;
         }
         page.TitleOf(_title);          // on a phone the bar shows it when the question is a page of its own
-        page.AddDialog(new ConfirmDialog("sys.restart_title", What(), "sys.restart_go", Address(_id) + PowerQuestion.Keep(_from), PowerQuestion.Back(_from, _id, "/updates"), danger: false, icon: "power", problem: Form.Problem)
-        {
-            TitleValues = [("name", _question.Name)],
-            Fields = [new HiddenField("confirm", "1")],
-        });
+        page.AddDialog(Dialog(_question, Address(_id) + PowerQuestion.Keep(_from), PowerQuestion.Back(_from, _id, "/updates"), Form.Problem));
     }
+
+    // what the press does: the packages that go in first (all that wait, when a kernel is among them), then how long the machine is away
+    private static IComponent[] What(RestartQuestion q)
+    {
+        var away = new El(Tag.P, new T("sys.restart_q"));
+        if (!q.Installs) return [away];
+        var n = ("n", q.Packages.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        IComponent first = q.Packages == 0 ? new T("sys.restart_all")
+            : !q.OnlyKernel ? new Say("sys.restart_n", n)
+            : q.Packages == 1 ? new T("sys.restart_one") : new Say("sys.restart_kernel_n", n);
+        return [new El(Tag.P, first), away];
+    }
+
+    /// <summary>The one question before a restart that the updates page's way carries out; the restart of a machine asks it too.</summary>
+    internal static ConfirmDialog Dialog(RestartQuestion q, string address, string back, Error? problem) =>
+        new("sys.restart_title", What(q), "sys.restart_go", address, back, danger: false, icon: "power", problem: problem)
+        {
+            TitleValues = [("name", q.Name)],
+            Fields = [new HiddenField("confirm", "1")],
+        };
 }

@@ -59,7 +59,7 @@ public sealed class ReadOrderQuestion(IHostSource hosts, IHubPerson people) : Se
         var read = await hosts.Hosts(person);
         if (read.Rows.FirstOrDefault(h => h.Id == c.In.HostId) is not { } m) return Error.NotFound();
         // the system's name too: a machine whose packages could not be read says nothing about its guests
-        var guests = m.Os.StartsWith("Proxmox", StringComparison.OrdinalIgnoreCase) || (await hosts.Updates(person)).Any(u => u.HostId == m.Id && u.Guests);
+        var guests = m.Proxmox || (await hosts.Updates(person)).Any(u => u.HostId == m.Id && u.Guests);
         var why = c.In.Shutdown && m.Online ? await PowerOrders.Lock(hosts, person, m) : ShutdownLock.None;
         return new OrderQuestion(m.Name, m.Online, m.Docker, guests, why);
     }
@@ -76,14 +76,22 @@ public sealed class ShutDownMachine(IHostSource hosts, IHubPerson people, Npgsql
             async (person, machine) => await PowerOrders.Lock(hosts, person, machine) is var why and not ShutdownLock.None ? Orders.Refused(ShutdownRules.Code(why)) : null);
 }
 
-/// <summary>Restarts a machine as it is, for one that needs no restart of its own (that one has its own question and row).</summary>
+/// <summary>
+/// Restarts a machine. One that waits for a restart of the updates page (<see cref="RestartRules.Offered"/>) is handed over to <see cref="StartRestart"/>, which puts the waiting kernel in first, so no road skips it; any other one restarts as it is.
+/// </summary>
 [NoTool("restarts a machine; no tool until the person's confirmation is built for it")]
-public sealed class RestartMachine(IHostSource hosts, IHubPerson people, NpgsqlDataSource db, AuditStore audit, MachineLocks locks) : Service<MachineRef, None>
+public sealed class RestartMachine(IHostSource hosts, IHubPerson people, NpgsqlDataSource db, AuditStore audit, MachineLocks locks, Permissions permissions, UpdatesTicker ticker, TimeProvider time) : Service<MachineRef, None>
 {
     public override ServiceInfo Info => new(Op.Execute, RechnerPermissions.Act);
 
-    protected override ValueTask<Result<None>> Run(Call<MachineRef> c) =>
-        PowerOrders.Send(c.Caller, c.In.HostId, Orders.RebootEvent, hosts, people, db, audit, locks, (person, job) => hosts.Reboot(person, c.In.HostId, job, CancellationToken.None), c.Ct);
+    protected override async ValueTask<Result<None>> Run(Call<MachineRef> c)
+    {
+        var (error, machine, person) = await Orders.Own(hosts, people, c.Caller, c.In.HostId, c.Ct);
+        if (error is not null) return error;
+        if (RestartRules.Offered(machine!, await hosts.ReadRestart(person, c.In.HostId, c.Ct)))
+            return permissions.Has(c.Caller.Role, RechnerPermissions.Update) ? await StartRestart.Go(hosts, people, db, ticker, locks, audit, time, c.Caller, c.In.HostId, c.Ct) : Error.Forbidden();
+        return await PowerOrders.Send(c.Caller, c.In.HostId, Orders.RebootEvent, hosts, people, db, audit, locks, (who, job) => hosts.Reboot(who, c.In.HostId, job, CancellationToken.None), c.Ct);
+    }
 }
 
 internal static class PowerOrders
