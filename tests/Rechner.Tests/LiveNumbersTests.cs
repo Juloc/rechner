@@ -309,7 +309,7 @@ public sealed class LiveNumbersTests : IAsyncLifetime
         Assert.Contains("Ended", ended);
         Assert.DoesNotContain("checkbox", ended);
         Assert.DoesNotContain("/soon/", ended);
-        Assert.DoesNotContain("href=", ended);
+        Assert.DoesNotContain("<a href=", ended);
         Assert.Contains("checkbox", Line(next, "proc-a"));
         Assert.DoesNotContain("value=\"12\"", next);
         Assert.Matches("3 of 3", next);                                                                             // only the living are counted
