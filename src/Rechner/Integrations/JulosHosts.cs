@@ -56,7 +56,21 @@ public sealed class JulosHosts : IHostSource, IDisposable
     public ValueTask<Sample?> Sample(string? person, string hostId) => Reader(person).Sample(hostId);
     public ValueTask<HostReading<MachineService>> Services(string? person, string hostId) => Reader(person).Services(hostId);
     public ValueTask<IReadOnlyList<HostUpdates>> Updates(string? person) => Reader(person).Updates();
-    public ValueTask<OverviewData> Overview(string? person) => Reader(person).Overview();
+    public IReadOnlyList<MachineService>? ServicesKnown(string? person, string hostId) => person is null ? null : Reader(person).ServicesKnown(hostId);
+
+    public ValueTask<RestartOrder> PowerOff(string? person, string hostId, string jobId, CancellationToken ct) => Restarting(person, hostId, "/v1/host/poweroff", new { job = jobId }, ct);
+
+    public ValueTask<RestartOrder> Reboot(string? person, string hostId, string jobId, CancellationToken ct) => Restarting(person, hostId, "/v1/host/reboot", new { job = jobId }, ct);
+
+    // systemd names a unit with its ending; the list shows services without it. A restart may take the agent a while
+    public const int ServiceSeconds = 60;
+
+    public async ValueTask<RestartOrder> RestartService(string? person, string hostId, string unit, string jobId, CancellationToken ct)
+    {
+        var order = await Reader(person).OrderWithCode(hostId, "/v1/host/service/restart", new { job = jobId, unit = unit + ".service" }, ServiceSeconds, ct);
+        Forget(hostId);
+        return order;
+    }
 
     public const int RefreshSeconds = 120, InstallSeconds = 10;
 
@@ -355,7 +369,7 @@ internal sealed class JulosReader : IDisposable
         if (sys.Temps.Count > 0) Push(h.Id, "temp", sys.Temps.Max(t => t.C));
         for (var i = 0; i < Math.Min(sys.Disks.Count, 4); i++) Push(h.Id, "disk" + i, sys.Disks[i].Percent);
         for (var i = 0; i < sys.CpuCores.Count; i++) Push(h.Id, "core" + i, sys.CpuCores[i]);
-        return new(h, sys, HostProblem.None, netIn, netOut, Summary(h, sys, 0, 0, false));
+        return new(h, sys, HostProblem.None, netIn, netOut, Summary(h, sys, 0, 0, false) with { NetIn = netIn, NetOut = netOut });
     }
 
     private static HostSummary Down(AgentMap.DoorHost h, HostProblem problem) =>
@@ -370,10 +384,14 @@ internal sealed class JulosReader : IDisposable
         var root = s.Root;
         var memGb = s.MemTotal / Gb;
         var cpu = Math.Round(s.CpuNow, 1);
-        var warn = cpu >= 90 || s.MemUsedPercent >= 90 || root is { Percent: >= 95 };
-        return new(h.Id, h.Name, warn ? HostState.Warn : HostState.On, s.Os.Length > 0 ? s.Os : h.Os ?? "", s.Kernel, s.Cpus, Math.Round(memGb, 1), Math.Round((s.MemTotal - s.MemAvailable) / Gb, 1),
+        // whether a machine is a warning says the rule of the first page (NeedsRules), from more than one reading
+        return new(h.Id, h.Name, HostState.On, s.Os.Length > 0 ? s.Os : h.Os ?? "", s.Kernel, s.Cpus, Math.Round(memGb, 1), Math.Round((s.MemTotal - s.MemAvailable) / Gb, 1),
             root is null ? 0 : Math.Round(root.TotalBytes / Gb, 0), root is null ? 0 : Math.Round(root.FreeBytes / Gb, 0), (int)(s.UptimeSeconds / 86400), cpu, updates, security, reboot || s.RebootRequired || s.NewKernel is { Length: > 0 },
-            Series(h.Id, "cpu"), Series(h.Id, "mem"), Docker: RunsDocker(h));
+            Series(h.Id, "cpu"), Series(h.Id, "mem"), Docker: RunsDocker(h))
+        {
+            Disks = [.. s.Disks.Take(8).Select(d => new DiskUse(d.Mount, Math.Round(d.TotalBytes / Gb, 1), Math.Round((d.TotalBytes - d.FreeBytes) / Gb, 1)))],
+            NewKernel = s.NewKernel is { Length: > 0 },
+        };
     }
 
     private HostSummary WithUpdates(HostSummary summary, string id)
@@ -433,6 +451,7 @@ internal sealed class JulosReader : IDisposable
         {
             _updates.Remove(hostId);
             _restarts.Remove(hostId);
+            _services.Remove(hostId);
             _forgotten[hostId] = _forgotten.GetValueOrDefault(hostId) + 1;
         }
     }
@@ -652,32 +671,8 @@ internal sealed class JulosReader : IDisposable
         return new(host, tiles, cores, top, facts);
     }
 
-    public async ValueTask<OverviewData> Overview()
+    public IReadOnlyList<MachineService>? ServicesKnown(string hostId)
     {
-        var snap = await Current();
-        if (snap.Problem != HostProblem.None) return new([], [], [], -1, snap.Problem);
-        var hosts = snap.Machines.Select(m => m.Summary).ToList();
-        var must = new List<AttentionItem>();
-        var risky = new List<AttentionItem>();
-        foreach (var m in snap.Machines.Where(m => m.Sys is not null))
-        {
-            var h = m.Summary;
-            if (h.Cpu >= 90)
-            {
-                string subject;
-                lock (_state) subject = _procs.TryGetValue(h.Id, out var p) ? p.Reading.Rows.OrderByDescending(x => x.Cpu).FirstOrDefault()?.Name ?? "" : "";
-                must.Add(new("cpuhigh", true, "flame", h.Name, subject, (int)Math.Round(h.Cpu), 90, "/processes?host=" + h.Id, "attn.see_processes"));
-            }
-            foreach (var d in m.Sys!.Disks.Where(d => d.Percent >= 90))
-                must.Add(new("diskfull", true, "disk", h.Name, d.Mount, (int)Math.Round(d.Percent), 0, "/performance?host=" + h.Id, "attn.see_disks"));
-            if (h.MemPercent >= 90) risky.Add(new("memhigh", false, "memory", h.Name, "", (int)Math.Round(h.MemPercent), 0, "/performance?host=" + h.Id + "&tile=mem", "attn.see_performance"));
-        }
-        var security = hosts.Sum(h => h.UpdatesSecurity);
-        if (security > 0) must.Add(new("security", false, "shield", "", "", security, 0, "/updates", "attn.see_updates"));
-        foreach (var m in snap.Machines.Where(m => m.Summary.NeedsReboot))
-            must.Add(new(m.Sys?.NewKernel is { Length: > 0 } ? "reboot" : "rebootneeded", false, "power", m.Door.Name, m.Sys?.NewKernel ?? "", 0, 0, "/updates", "attn.restart"));
-        foreach (var m in snap.Machines.Where(m => m.Problem != HostProblem.None))
-            risky.Add(new("down", false, "power", m.Door.Name, ProblemView.Word(m.Problem), 0, 0, "/performance?host=" + m.Door.Id, "attn.see"));
-        return new(hosts, must, risky, -1);
+        lock (_state) return _services.TryGetValue(hostId, out var kept) && kept.Reading.Problem == HostProblem.None ? kept.Reading.Rows : null;
     }
 }

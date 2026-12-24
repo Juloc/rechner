@@ -8,7 +8,7 @@ namespace Rechner;
 /// Four made-up machines with the numbers of the agreed mockup, used in development, in the tests, in the walkthrough and until the link to JulOS exists. The values move a little with the time, but only from one
 /// minute to the next and only by a function of the minute, so the same minute always gives the same numbers and a test is stable. Nothing here is a real machine (SEC-06).
 /// </summary>
-public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSource
+public sealed partial class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSource
 {
     public const string Heim = "heim", Werk = "werk", Pve = "pve", Win = "win";
     private const int Points = 60;
@@ -42,6 +42,7 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
         Heim => new(100, 23, 14, 28.4, 3, 16, 2.1, 54),
         Werk => new(200, 6, 5, 85, 3, 3, 0.4, 47),
         Pve => new(300, 90, 7, 79.7, 4, 33, 6.3, 78),
+        Dev => new(500, 38, 20, 68, 4, 6, 1.2, 51),
         _ => null,
     };
 
@@ -77,17 +78,28 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
 
     public ValueTask<HostReading<HostSummary>> Hosts(string? person) => new(HostReading<HostSummary>.Of(Summaries()));
 
-    private IReadOnlyList<HostSummary> Summaries()
+    private IReadOnlyList<HostSummary> Summaries() => Off(set?.Fleet == true ? [.. MadeUp(set.Case).Select(m => m.Host)] : Four());
+
+    private IReadOnlyList<HostSummary> Four()
     {
         double Cpu(string id) => SampleAt(id, Minute)!.Cpu;
         double Used(string id, double total) => Math.Round(total * SampleAt(id, Minute)!.Mem / 100, 1);
         return
         [
-            new(Heim, "Home server", HostState.On, "Debian 13", "6.12.5", 8, 32, Used(Heim, 32), 480, 268, 41, Cpu(Heim), Installed(Heim) ? 0 : 14, Installed(Heim) ? 0 : 2, Rebooting(Heim), Last(Heim, s => s.Cpu), Last(Heim, s => s.Mem), Docker: true),
-            new(Werk, "Workshop", HostState.On, "Debian 12", "6.1.115", 4, 4, Used(Werk, 4), 240, 94, 12, Cpu(Werk), Installed(Werk) ? 0 : 2, Installed(Werk) ? 0 : 1, false, Last(Werk, s => s.Cpu), Last(Werk, s => s.Mem)),
-            new(Pve, "Proxmox", HostState.Warn, "Proxmox VE", "6.8.12", 16, 64, Used(Pve, 64), 2000, 1260, 88, Cpu(Pve), 0, 0, false, Last(Pve, s => s.Cpu), Last(Pve, s => s.Mem)),
+            With(new(Heim, "Home server", HostState.On, "Debian 13", "6.12.5", 8, 32, Used(Heim, 32), 480, 268, 41, Cpu(Heim), Installed(Heim) ? 0 : 14, Installed(Heim) ? 0 : 2, Rebooting(Heim), Last(Heim, s => s.Cpu), Last(Heim, s => s.Mem), Docker: true),
+                new DiskUse("/", 480, 212), new DiskUse("/backup", 2000, 1860)),
+            With(new(Werk, "Workshop", HostState.On, "Debian 12", "6.1.115", 4, 4, Used(Werk, 4), 240, 94, 12, Cpu(Werk), Installed(Werk) ? 0 : 2, Installed(Werk) ? 0 : 1, false, Last(Werk, s => s.Cpu), Last(Werk, s => s.Mem)),
+                new DiskUse("/", 240, 146)),
+            With(new(Pve, "Proxmox", HostState.On, "Proxmox VE", "6.8.12", 16, 64, Used(Pve, 64), 2000, 1260, 88, Cpu(Pve), 0, 0, false, Last(Pve, s => s.Cpu), Last(Pve, s => s.Mem)),
+                new DiskUse("/", 2000, 740), new DiskUse("/tank", 4000, 2560)),
             new(Win, "Windows PC", HostState.Down, "Windows 11", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, false, [], []),
         ];
+    }
+
+    private HostSummary With(HostSummary host, params DiskUse[] disks)
+    {
+        var now = SampleAt(host.Id, Minute)!;
+        return host with { Disks = disks, NetIn = now.NetIn, NetOut = now.NetOut };
     }
 
     // the machines of the agreed design of the updates pages: the home server with docker, an office PC with two Windows updates and a laptop with nothing (the ids are the made-up machines' own, so their install and refresh work as elsewhere)
@@ -223,7 +235,11 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
 
     // ---- services -------------------------------------------------------------------------------------------------------------------------------
 
-    public ValueTask<HostReading<MachineService>> Services(string? person, string hostId)
+    public ValueTask<HostReading<MachineService>> Services(string? person, string hostId) => new(HostReading<MachineService>.Of(ServiceList(hostId)));
+
+    public IReadOnlyList<MachineService>? ServicesKnown(string? person, string hostId) => ServiceList(hostId);
+
+    private IReadOnlyList<MachineService> ServiceList(string hostId)
     {
         MachineService S(string n, ServiceState st, bool boot, int? up, int? ram) => new(n, st, boot, up, ram, "svc.desc." + n.Replace('.', '_'));
         IReadOnlyList<MachineService> list = hostId switch
@@ -247,7 +263,7 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
             ],
             _ => [],
         };
-        return new(HostReading<MachineService>.Of(list));
+        return [.. list.Select(x => _restartedUnits.ContainsKey((hostId, x.Name)) ? x with { State = ServiceState.Run, UptimeMinutes = 0 } : x)];
     }
 
     // ---- updates --------------------------------------------------------------------------------------------------------------------------------
@@ -365,6 +381,7 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
             U("KB5048667", "26100.2454", "26100.2605", PackageKind.Security, 1_000_000, Ms), U("KB5048652", "4.8.9290", "4.8.9300", PackageKind.Normal, 74_219, Ms),
         ];
         var read = time.GetUtcNow().AddHours(-3);
+        if (set?.Fleet == true) return Installs(FleetPackages(heim, U, read));
         IReadOnlyList<HostUpdates> list =
         [
             new(Heim, "Home server", HostState.On, CopyKind.Btrfs, heim.Count, heim.Count(p => p.Kind == PackageKind.Security), true, heim, ListsCheckedAt: read),
@@ -373,28 +390,9 @@ public sealed class FakeHosts(TimeProvider time, FakeSet? set = null) : IHostSou
             new(Win, "Laptop", HostState.On, CopyKind.Unknown, 0, 0, false, [], ListsCheckedAt: read),
         ];
         if (set?.Big == true) list = FakeBigSet.Packages(list, time.GetUtcNow());
-        return [.. list.Select(h => Installed(h.HostId) ? h with { Open = 0, Security = 0, Kernel = false, Packages = [], ListsCheckedAt = time.GetUtcNow(), ListsOld = false } : h)];
+        return Installs(list);
     }
 
-    // ---- what needs a look ----------------------------------------------------------------------------------------------------------------------
-
-    public async ValueTask<OverviewData> Overview(string? person)
-    {
-        var hosts = (await Hosts(person)).Rows;
-        List<AttentionItem> must =
-        [
-            new("cpu", true, "flame", "Proxmox", "kvm 104", 40, 90, "/processes?host=" + Pve, "attn.see_processes"),
-            new("disk", true, "disk", "Home server", "/backup", 93, 6, "/performance?host=" + Heim + "&tile=disk1", "attn.see_disks"),
-            new("security", false, "shield", "", "", hosts.Sum(h => h.UpdatesSecurity), 0, "/updates", "attn.see_updates"),
-        ];
-        if (Rebooting(Heim)) must.Add(new("reboot", false, "power", "Home server", "6.12.6", 0, 0, "/updates", "attn.restart"));
-        List<AttentionItem> risky =
-        [
-            new("hang", false, "clock", "Home server", "backup-job", 3, 0, "/processes?host=" + Heim, "attn.see"),
-            new("failed", false, "x-circle", "Home server", "rsyslog", 0, 0, "/services?host=" + Heim, "attn.see_services"),
-            new("off", false, "power", "Windows PC", "", 2, 0, "/performance?host=" + Win, "attn.see"),
-            new("memory", false, "memory", "Workshop", "", 6, 0, "/performance?host=" + Werk + "&tile=mem", "attn.see_performance"),
-        ];
-        return new(hosts, must, risky, 3);
-    }
+    private IReadOnlyList<HostUpdates> Installs(IReadOnlyList<HostUpdates> list) =>
+        [.. list.Select(h => Installed(h.HostId) ? h with { Open = 0, Security = 0, Kernel = false, Packages = [], ListsCheckedAt = time.GetUtcNow(), ListsOld = false } : h)];
 }

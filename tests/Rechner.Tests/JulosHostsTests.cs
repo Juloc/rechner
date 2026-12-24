@@ -250,16 +250,16 @@ public sealed class JulosHostsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_overview_says_only_what_the_readings_show()
+    public async Task The_needs_say_only_what_the_readings_show()
     {
         using var source = Source();
-        var o = await source.Overview(FakeJulos.Sub);
-        Assert.Equal(-1, o.LastCopyHour);                                                          // the agent knows no copies: no made-up hour
-        Assert.Contains(o.Must, i => i.Kind == "diskfull" && i.Subject == "/backup" && i.N == 93);
-        Assert.Contains(o.Must, i => i.Kind == "security" && i.N == 1);
-        Assert.Contains(o.Risky, i => i.Kind == "down" && i.Host == "Spare");
-        Assert.Contains(o.Risky, i => i.Kind == "down" && i.Host == "Sleeper");
-        Assert.DoesNotContain(o.Must, i => i.Kind == "cpuhigh");
+        var hosts = (await source.Hosts(FakeJulos.Sub)).Rows;
+        var needs = NeedsRules.Evaluate([.. hosts.Select(h => new MachineFacts(h, MachineHistory.Empty, [], h.UpdatesOpen, h.UpdatesSecurity))], [], [], _clock.GetUtcNow()).Needs;
+        Assert.Contains(needs, n => n.Kind == NeedKind.Disk && n.Subject == "/backup" && n.Level == NeedLevel.Soon);
+        Assert.Contains(needs, n => n.Kind == NeedKind.Security && n.Number == 1);
+        // without a history nothing says that a machine that is off usually runs
+        Assert.All(needs.Where(n => n.Host is "Spare" or "Sleeper"), n => Assert.Equal(NeedKind.Off, n.Kind));
+        Assert.DoesNotContain(needs, n => n.Kind == NeedKind.Cpu);
     }
 
     // ---- JulOS itself ----------------------------------------------------------------------------------------------------------------------
@@ -270,7 +270,6 @@ public sealed class JulosHostsTests : IAsyncLifetime
         _link.Connected = false;
         using var source = Source();
         Assert.Equal(HostProblem.NoJulos, (await source.Hosts(FakeJulos.Sub)).Problem);
-        Assert.Equal(HostProblem.NoJulos, (await source.Overview(FakeJulos.Sub)).Problem);
         Assert.Empty(_julos.Requests);
     }
 
@@ -439,7 +438,7 @@ public sealed class JulosHostsTests : IAsyncLifetime
         _link.Connected = false;
         var chosen = Chosen(false);
         Assert.Equal(HostProblem.NoJulos, (await chosen.Hosts(FakeJulos.Sub)).Problem);
-        Assert.Equal(HostProblem.NoJulos, (await chosen.Overview(FakeJulos.Sub)).Problem);
+        Assert.Null(chosen.MadeUpFacts(null));
         Assert.Equal(HostProblem.NoJulos, (await chosen.Processes(FakeJulos.Sub, "x")).Problem);
         Assert.Empty(await chosen.Updates(FakeJulos.Sub));
         Assert.Null(await chosen.Performance(FakeJulos.Sub, "x"));

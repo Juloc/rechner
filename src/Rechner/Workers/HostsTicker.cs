@@ -20,6 +20,20 @@ public sealed class HostsTicker(LiveHub live, TimeProvider time) : BackgroundSer
 
     private readonly ConcurrentDictionary<(Guid Person, string Page), DateTimeOffset> _until = new();
     private long _ticks;
+    private readonly ConcurrentDictionary<Guid, DateTimeOffset> _busy = new();
+
+    /// <summary>How often the first page is asked again while a job runs or has just ended (so a finished row goes after about <see cref="JobMemory.DoneFor"/>).</summary>
+    public static readonly TimeSpan JobStep = TimeSpan.FromSeconds(2);
+
+    public void Jobs(Guid person) => _busy[person] = time.GetUtcNow() + TimeSpan.FromSeconds(10);
+
+    public void TickJobs()
+    {
+        var now = time.GetUtcNow();
+        foreach (var (person, until) in _busy)
+            if (until > now) live.PublishRegion(Topic(person), Overview);
+            else _busy.TryRemove(person, out _);
+    }
 
     public static TimeSpan Period(string page) => page switch { Services => 6 * Step, Overview => 2 * Step, _ => Step };
 
@@ -52,11 +66,13 @@ public sealed class HostsTicker(LiveHub live, TimeProvider time) : BackgroundSer
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        while (!stoppingToken.IsCancellationRequested)
+        var second = TimeSpan.FromSeconds(1);
+        for (var n = 1L; !stoppingToken.IsCancellationRequested; n++)
         {
-            try { await Task.Delay(Step, time, stoppingToken); }
+            try { await Task.Delay(second, time, stoppingToken); }
             catch (OperationCanceledException) { return; }
-            Tick();
+            if (n % (long)JobStep.TotalSeconds == 0) TickJobs();
+            if (n % (long)Step.TotalSeconds == 0) Tick();
         }
     }
 }

@@ -9,13 +9,14 @@ namespace Rechner.Hosts;
 /// into 5-minute rows and rows older than 7 days are deleted (<see cref="SampleLog.Maintain"/>). A fault is logged and the next round tries again; nothing here is ever fatal.
 /// <see cref="TickAsync"/> and <see cref="MaintainAsync"/> are public so a test runs one round at a time it chooses.
 /// </summary>
-public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSource db, ViewTracker view, TimeProvider time, ILogger<Sampler> log) : BackgroundService
+public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSource db, ViewTracker view, TimeProvider time, ILogger<Sampler> log, MachineMemory memory) : BackgroundService
 {
     public static readonly TimeSpan Fast = TimeSpan.FromSeconds(5), Slow = TimeSpan.FromMinutes(1), Upkeep = TimeSpan.FromHours(1);
 
     private readonly object _gate = new();
     private readonly Dictionary<string, (long Minute, List<Sample> Readings)> _live = [];
     private readonly Dictionary<string, long> _asked = [];      // the minute a machine was last read in
+    private long _read = -1, _diskHour = -1;
 
     /// <summary>The readings of the minute in progress of one machine (a copy), oldest first; empty when there are none.</summary>
     public IReadOnlyList<Sample> LiveMinute(string hostId)
@@ -29,12 +30,16 @@ public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSou
         var minute = now.ToUnixTimeSeconds() / 60;
         var readings = new List<Sample>();
         var seen = new HashSet<string>();
+        var disks = new Dictionary<string, IReadOnlyList<DiskUse>>();
         // the union of the machines of every person that signed in through JulOS: a machine two people have is read once, with the first person whose list holds it. With nobody (development, made-up machines) the source is asked for no person.
         var subs = await people.All(ct);
         foreach (var person in subs.Count == 0 ? new string?[] { null } : subs.Cast<string?>())
             foreach (var host in (await source.HostsFor(person, "")).Rows.Where(h => h.Online))
             {
                 if (!seen.Add(host.Id)) continue;
+                if (host.Disks.Count > 0) disks[host.Id] = host.Disks;
+                // a service that was seen to have failed is read again, so its entry goes once it runs
+                if (minute != _read && source.ServicesKnown(person, host.Id)?.Any(s => s.State == ServiceState.Fail) == true) await source.Services(person, host.Id);
                 // while the rounds are fast for a watched machine, the others are read once a minute, as without anybody looking
                 if (view.Looking && !view.Watched(host.Id) && _asked.GetValueOrDefault(host.Id, -1) == minute) continue;
                 _asked[host.Id] = minute;
@@ -56,10 +61,22 @@ public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSou
                 cur.Readings.Add(reading);
             }
         }
-        if (done.Count == 0) return 0;
+        // how full each disk is, once an hour (the last of a day stays)
+        var hour = now.ToUnixTimeSeconds() / 3600;
+        var writeDisks = hour != _diskHour && disks.Count > 0;
+        if (done.Count == 0 && !writeDisks && minute == _read) return 0;
         await using var tx = await SqlTx.BeginAsync(db, ct);
-        await SampleLog.Write(tx, done, ct);
+        if (done.Count > 0) await SampleLog.Write(tx, done, ct);
+        if (writeDisks)
+        {
+            var day = DateOnly.FromDateTime(now.UtcDateTime);
+            foreach (var (id, list) in disks)
+                foreach (var disk in list) await NeedStore.WriteDay(tx, id, day, disk, ct);
+            _diskHour = hour;
+        }
+        await memory.Read(tx, now, ct);
         await tx.CommitAsync(ct);
+        _read = minute;
         return done.Count;
     }
 
@@ -68,6 +85,7 @@ public sealed class Sampler(IHostSource source, IHubPerson people, NpgsqlDataSou
     {
         await using var tx = await SqlTx.BeginAsync(db, ct);
         var result = await SampleLog.Maintain(tx, now, ct);
+        await NeedStore.Forget(tx, DateOnly.FromDateTime(now.UtcDateTime).AddDays(-400), ct);
         await tx.CommitAsync(ct);
         return result;
     }

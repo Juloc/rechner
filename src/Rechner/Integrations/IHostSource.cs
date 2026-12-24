@@ -63,8 +63,20 @@ public interface IHostSource
     /// <summary>The containers of one machine; null when they cannot be read (no agent, no access to Docker, a cut list).</summary>
     ValueTask<IReadOnlyList<HostContainer>?> Containers(string? person, string hostId, CancellationToken ct) => new((IReadOnlyList<HostContainer>?)null);
 
-    /// <summary>What needs a look across the machines: must be done, and risky.</summary>
-    ValueTask<OverviewData> Overview(string? person);
+    /// <summary>The services as they were last read, with no call; null when they were never read.</summary>
+    IReadOnlyList<MachineService>? ServicesKnown(string? person, string hostId);
+
+    /// <summary>Orders the machine to shut down as job <paramref name="jobId"/>. Only a machine of the person's own list.</summary>
+    ValueTask<RestartOrder> PowerOff(string? person, string hostId, string jobId, CancellationToken ct);
+
+    /// <summary>Orders the machine to restart now, as it is (without the restart row's steps), as job <paramref name="jobId"/>.</summary>
+    ValueTask<RestartOrder> Reboot(string? person, string hostId, string jobId, CancellationToken ct);
+
+    /// <summary>Orders one service of the machine to restart; the answer comes when the agent is done with it.</summary>
+    ValueTask<RestartOrder> RestartService(string? person, string hostId, string unit, string jobId, CancellationToken ct);
+
+    /// <summary>Machines with their history made up as a whole (the made-up set of the first page), with the case named <paramref name="name"/>; null for a source whose history is read from the database.</summary>
+    IReadOnlyList<MachineFacts>? MadeUpFacts(string? name) => null;
 }
 
 /// <summary>

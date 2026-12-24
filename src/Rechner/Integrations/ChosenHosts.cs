@@ -65,5 +65,14 @@ public sealed class ChosenHosts(IHubLink link, JulosHosts julos, FakeHosts fake,
 
     public async ValueTask<IReadOnlyList<HostContainer>?> Containers(string? person, string hostId, CancellationToken ct) => await Pick() is { } s ? await s.Containers(person, hostId, ct) : null;
 
-    public async ValueTask<OverviewData> Overview(string? person) => await Pick() is { } s ? await s.Overview(person) : new([], [], [], -1, None());
+    public IReadOnlyList<MachineService>? ServicesKnown(string? person, string hostId) => _last?.ServicesKnown(person, hostId);
+
+    public async ValueTask<RestartOrder> PowerOff(string? person, string hostId, string jobId, CancellationToken ct) => await Pick() is { } s ? await s.PowerOff(person, hostId, jobId, ct) : new(OrderResult.Refused);
+
+    public async ValueTask<RestartOrder> Reboot(string? person, string hostId, string jobId, CancellationToken ct) => await Pick() is { } s ? await s.Reboot(person, hostId, jobId, ct) : new(OrderResult.Refused);
+
+    public async ValueTask<RestartOrder> RestartService(string? person, string hostId, string unit, string jobId, CancellationToken ct) => await Pick() is { } s ? await s.RestartService(person, hostId, unit, jobId, ct) : new(OrderResult.Refused);
+
+    // only the made-up machines have a made-up history
+    public IReadOnlyList<MachineFacts>? MadeUpFacts(string? name) => _last == fake ? fake.MadeUpFacts(name) : null;
 }

@@ -53,6 +53,12 @@ public sealed record HostSummary(
     IReadOnlyList<double> CpuSeries, IReadOnlyList<double> MemSeries, HostProblem Problem = HostProblem.None, bool Docker = false)
 {
     public bool Online => State != HostState.Down;
+    /// <summary>Every disk of the machine (the first is the one of the root); the numbers above are its first.</summary>
+    public IReadOnlyList<DiskUse> Disks { get; init; } = [];
+    public double NetIn { get; init; }
+    public double NetOut { get; init; }
+    /// <summary>A new kernel waits for the restart.</summary>
+    public bool NewKernel { get; init; }
     public double MemPercent => MemTotalGb > 0 ? 100 * MemUsedGb / MemTotalGb : 0;
     public double DiskPercent => DiskTotalGb > 0 ? 100 * (DiskTotalGb - DiskFreeGb) / DiskTotalGb : 0;
 }
@@ -117,13 +123,26 @@ public sealed record HostUpdates(string HostId, string Name, HostState State, Co
     public static readonly TimeSpan RefreshAfter = TimeSpan.FromHours(24);
 }
 
-/// <summary>Something that needs a look: its kind (the key of its texts), how bad, the machine, the thing it is about (data), two numbers for its words and where "look" leads.</summary>
-public sealed record AttentionItem(string Kind, bool Danger, string Icon, string Host, string Subject, int N, int M, string Href, string ActionKey);
+/// <summary>The four numbers over the table and their curves (the last hour in places of five minutes; the disks by month).</summary>
+public sealed record OverviewNumbers(IReadOnlyList<NumberCurve> Cpu, IReadOnlyList<NumberCurve> Ram, IReadOnlyList<NumberCurve> Disk, IReadOnlyList<NumberCurve> Net)
+{
+    public static readonly OverviewNumbers Empty = new([], [], [], []);
+}
 
-public sealed record OverviewData(IReadOnlyList<HostSummary> Hosts, IReadOnlyList<AttentionItem> Must, IReadOnlyList<AttentionItem> Risky, int LastCopyHour, HostProblem Problem = HostProblem.None)
+/// <summary>A place of a curve: the moment it stands for and its value.</summary>
+public sealed record NumberCurve(DateTimeOffset At, double Value);
+
+/// <summary>What the first page shows: the machines with the state the rule gave them, the needs, how many are put off and the numbers.</summary>
+public sealed record OverviewData(IReadOnlyList<MachineFacts> Machines, NeedsResult Needs, OverviewNumbers Numbers, HostProblem Problem = HostProblem.None)
 {
     /// <summary>JulOS as a person opens it (https, no slash at the end), where a machine is added, named, paired and removed; null when the machines do not come from a JulOS with such an address.</summary>
     public string? Site { get; init; }
+
+    /// <summary>A job runs or has just ended: the page asks more often.</summary>
+    public bool Busy { get; init; }
+
+    /// <summary>The problem of one machine that may be gone at the next ask.</summary>
+    public IEnumerable<HostSummary> Hosts => Machines.Select(m => m.Host);
 }
 
 /// <summary>

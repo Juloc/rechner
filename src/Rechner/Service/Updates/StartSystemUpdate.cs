@@ -1,3 +1,4 @@
+using Base.Accounts;
 using Base.Core;
 using Base.Data;
 using Base.Service;
@@ -11,7 +12,7 @@ namespace Rechner.Updates;
 /// <see cref="SystemUpdateFollower"/> finishes it. A refusal is the error <c>sys.&lt;code&gt;</c>.
 /// </summary>
 [NoTool("orders an install on a machine; no tool in V1")]
-public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, NpgsqlDataSource db, UpdatesTicker ticker, WaitingCounts counts, MachineLocks locks, BrokenWatch watch, TimeProvider time) : Service<SystemStart, None>
+public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, NpgsqlDataSource db, UpdatesTicker ticker, WaitingCounts counts, MachineLocks locks, BrokenWatch watch, AuditStore audit, TimeProvider time) : Service<SystemStart, None>
 {
     public override ServiceInfo Info => new(Op.Execute, RechnerPermissions.Update);
 
@@ -46,6 +47,7 @@ public sealed class StartSystemUpdate(IHostSource hosts, IHubPerson people, Npgs
         }
         ticker.Watch(c.Caller.UserId);
         counts.Clear();
+        await audit.AddAsync(c.Caller.Name, Orders.UpdateEvent, detail: machine.Name, ct: CancellationToken.None);
         // the order goes out whether the caller still waits or not
         var code = await Settle(db, run, await hosts.InstallAll(person, id, run.Job, CancellationToken.None), time);
         if (code is null) return default(None);

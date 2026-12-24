@@ -1,0 +1,5 @@
+/* only what is the first page's own: the heading over the table and the security count beside the packages */
+.ov-title { margin: var(--s2) 0 0; padding-inline: 14px; font-size: var(--text-ml); font-weight: 650; }
+.ov-upd { display: inline-flex; align-items: center; }
+.ov-sec { display: inline-flex; align-items: center; gap: 2px; margin-inline-start: 6px; color: var(--danger); font-weight: 650; }
+.ov-sec .icon { width: 16px; height: 16px; }

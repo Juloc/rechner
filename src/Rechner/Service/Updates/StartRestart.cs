@@ -1,3 +1,4 @@
+using Base.Accounts;
 using Base.Core;
 using Base.Data;
 using Base.Service;
@@ -10,7 +11,7 @@ namespace Rechner.Updates;
 /// Restarts one machine of the person's own list. The row is written before the order goes out (Rechner itself may run on that machine); <see cref="RestartFollower"/> finishes it. A refusal is the error <c>sys.&lt;code&gt;</c>.
 /// </summary>
 [NoTool("orders a restart of a machine; no tool in V1")]
-public sealed class StartRestart(IHostSource hosts, IHubPerson people, NpgsqlDataSource db, UpdatesTicker ticker, MachineLocks locks, TimeProvider time) : Service<string, None>
+public sealed class StartRestart(IHostSource hosts, IHubPerson people, NpgsqlDataSource db, UpdatesTicker ticker, MachineLocks locks, AuditStore audit, TimeProvider time) : Service<string, None>
 {
     public override ServiceInfo Info => new(Op.Execute, RechnerPermissions.Update);
 
@@ -38,6 +39,7 @@ public sealed class StartRestart(IHostSource hosts, IHubPerson people, NpgsqlDat
             await tx.CommitAsync(c.Ct);
         }
         ticker.Watch(c.Caller.UserId);
+        await audit.AddAsync(c.Caller.Name, Orders.RebootEvent, detail: machine.Name, ct: CancellationToken.None);
         // the order goes out whether the caller still waits or not
         // a refusal of the order ends the run with its code: the row in the list says it
         await Settle(db, run, await hosts.Restart(person, id, run.Job, RestartRules.InstallsKernel(reading!), CancellationToken.None), time);

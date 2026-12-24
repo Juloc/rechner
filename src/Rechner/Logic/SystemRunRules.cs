@@ -75,6 +75,10 @@ public static class SystemRunRules
         return h.BootFree is { } boot && boot < BootNeeds && Goes(h).Any(p => p.Kernel) ? "space_boot" : null;
     }
 
+    /// <summary>What "update" posts for a machine when nothing is asked first: what the question would show, and whether an install can start at all.</summary>
+    public static InstallOrder Order(HostUpdates h, bool needsReboot) =>
+        new(string.Join(',', Goes(h).Select(Seen)), h.Kernel || needsReboot, TouchesContainers(Goes(h)), Why(h) is null);
+
     /// <summary>What an install of all puts in: everything but what the run holds back.</summary>
     public static IEnumerable<PackageUpdate> Goes(HostUpdates h) => h.Packages.Where(p => !p.Kept);
 

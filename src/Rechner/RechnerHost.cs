@@ -91,6 +91,8 @@ public static class RechnerHost
         builder.Services.TryAddSingleton<HostsTicker>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<HostsTicker>());
         builder.Services.AddSingleton<ProcessOrders>();
+        builder.Services.AddSingleton<MachineMemory>();
+        builder.Services.AddSingleton<JobMemory>();
         builder.Services.AddSingleton<Sampler>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Sampler>());
         builder.Services.AddSingleton<Updates.WaitingCounts>();
