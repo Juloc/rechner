@@ -77,7 +77,7 @@ public static class BoardRules
         if (batch is { Refused: > 0 } && startable) return JobKeyState.Failed("upd.short_failed");
         if (startable) return JobKeyState.Ready;
         // a run of its own keeps its key for a moment after its last one ended, so that the page read that follows the end finds it; a page opened later has none
-        if (batch is null || (set.Select(r => EndedAt(r.Job)).Max() ?? batch.Ended) is not { } ended || now - ended > DoneShownFor) return null;
+        if (batch is null || (set.Select(r => EndedAt(r.Job)).Max() ?? batch.Ended) is not { } last || now - last > DoneShownFor) return null;
         if (batch.Started.Count == 0 && batch.Refused > 0) return JobKeyState.Failed("upd.short_failed");
         return batch.Refused > 0 || set.Any(r => r.State is UpdateStates.PutBack or UpdateStates.Failed) ? JobKeyState.RolledBack("upd.short_failed") : JobKeyState.Done();
     }
