@@ -94,7 +94,7 @@ public sealed class JobKey(string action, string labelKey) : IComponent
     public string DoneKey { get; init; } = "jobkey.done";
     public string OpenKey { get; init; } = "jobkey.open";
 
-    /// <summary>A total of several jobs ("update all"): the key has room for "3 of 7", shown where there is room.</summary>
+    /// <summary>A total of several jobs ("update all"): the key has room for "3 of 7", shown where there is room and from two jobs on.</summary>
     public bool Counts { get; init; }
 
     /// <summary>A small round key with a sign on a phone (a row of a list); the percent is read in the circle.</summary>
@@ -179,8 +179,9 @@ public sealed class JobKey(string action, string labelKey) : IComponent
         h.Open(Tag.Span); h.Class("jk-text"u8); h.T(running && s.TextKey is { } words ? words : RunningKey); h.Close(Tag.Span);
         h.Open(Tag.Span); h.Class("jk-pct"u8); if (running && s.Percent is null) h.Class("none"u8);
         h.T("jobkey.percent", ("n", running ? (s.Percent ?? 100).ToString(CultureInfo.InvariantCulture) : "100")); h.Close(Tag.Span);
-        h.Open(Tag.Span); h.Class("jk-of"u8); if (!Counts) h.Flag(Attr.Hidden);
-        else h.T("jobkey.of", ("n", running ? s.Step.ToString(CultureInfo.InvariantCulture) : "99"), ("total", running ? s.Of.ToString(CultureInfo.InvariantCulture) : "99"));
+        // "1 of 1" says nothing: a total is shown from two jobs on (the width stays reserved for it)
+        h.Open(Tag.Span); h.Class("jk-of"u8); if (!Counts || running && s.Of < 2) h.Flag(Attr.Hidden);
+        if (Counts) h.T("jobkey.of", ("n", running ? s.Step.ToString(CultureInfo.InvariantCulture) : "99"), ("total", running ? s.Of.ToString(CultureInfo.InvariantCulture) : "99"));
         h.Close(Tag.Span);
         h.Close(Tag.Span);
         Label(ref h, "jk-done", Ic.Check, s.Name == "done" && s.TextKey is { } done ? done : DoneKey);
