@@ -22,7 +22,7 @@ document.addEventListener('click', (event) => {
   const link = event.target instanceof Element ? event.target.closest('#pakete a[href]') : null;
   if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   const address = new URL(link.href, location.href);
-  if (address.origin !== location.origin || address.pathname !== location.pathname || address.hash !== '#pakete') return;
+  if (address.origin !== location.origin || address.pathname !== location.pathname || address.hash !== '#pakete' && !link.closest('.filterbar')) return;
   event.preventDefault();
   swap(address);
 });

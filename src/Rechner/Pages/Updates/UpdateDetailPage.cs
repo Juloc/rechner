@@ -185,14 +185,14 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         return "/updates/" + _id + (query.Count > 0 ? "?" + string.Join('&', query) : "") + "#pakete";
     }
 
-    private IComponent Bar(string system)
+    private FilterBar Bar(string system)
     {
         var c = _detail.Counts!;
-        return new El(Tag.Div,
-            new Toolbar(_words.Key(system, "upd.search"), "/updates/" + _id + "#pakete") { SearchValue = _search, SearchPlaceholderKey = _words.Key(system, "upd.search_ph"), Keep = _filter == "all" ? [] : [("f", _filter)] },
-            new FilterChips("upd.filter",
-                new CountChip(With("all"), "upd.f_all", c.All, _filter == "all"), new CountChip(With("security"), "upd.f_security", c.Security, _filter == "security"),
-                new CountChip(With("kernel"), "upd.f_kernel", c.Kernel, _filter == "kernel"), new CountChip(With("normal"), "upd.f_normal", c.Normal, _filter == "normal"))).Class("table-bar-head");
+        static Choice C(string value, int count) => new(value, "upd.f_" + value, Badge: count.ToString(CultureInfo.InvariantCulture));
+        return new FilterBar("upd.filter", "/updates/" + _id, [FilterItem.Select("f", "upd.filter", [C("all", c.All), C("security", c.Security), C("kernel", c.Kernel), C("normal", c.Normal)], _filter, "all")])
+        {
+            SearchValue = _search, SearchPlaceholderKey = _words.Key(system, "upd.search_ph"), SearchLabelKey = _words.Key(system, "upd.search"),
+        };
     }
 
     private Column<PackageUpdate>[] Columns(string system) =>

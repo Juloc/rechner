@@ -52,25 +52,19 @@ public sealed class ProcessesPage(ReadProcesses read, HostsTicker ticker) : Page
         return "/processes?" + string.Join('&', parts);
     }
 
-    private string With(string filter) => Address(filter: false) + (filter == "all" ? "" : "&f=" + filter);
-
-    private IComponent Bar()
+    // the filters in one line (base FilterBar, form C): it says itself what is chosen, and keeps the machine, the order and the form of the list
+    private FilterBar Bar()
     {
         var keep = new List<(string, string)> { ("host", _hostId) };
-        if (_filter != "all") keep.Add(("f", _filter));
-        if (_tree) keep.Add(("view", "tree"));
+        if (!_tree && _sort.Base is not null && !_sort.IsDefault(ProcessRules.DefaultSort, true)) { keep.Add(("sort", _sort.Key)); keep.Add(("dir", _sort.Descending ? "desc" : "asc")); }
         var counts = _list!.Counts;
-        return new El(Tag.Div,
-            new Toolbar("proc.search", "/processes") { SearchValue = _search, SearchPlaceholderKey = "proc.search_ph", Keep = keep },
-            new FilterChips("proc.filter",
-                new CountChip(With("all"), "proc.f_all", counts.All, _filter == "all"),
-                new CountChip(With("mine"), "proc.f_mine", counts.Mine, _filter == "mine"),
-                new CountChip(With("system"), "proc.f_system", counts.System, _filter == "system"),
-                new CountChip(With("container"), "proc.f_container", counts.Container, _filter == "container"),
-                new CountChip(With("attention"), "proc.f_attention", counts.Attention, _filter == "attention")),
-            new Capsule("proc.view",
-                new NavLink(Address(view: false), "proc.v_list", Current: !_tree),
-                new NavLink(Address(view: false, sort: false) + "&view=tree", "proc.v_tree", Current: _tree))).Class("table-bar-head");
+        static Choice C(string value, int count) => new(value, "proc.f_" + value, Badge: count.ToString(CultureInfo.InvariantCulture));
+        return new FilterBar("proc.filter", "/processes",
+            [FilterItem.Select("f", "proc.filter", [C("all", counts.All), C("mine", counts.Mine), C("system", counts.System), C("container", counts.Container), C("attention", counts.Attention)], _filter, "all")])
+        {
+            SearchValue = _search, SearchPlaceholderKey = "proc.search_ph", SearchLabelKey = "proc.search", Keep = keep,
+            Views = new ViewSwitch("view", _tree ? "tree" : "list", new ViewChoice("list", "proc.v_list", Ic.List), new ViewChoice("tree", "proc.v_tree", "tree")),
+        };
     }
 
     private static void Origin(ref Html h, ProcessInfo p)

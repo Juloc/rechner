@@ -27,16 +27,15 @@ public sealed class ServicesPage(ReadServices read, HostsTicker ticker) : Page
 
     private string With(string filter) => "/services?host=" + Uri.EscapeDataString(_hostId) + (filter == "all" ? "" : "&f=" + filter) + (_search.Length > 0 ? "&q=" + Uri.EscapeDataString(_search) : "");
 
-    private IComponent Bar()
+    private FilterBar Bar()
     {
-        var keep = new List<(string, string)> { ("host", _list!.Machines.Selected!.Id) };
-        if (_filter != "all") keep.Add(("f", _filter));
         var c = _list!.Counts;
-        return new El(Tag.Div,
-            new Toolbar("svc.search", "/services") { SearchValue = _search, SearchPlaceholderKey = "svc.search_ph", Keep = keep },
-            new FilterChips("svc.filter",
-                new CountChip(With("all"), "svc.f_all", c.All, _filter == "all"), new CountChip(With("running"), "svc.f_running", c.Running, _filter == "running"),
-                new CountChip(With("failed"), "svc.f_failed", c.Failed, _filter == "failed"), new CountChip(With("off"), "svc.f_off", c.Off, _filter == "off"))).Class("table-bar-head");
+        static Choice C(string value, int count) => new(value, "svc.f_" + value, Badge: count.ToString(CultureInfo.InvariantCulture));
+        return new FilterBar("svc.filter", "/services",
+            [FilterItem.Select("f", "svc.filter", [C("all", c.All), C("running", c.Running), C("failed", c.Failed), C("off", c.Off)], _filter, "all")])
+        {
+            SearchValue = _search, SearchPlaceholderKey = "svc.search_ph", SearchLabelKey = "svc.search", Keep = [("host", _list!.Machines.Selected!.Id)],
+        };
     }
 
     private static readonly Column<MachineService>[] Columns =
