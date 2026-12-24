@@ -6,7 +6,7 @@ namespace Rechner.Updates;
 
 /// <summary>Everything the updates page shows: every waiting update grouped by machine, and the machines with none. The machines and their packages from the host source, apps, agents and JulOS from the update source; the running ones with their job.</summary>
 [NoTool("the updates page's list; no tool in V1")]
-public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IHubPerson people, UpdatesTicker ticker, ListRefresher refresher, WaitingCounts counts, BrokenWatch watch, IHubLink link, TimeProvider time) : Service<None, UpdateBoard>
+public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IHubPerson people, UpdatesTicker ticker, ListRefresher refresher, WaitingCounts counts, BrokenWatch watch, IHubLink link, StartedUpdates started, TimeProvider time) : Service<None, UpdateBoard>
 {
     private const int MaxJobs = 20;
 
@@ -41,7 +41,7 @@ public sealed class ReadUpdateBoard(IHostSource hosts, IUpdateSource updates, IH
         var restarting = restarts.Any(r => r.Stage == RestartStage.Running);
         if (restarting || list.Items.Any(i => i.State == UpdateStates.Running) || runs.Values.Any(r => r.State == RunStates.Running)) ticker.Watch(c.Caller.UserId);
         var board = new UpdateBoard(new(read.Rows, null), list.Problem, list.CheckedAt, shown, SkipRules.Left(quiet, groups, shown, skipped, read.Rows), history, skipped, restarts, restarting)
-            { Store = list.Problem == UpdateProblem.NoRight && (await link.Open(c.Ct))?.Site is { } site ? site + "/store" : null };
+            { Store = list.Problem == UpdateProblem.NoRight && (await link.Open(c.Ct))?.Site is { } site ? site + "/store" : null, Batch = started.Batch(person) };
         var waiting = board.Rows.Where(r => r.Open).ToList();
         counts.Set(person, waiting.Count, waiting.Any(r => r.Security), skipped.Count(r => r.State == UpdateStates.Ready));
         return board;

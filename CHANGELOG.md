@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- On the updates pages every press stays where it is: the progress runs in the key itself (waiting, running with its share, done, try again), "Update all agents" says how far it is, a restart and the system packages are confirmed over the list, and skipping no longer reloads the page.
 - "Update all" takes the agents alone and says so. An app is started from its own row until the docker app can take all of them together.
 - Overview, Performance, Processes and Services change their numbers by themselves, without a reload: every 10, 5, 5 and 30 seconds, only while the page is looked at. Rows of the processes keep their places until the page is opened again or a column is clicked. A machine that goes off is shown as off, without "Live" above it, and only the machine that is shown is asked. In the list of processes an ended one stays in its row, dimmed, until a new one takes the place.
 - The overview leads to JulOS to add a machine, and from each row to its name, its agent and its removal: JulOS keeps the one list of the machines.

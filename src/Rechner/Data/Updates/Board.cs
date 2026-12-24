@@ -29,9 +29,15 @@ public sealed record UpdateBoard(Machines Machines, UpdateProblem Source, DateTi
     /// <summary>The store of JulOS, where the owner gives this app the right that is missing; null when nothing is missing or the address is not known.</summary>
     public string? Store { get; init; }
 
+    /// <summary>The last "Update all" of this person, while it is fresh.</summary>
+    public UpdateBatch? Batch { get; init; }
+
     /// <summary>The rows that count: the skipped ones are apart (<see cref="Skipped"/>).</summary>
     public IEnumerable<BoardRow> Rows => Groups.SelectMany(g => g.Rows);
 }
+
+/// <summary>What one press on "Update all" started (item ids) and how many starts were refused.</summary>
+public sealed record UpdateBatch(IReadOnlySet<string> Started, int Refused);
 
 public sealed record UpdateDetailQuery(string Id, string? Filter = null, string? Search = null);
 

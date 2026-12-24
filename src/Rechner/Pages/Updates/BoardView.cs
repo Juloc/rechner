@@ -15,6 +15,10 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
 
     public static string DetailHref(string id) => "/updates/" + id;
 
+    /// <summary>The two parts of the list page a press exchanges: the keys of the head, and everything below them.</summary>
+    public const string HeadPart = "upd-head", BoardPart = "upd-board";
+    private static readonly string[] Parts = [HeadPart, BoardPart];
+
     // the place a key posts from, so without script the page comes back there ("g2": the third machine, "ga": the apps of no machine, "gs": the skipped)
     private string Anchor(string? machine)
     {
@@ -28,7 +32,8 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
         var w = new Words(h.Texts);
         h.Open(Tag.Div); h.Class("stack"u8);
         WriteFacts(ref h, w);
-        PillData.Write(ref h, canUpdate ? PillLabel(w) : "", board.Rows.Any(r => r.State == UpdateStates.Running));
+        // the name of a restart row opens its question like the key does (UpdatesPage.js)
+        h.Use("p/UpdatesPage.js");
         // the restart rows: the offer only for who may restart
         var restarts = new Dictionary<string, RestartRow>(StringComparer.Ordinal);
         foreach (var r in board.Restarts ?? []) if (canUpdate || r.Stage != RestartStage.Need) restarts.TryAdd(r.Machine, r);
@@ -47,6 +52,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
             Open(ref h, Anchor(group.Machine));
             new UpdateList(rows)
             {
+                SwapParts = Parts,
                 Title = group.Machine ?? w["upd.apps"], Symbol = group.Machine is null ? "grid" : "monitor",
                 Subtitle = group.Machine is null ? w["upd.apps_sub"] : Subtitle(ref h, w, group, reboot.Contains(group.Machine) && !restarting && (group.Off || group.Problem != HostProblem.None)),
                 // a machine that restarts is not "off"
@@ -77,7 +83,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
         return groups;
     }
 
-    // the one row of a restart, in the words and states of the agreed look; its name leads to the question while one is offered
+    // the one row of a restart, in the words and states of the agreed look; its name leads to the question while one is offered. Its key is a job key in the place of the row's own (the row stays no update)
     private UpdateRow RestartRowOf(Words w, RestartRow r)
     {
         var id = "restart:" + r.HostId;
@@ -88,30 +94,60 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
                 return new UpdateRow(w["upd.restart_running"], "/updates")
                 {
                     Id = id, State = UpdateRowState.Running, Symbol = "power", Percent = r.Percent, Step = Math.Min(4, r.Percent / 20), StepPercent = r.Percent % 20 * 5,
-                    Key = RestartKey(null), Now = r.Name is null ? w[r.Word == "upd.restart_w_one" ? "upd.restart_w_apps" : r.Word!] : w.With(r.Word!, ("name", r.Name)),
+                    Key = OwnKey(null), Do = RestartKey(r, JobKeyState.Running(r.Percent)), Now = r.Name is null ? w[r.Word == "upd.restart_w_one" ? "upd.restart_w_apps" : r.Word!] : w.With(r.Word!, ("name", r.Name)),
                 };
             case RestartStage.Done:
                 var line = r.NotChecked ? w["upd.restart_not_checked"] : r.Name is null ? w["upd.restart_all"] : w.With(r.Repaired ? "upd.restart_runs_again" : "upd.restart_healed", ("name", r.Name));
-                return new UpdateRow(back, "/updates") { Id = id, State = UpdateRowState.Done, Symbol = "check-circle", Note = line, NoBadge = true };
+                return new UpdateRow(back, "/updates") { Id = id, State = UpdateRowState.Done, Symbol = "check-circle", Note = line, NoBadge = true, Do = RestartKey(r, JobKeyState.Done()) };
             case RestartStage.NotOk:
                 var what = r.Count == 1 ? w.With("upd.restart_broken", ("name", r.Name!)) : w.With("upd.restart_broken_n", ("n", N(r.Count)));
-                return new UpdateRow(what, "/updates")
+                JobKey? fix = !canUpdate ? null : new JobKey("/updates", "upd.restart_fix")
                 {
-                    Id = id, State = UpdateRowState.Failed, Symbol = "power", From = w["upd.restart_gone"], Key = new("upd.restart_fix", "check"),
-                    ActionAddress = canUpdate && r.Fixable ? "/updates" : null, ActionFields = [("fix", r.HostId)],
+                    Id = "go-" + id, IconName = "check", Kind = ButtonKind.Outline, PhoneRound = true, Parts = Parts,
+                    Fields = r.Fixable ? [("fix", r.HostId)] : [], State = r.Fixable ? JobKeyState.Ready : JobKeyState.RolledBack("upd.short_failed"),
                 };
+                return new UpdateRow(what, "/updates") { Id = id, State = UpdateRowState.Failed, Symbol = "power", From = w["upd.restart_gone"], Key = new("upd.restart_fix", "check"), Do = fix };
             case RestartStage.Failed:
+                var offered = r.Offered && canUpdate;
                 return new UpdateRow(w["upd.restart_failed"], r.Offered ? RestartPage.Address(r.HostId) : "/updates")
                 {
-                    Id = id, State = UpdateRowState.Failed, Symbol = "power", From = r.Reason is null ? null : w[r.Reason], Key = RestartKey(r.Offered && canUpdate ? r : null),
+                    Id = id, State = UpdateRowState.Failed, Symbol = "power", From = r.Reason is null ? null : w[r.Reason], Key = OwnKey(offered ? r : null),
+                    Do = offered ? RestartKey(r, JobKeyState.Ready) : !canUpdate ? null : new JobKey("/updates", "updaterow.go") { Id = "go-" + id, Kind = ButtonKind.Outline, PhoneRound = true, Parts = Parts, State = JobKeyState.RolledBack("upd.short_failed") },
                 };
             default:
-                return new UpdateRow(w["upd.restart_need"], RestartPage.Address(r.HostId)) { Id = id, Symbol = "power", From = w[r.Kernel ? "upd.restart_kernel" : "upd.restart_for_updates"], Key = RestartKey(r) };
+                return new UpdateRow(w["upd.restart_need"], RestartPage.Address(r.HostId)) { Id = id, Symbol = "power", From = w[r.Kernel ? "upd.restart_kernel" : "upd.restart_for_updates"], Key = OwnKey(r), Do = RestartKey(r, JobKeyState.Ready) };
         }
     }
 
-    // the key that asks first; without a machine it may restart the row keeps its look and has no key
-    private static UpdateRowKey RestartKey(RestartRow? r) => new("upd.restart_go", "power", r is null ? null : RestartPage.Address(r.HostId));
+    // what the row is (no update, its own words); the key that stands there is RestartKey
+    private static UpdateRowKey OwnKey(RestartRow? r) => new("upd.restart_go", "power", r is null ? null : RestartPage.Address(r.HostId));
+
+    // the key that asks first and then shows the restart; the same shape in every state, so it takes over the next one in place
+    private JobKey? RestartKey(RestartRow r, JobKeyState state) => !canUpdate ? null : new JobKey("/updates", "upd.restart_go")
+    {
+        Id = "go-restart:" + r.HostId, IconName = "power", Kind = ButtonKind.Outline, PhoneRound = true, Parts = Parts, Question = RestartPage.Address(r.HostId), State = state,
+    };
+
+    // the key of an update's row in every state; null for who may only look. A row with no key today but a reason has it locked; a system one asks first
+    private JobKey? KeyOf(Words w, BoardRow r, string at)
+    {
+        if (!canUpdate) return null;
+        var state = r.State switch
+        {
+            UpdateStates.Running => BoardRules.RunningState(r),
+            UpdateStates.Done => JobKeyState.Done(),
+            UpdateStates.PutBack => r.Startable ? JobKeyState.Failed("upd.short_put_back") : JobKeyState.RolledBack("upd.short_put_back"),
+            UpdateStates.Failed => BoardRules.CanTry(r) ? JobKeyState.Failed("upd.short_failed") : JobKeyState.RolledBack("upd.short_failed"),
+            UpdateStates.Unknown => JobKeyState.Locked(r.Job is null ? "upd.sys_checking" : "upd.unknown_short"),
+            _ => r.Startable ? JobKeyState.Ready : JobKeyState.Locked(WhyKey(w, r)),
+        };
+        return new JobKey("/updates", "updaterow.go")
+        {
+            Id = "go-" + r.Id, Kind = ButtonKind.Outline, PhoneRound = true, Parts = Parts, State = state,
+            Fields = state.Name == "locked" ? [] : [("id", r.Id), ("at", at)],
+            Question = r.Kind == BoardRow.System ? SystemInstallPage.Address(r.Id) : null,
+        };
+    }
 
     private static void Open(ref Html h, string anchor)
     {
@@ -200,18 +236,6 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
         return days == 0 ? w.With("upd.day_today", time) : days == 1 ? w.With("upd.day_yesterday", time) : w.With("upd.day", ("date", Date(ref h, local)), time);
     }
 
-    /// <summary>The words of the first key while the page stands: how far the run is, else how many "Update all" starts; empty when neither.</summary>
-    public string PillLabel(Words w)
-    {
-        if (board.Rows.Any(r => r.State == UpdateStates.Running)) return w.With("upd.running_pct", ("n", N(Percent)));
-        return Startable > 0 ? w["upd.all"] : "";
-    }
-
-    /// <summary>How many "Update all" starts (<see cref="BoardRules.InAll"/>). It leaves the system packages out: they are installed per machine, after their own question; the skipped ones are not among the rows.</summary>
-    public int Startable => board.Rows.Count(r => BoardRules.InAll(r.Kind) && BoardRules.CanStart(r));
-
-    public int Percent => BoardRules.HeroOf(board)?.Percent ?? 0;
-
     private void WriteHistory(ref Html h, Words w)
     {
         if (board.History is not { Count: > 0 } past) return;
@@ -249,17 +273,14 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
     public static string Packages(Words w, BoardRow r) =>
         w.With((r.Name == "Windows" ? "upd.n_updates" : "upd.n_packages") + (r.Packages == 1 ? "_one" : ""), ("n", N(r.Packages)));
 
-    // why a waiting row has no update key, in its second line
-    private static string Why(Words w, BoardRow r)
+    // why a waiting row cannot be started (a text key)
+    private static string WhyKey(Words w, BoardRow r)
     {
         var code = r.Why;
+        // an install that worked a moment ago says so first; what is left is mostly a new kernel
         if (code == SystemRunRules.AllKept)
-        {
-            // an install that worked a moment ago says so first; what is left is mostly a new kernel
-            var left = w[r.KernelWaits ? "upd.kernel_waits" : "upd.rest_waits"];
-            return r.Job is { Outcome: UpdateStates.Done } ? w[r.KernelWaits ? "upd.done_kernel_waits" : "upd.done_rest_waits"] : left;
-        }
-        return code == "lists_old" ? w["upd.short_search_first"] : w.Or("upd.why_not." + code, w["upd.why_not.other"]);
+            return r.Job is { Outcome: UpdateStates.Done } ? r.KernelWaits ? "upd.done_kernel_waits" : "upd.done_rest_waits" : r.KernelWaits ? "upd.kernel_waits" : "upd.rest_waits";
+        return code == "lists_old" ? "upd.short_search_first" : w.Has("upd.why_not." + code) ? "upd.why_not." + code : "upd.why_not.other";
     }
 
     private UpdateRow Row(ref Html h, Words w, BoardRow r, string at)
@@ -281,16 +302,14 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
         var progress = r.Job is { } job ? BoardRules.ProgressOf(job) : default;
         // the keys keep their room while the row runs or is done (the base hides them there)
         var held = r.State is UpdateStates.Running or UpdateStates.Done;
-        // a put back one can be tried again: its key stays
         var putBack = r.State == UpdateStates.PutBack;
-        var update = canUpdate && (BoardRules.CanStart(r) || (putBack && r.Startable) || (held && (r.Startable || r.Kind == BoardRow.System)));
         var skip = canUpdate && r.Mark.Length > 0 && !r.Broken && (held || SkipRules.CanSkip(r));
         var title = Name(w, r) + " " + (r.To ?? "");
         var size = r.State == UpdateStates.Unknown ? null : r.SizeBytes;
         string? why = null;
-        if (canUpdate && !update && r.State == UpdateStates.Ready)
+        if (canUpdate && !r.Startable && r.State == UpdateStates.Ready)
         {
-            (from, to, size) = (Why(w, r), null, null);
+            (from, to, size) = (w[WhyKey(w, r)], null, null);
             why = from;
         }
         return new UpdateRow(Name(w, r), DetailHref(r.Id))
@@ -309,8 +328,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
                 _ => null,
             },
             Note = state == UpdateRowState.Done ? w.With("upd.runs", ("to", r.To ?? "")) : null,
-            ActionAddress = update ? "/updates" : null,
-            ActionFields = update ? [("id", r.Id), ("at", at)] : [],
+            Do = KeyOf(w, r, at),
             SkipAddress = skip ? "/updates" : null,
             SkipFields = skip ? [("skip", r.Id), ("mark", r.Mark), ("at", at)] : [],
             Notes = NotesView.Of(ref h, w, r, title.Trim()),
@@ -339,7 +357,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
             });
         }
         Open(ref h, "gs");
-        new UpdateList(rows) { Title = w["upd.skipped"], Subtitle = w["upd.skipped_sub"], Symbol = "x" }.Write(ref h);
+        new UpdateList(rows) { SwapParts = Parts, Title = w["upd.skipped"], Subtitle = w["upd.skipped_sub"], Symbol = "x" }.Write(ref h);
         h.Close(Tag.Div);
     }
 

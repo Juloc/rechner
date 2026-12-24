@@ -81,15 +81,15 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
             Assert.Contains(words, html);
         Assert.DoesNotContain("name=\"id\" value=\"julos\"", html);
         Assert.Contains("name=\"id\" value=\"app:todo\"", html);
-        Assert.Contains("name=\"id\" value=\"system:", html);
+        Assert.Contains("href=\"/updates/system:" + FakeJulos.Heim + "/install\"", html);      // the system packages ask first
         Assert.DoesNotContain("Apps und JulOS", html);
         // the update without a button says so on its own page, in one quiet line
         var bare = await Page("/updates/julos");
         Assert.Contains("This update has no button yet.", bare);
         // nothing to start there: the pill only skips it, and looking again stands on the list
-        Assert.DoesNotContain("upd-go", bare);
-        Assert.Contains("form=\"upd-skip\"", bare);
-        Assert.DoesNotContain("upd-search", bare);
+        Assert.DoesNotContain("det-go", bare);
+        Assert.Contains("id=\"det-skip\"", bare);
+        Assert.DoesNotContain("det-search", bare);
     }
 
     [Fact]
@@ -108,7 +108,8 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
         _julos.UpdatesList = FakeJulos.DefaultUpdates.Replace("\"startable\":true", "\"startable\":false").Replace("\"state\":\"ready\"}", "\"state\":\"ready\",\"startable\":false}");
         var html = await Page("/updates");
         Assert.DoesNotContain("Update all", html);
-        Assert.Contains("form=\"upd-search\"", html);
+        Assert.Contains("id=\"upd-search\"", html);
+        Assert.DoesNotContain("upd-all", html);
         Assert.DoesNotContain("page-more-btn", html);
     }
 

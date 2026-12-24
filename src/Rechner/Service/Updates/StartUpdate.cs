@@ -42,7 +42,7 @@ public sealed class StartUpdate(IUpdateSource updates, IHubPerson people, Npgsql
 
 /// <summary>Starts every update that "Update all" takes (<see cref="BoardRules.InAll"/>), may start now and is not skipped, JulOS itself last. Each start is an order of its own: a refusal of one does not stop the others; the answer says how many were refused.</summary>
 [NoTool("starts updates on another server; no tool in V1")]
-public sealed class StartAllUpdates(IUpdateSource updates, IHubPerson people, NpgsqlDataSource db) : Service<None, StartAllResult>
+public sealed class StartAllUpdates(IUpdateSource updates, IHubPerson people, NpgsqlDataSource db, StartedUpdates batches) : Service<None, StartAllResult>
 {
     public override ServiceInfo Info => new(Op.Execute, RechnerPermissions.Update);
 
@@ -52,10 +52,12 @@ public sealed class StartAllUpdates(IUpdateSource updates, IHubPerson people, Np
         var list = await updates.List(person, c.Ct);
         if (list.Problem != UpdateProblem.None) return StartUpdate.Refused(list.Problem == UpdateProblem.NoRight ? "not_permitted" : "away");
         if (list.Unchecked && BoardRules.InAll(UpdateStates.App)) return StartUpdate.Refused("unchecked");
-        int started = 0, refused = 0;
+        var started = new List<string>();
+        var refused = 0;
         var skips = await StartUpdate.Own(db, c.Caller.UserId, list, c.Ct);
         foreach (var item in BoardRules.StartOrder(list.Items).Where(i => !SkipRules.IsSkipped(BoardRules.Row(i), skips)))
-            if ((await updates.Start(person, item.Id, CancellationToken.None)).Refusal is null) started++; else refused++;
-        return new StartAllResult(started, refused);
+            if ((await updates.Start(person, item.Id, CancellationToken.None)).Refusal is null) started.Add(item.Id); else refused++;
+        batches.All(person, started, refused);
+        return new StartAllResult(started.Count, refused);
     }
 }

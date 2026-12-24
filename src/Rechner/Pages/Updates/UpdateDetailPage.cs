@@ -15,7 +15,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
     private UpdateDetail _detail = null!;
     private Words _words;
     private string _id = "", _search = "", _filter = "all";
-    private bool _canUpdate, _all;
+    private bool _canUpdate, _all, _searched;
 
     public override async ValueTask Load(PageContext c)
     {
@@ -26,6 +26,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         if (_search.Length > 100) _search = _search[..100];
         _filter = UpdateRules.FilterKey(c.Query("f"));
         _all = c.Query("all") == "1";
+        _searched = c.Query("searched") == "1";
         var result = await c.Run(read, new UpdateDetailQuery(_id, _filter, _search));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _detail = result.Value;
@@ -37,7 +38,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         if (form.Get("search") == "1")
         {
             var looked = await c.Run(search, default);
-            return looked.Ok ? PageResult.Redirect("/updates/" + id, "upd.searched") : UpdatesPage.Answer(looked.Error!);
+            return looked.Ok ? PageResult.Redirect("/updates/" + id + "?searched=1", "upd.searched") : UpdatesPage.Answer(looked.Error!);
         }
         if (form.Get("skip") == "1")
         {
@@ -68,29 +69,25 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         }
         // no page head on a wide screen: the head card says it, the way back stands above it; on a phone the bar has both
         page.Add(new BackLink("/updates", "upd.back") { WideOnly = true });
-        if (Form.Problem is { } problem) page.Add(Notice.Danger(new ProblemText(problem)));
         if (row.Kind == BoardRow.System) { SystemPackages(page, row); return; }
         page.TitleOf(row.Kind == UpdateStates.Agent ? _words["upd.agent"] : row.Name).HeadInBar();
-        var head = new HeadCard(row);
-        var running = row.State == UpdateStates.Running;
-        page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);
+        Top(page, row);
         page.Add(new NotesCard(row));
-        page.Add(Flow(row, time));
+        page.Add(new SwapPart(FlowPart, Flow(row, time)));
         page.Add(new Card("upd.safety", new SafetyNet(row)));
         // no button yet: one quiet line where the button would be
         if (row is { State: UpdateStates.Ready, Startable: false }) page.Add(new Muted(new Say("err.upd.not_yet")));
-        if (!_canUpdate) return;
-        var actions = new List<IComponent>();
-        if (running) actions.Add(UpdatesPage.RunningKey("/updates/" + row.Id, row.Job is { } job ? BoardRules.ProgressOf(job).Percent : 0));
-        else if (BoardRules.CanTry(row))
-        {
-            // a page that shows the update as skipped says so, so the start is not refused as a stale one
-            page.Add(new Form("/updates/" + row.Id, [.. _detail.Skipped ? [new HiddenField("skipped", "1")] : Array.Empty<IComponent>()]) { Id = "upd-go", Layout = "" });
-            actions.Add(row.State == UpdateStates.Ready
-                ? new Button("upd.button_one", ButtonKind.Primary) { FormId = "upd-go", IconName = "refresh", Words = [("name", BoardView.DisplayName(_words, row.Kind, row.Name))] }
-                : new Button("upd.again", ButtonKind.Primary) { FormId = "upd-go", IconName = "refresh" });
-        }
-        Actions(page, row, actions);
+    }
+
+    /// <summary>The parts of this page a press exchanges: the head with its keys, the steps, what the package lists say and the table.</summary>
+    internal const string TopPart = "upd-top", FlowPart = "upd-flow", ListsPart = "upd-lists", TablePart = "upd-table";
+
+    // the head card and the keys under it; while it runs they are one region, so the keys follow with the ring
+    private void Top(PageBody page, BoardRow row)
+    {
+        var top = new DetailTop(_detail, _canUpdate, _searched);
+        IComponent live = row.State == UpdateStates.Running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, top) : top;
+        page.Add(new SwapPart(TopPart, Form.Problem is { } problem ? [Notice.Danger(new ProblemText(problem)), live] : [live]));
     }
 
     // the steps follow the run with the head, in the same moment
@@ -103,22 +100,6 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
     }
 
     internal static Card FlowCard(BoardRow row, TimeProvider time, bool part = false) => new("upd.flow", new Timeline(row, "/updates/" + row.Id + "/steps", time.GetUtcNow(), part));
-
-    // beside the page's main key: skip this version, or show a skipped one again
-    private void Actions(PageBody page, BoardRow row, List<IComponent> actions)
-    {
-        if (_detail.Skipped)
-        {
-            page.Add(new Form("/updates/" + row.Id, new HiddenField("unskip", "1")) { Id = "upd-skip", Layout = "" });
-            actions.Add(new Button("upd.show_again", ButtonKind.Quiet) { FormId = "upd-skip", IconName = "refund" });
-        }
-        else if (SkipRules.CanSkip(row))
-        {
-            page.Add(new Form("/updates/" + row.Id, new HiddenField("skip", "1"), new HiddenField("mark", row.Mark)) { Id = "upd-skip", Layout = "" });
-            actions.Add(new Button("upd.skip", ButtonKind.Quiet) { FormId = "upd-skip", IconName = "x" });
-        }
-        if (actions.Count > 0) page.Add(new ActionBar(null, null, [.. actions]) { Pill = true });
-    }
 
     // what is new, first on the page; an update without notes has no card
     private sealed class NotesCard(BoardRow row) : IComponent
@@ -223,20 +204,21 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         var host = _detail.Host!;
         page.TitleOf(BoardView.DisplayName(_words, row.Kind, row.Name)).HeadInBar();
         var running = row.State == UpdateStates.Running;
-        var head = new HeadCard(row);
-        page.Add(running ? new LiveRegion(UpdatesTicker.Region, "/updates/head?id=" + Uri.EscapeDataString(row.Id), UpdatesTicker.Stream, head) : head);
+        Top(page, row);
         if (_detail.Problem != HostProblem.None) { page.Add(ProblemView.For(_detail.Problem, true)); return; }
-        if (host.Broken && !running) page.Add(Notice.Warn(host.Unsettled ? "err.sys.checking" : "err.sys.broken"));
+        var notes = new List<IComponent>();
+        if (host.Broken && !running) notes.Add(Notice.Warn(host.Unsettled ? "err.sys.checking" : "err.sys.broken"));
         var past = row.Job is not null && (running || row.Job.Outcome == RunStates.Done);
-        if (!past && SystemInstallPage.Blocked(_detail, row.Name, _words) is { } blocked) page.Add(blocked);
+        if (!past && SystemInstallPage.Blocked(_detail, row.Name, _words) is { } blocked) notes.Add(blocked);
         // said from the start of a run that brings a restart, so nothing moves when it ends
-        if (past && row.Restart) page.Add(new Muted("sys.old_libs"));
-        if (_detail.Blind) page.Add(new Muted("sys.blind"));
-        if (row is { Job.Outcome: RunStates.Done or RunStates.Unknown } && host.AuditUnknown) page.Add(new Muted("sys.no_audit"));
-        if (host.Guests && !running) page.Add(Notice.Warn("sys.q_guests"));
-        page.Add(new Lists(host, row.Name, _detail.RefreshDenied));
+        if (past && row.Restart) notes.Add(new Muted("sys.old_libs"));
+        if (_detail.Blind) notes.Add(new Muted("sys.blind"));
+        if (row is { Job.Outcome: RunStates.Done or RunStates.Unknown } && host.AuditUnknown) notes.Add(new Muted("sys.no_audit"));
+        if (host.Guests && !running) notes.Add(Notice.Warn("sys.q_guests"));
+        notes.Add(new Lists(host, row.Name, _detail.RefreshDenied));
+        page.Add(new SwapPart(ListsPart, [.. notes]));
         if (Contents(_words, _detail.Whole!, row) is { } lines) page.Add(new Card("upd.contents", new News(lines)));
-        if (row.Job is not null || row.Startable) page.Add(Flow(row, time));
+        page.Add(new SwapPart(FlowPart, row.Job is not null || row.Startable ? [Flow(row, time)] : []));
         page.Add(new Card("upd.safety", new SafetyNet(row)));
         var all = _all || _search.Length > 0 || host.Packages.Count <= FirstRows;
         var key = (string k) => _words.Key(row.Name, k);
@@ -248,22 +230,7 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         // the first rows, the rest behind one link; the whole part is what a filter or a search swaps in place (UpdatesPage.js), and where the page opens without script
         var part = new El(Tag.Div, table).Set(Attr.Id, "pakete");
         if (!all) part.Add(new LinkButton(With(_filter, true), "upd.pkg_all", ButtonKind.Quiet) { Words = [("n", host.Packages.Count.ToString(CultureInfo.InvariantCulture))] });
-        page.Add(part);
-        if (!_canUpdate) return;
-        var actions = new List<IComponent>();
-        if (running) actions.Add(UpdatesPage.RunningKey("/updates/" + row.Id, row.Job is { } job ? BoardRules.ProgressOf(job).Percent : 0));
-        if (row.Broken && !_detail.Wait) actions.Add(new LinkButton(SystemRepairPage.Address(row.Id), "sys.repair", ButtonKind.Primary) { IconName = "refresh" });
-        if (host.ListsOld && !running)
-        {
-            page.Add(new Form("/updates/" + row.Id, new HiddenField("search", "1")) { Id = "upd-search", Layout = "" });
-            actions.Add(new Button("upd.search_now", ButtonKind.Primary) { FormId = "upd-search", IconName = "search" });
-        }
-        if (BoardRules.CanTry(row))
-        {
-            var go = row.State is UpdateStates.Failed or UpdateStates.Unknown ? "upd.again" : "upd.button_one";
-            actions.Add(new LinkButton(SystemInstallPage.Address(row.Id), go, ButtonKind.Primary) { IconName = "refresh", Words = [("name", BoardView.DisplayName(_words, row.Kind, row.Name))] });
-        }
-        Actions(page, row, actions);
+        page.Add(new SwapPart(TablePart, part));
     }
 
     // what the package list itself says: the first names, how many close a security hole, a new kernel
@@ -279,21 +246,23 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
     }
 }
 
-/// <summary>The head again while the update runs (the ring follows), for the region of the page.</summary>
+/// <summary>The head again while the update runs (the ring and the keys follow), for the region of the page.</summary>
 [Part("/updates/head", RechnerPermissions.Read)]
 public sealed class UpdateHeadPart(ReadUpdate read) : Base.Ui.Part
 {
-    private BoardRow _row = null!;
+    private UpdateDetail _detail = null!;
+    private bool _canUpdate;
 
     public override async ValueTask Load(PageContext c)
     {
+        _canUpdate = c.Allows(RechnerPermissions.Update);
         var result = await c.Run(read, new UpdateDetailQuery(c.Query("id") ?? ""));
         if (!result.Ok) { c.Fail(result.Error!); return; }
-        if (result.Value.Row is not { } row) { c.Fail(Error.NotFound()); return; }
-        _row = row;
+        if (result.Value.Row is null) { c.Fail(Error.NotFound()); return; }
+        _detail = result.Value;
     }
 
-    public override IComponent Define() => new HeadCard(_row);
+    public override IComponent Define() => new DetailTop(_detail, _canUpdate);
 }
 
 /// <summary>The steps again while the update runs, for the region of the page.</summary>
@@ -311,4 +280,57 @@ public sealed class UpdateFlowPart(ReadUpdate read, TimeProvider time) : Base.Ui
     }
 
     public override IComponent Define() => UpdateDetailPage.FlowCard(_row, time, part: true);
+}
+
+/// <summary>
+/// The head of one update with its keys under it: update or try again (a system one asks first), repair, check for updates, and skip or show again. Every key shows its job in itself; their ids stay the same in every state.
+/// </summary>
+internal sealed class DetailTop(UpdateDetail detail, bool canUpdate, bool searched = false) : IComponent
+{
+    private static readonly string[] Run = [UpdateDetailPage.TopPart, UpdateDetailPage.FlowPart],
+        Look = [UpdateDetailPage.TopPart, UpdateDetailPage.ListsPart, UpdateDetailPage.TablePart, UpdateDetailPage.FlowPart];
+
+    public void Write(ref Html h)
+    {
+        var row = detail.Row!;
+        h.Open(Tag.Div); h.Class("stack"u8);
+        new HeadCard(row).Write(ref h);
+        // a machine that cannot be asked has no key
+        var keys = canUpdate && detail.Problem == HostProblem.None ? Keys(row) : [];
+        if (keys.Count > 0)
+        {
+            h.Open(Tag.Div); h.Class("cluster"u8);
+            foreach (var key in keys) key.Write(ref h);
+            h.Close(Tag.Div);
+        }
+        h.Close(Tag.Div);
+    }
+
+    private List<JobKey> Keys(BoardRow row)
+    {
+        var address = "/updates/" + row.Id;
+        var system = row.Kind == BoardRow.System;
+        var keys = new List<JobKey>();
+        // the same id for update and repair: the one that started is found again while it runs
+        JobKey Go(string label, JobKeyState state, string? question) => new(address, label)
+        {
+            Id = "det-go", Kind = ButtonKind.Primary, Parts = Run, State = state, Question = question,
+            // a page that shows the update as skipped says so, so the start is not refused as a stale one
+            Fields = detail.Skipped ? [("skipped", "1")] : [],
+        };
+        var install = system ? SystemInstallPage.Address(row.Id) : null;
+        if (system && row.Broken && !detail.Wait) keys.Add(Go("sys.repair", JobKeyState.Ready, SystemRepairPage.Address(row.Id)));
+        else if (row.State == UpdateStates.Running) keys.Add(Go("updaterow.go", BoardRules.RunningState(row), install));
+        else if (BoardRules.CanTry(row)) keys.Add(Go(row.State == UpdateStates.Ready ? "updaterow.go" : "upd.again", JobKeyState.Ready, install));
+        else if (row.State == UpdateStates.Done) keys.Add(Go("updaterow.go", JobKeyState.Done(), install));
+        else if (row.State is UpdateStates.PutBack or UpdateStates.Failed) keys.Add(Go("updaterow.go", JobKeyState.RolledBack(row.State == UpdateStates.PutBack ? "upd.short_put_back" : "upd.short_failed"), install));
+        // old lists: look again; after a look the key stays and says done, also when the lists are fresh now
+        if (system && detail.Host is { } host && detail.Problem == HostProblem.None && row.State != UpdateStates.Running && (host.ListsOld || searched))
+            keys.Add(new JobKey(address, "upd.search_now") { Id = "det-search", IconName = "search", Kind = ButtonKind.Primary, Parts = Look, Fields = [("search", "1")], State = searched ? JobKeyState.Done() : JobKeyState.Ready });
+        if (detail.Skipped)
+            keys.Add(new JobKey(address, "upd.show_again") { Id = "det-skip", IconName = "refund", Parts = Run, Fields = [("unskip", "1")] });
+        else if (SkipRules.CanSkip(row))
+            keys.Add(new JobKey(address, "upd.skip") { Id = "det-skip", IconName = "x", Parts = Run, Fields = [("skip", "1"), ("mark", row.Mark)] });
+        return keys;
+    }
 }

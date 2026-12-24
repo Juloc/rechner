@@ -117,6 +117,24 @@ public sealed class SystemUpdatesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Over_the_list_a_changed_package_list_brings_the_card_back_and_not_a_redirect()
+    {
+        var token = await FormToken();
+        var request = _kit.Get(Question, _token);
+        request.Method = HttpMethod.Post;
+        request.Headers.Add("Origin", "http://localhost");
+        request.Headers.Add("Accept-Language", "en");
+        request.Headers.Add("X-Base-Dialog", "1");
+        request.Content = new FormUrlEncodedContent(new[] { token, ("confirm", "1"), ("shown", "other"), ("restart", "0"), ("containers", "0") }.Select(f => KeyValuePair.Create(f.Item1, f.Item2)));
+        var answer = await _kit.Client.SendAsync(request);
+        Assert.NotEqual(HttpStatusCode.SeeOther, answer.StatusCode);
+        var body = await answer.Content.ReadAsStringAsync();
+        Assert.Contains("has changed since you saw it", body);
+        Assert.Contains("name=\"confirm\"", body);
+        Assert.Empty(await States());
+    }
+
+    [Fact]
     public async Task The_button_leads_to_a_question_and_only_its_own_form_starts()
     {
         var token = await FormToken();

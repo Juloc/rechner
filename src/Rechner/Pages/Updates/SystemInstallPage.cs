@@ -65,7 +65,8 @@ public sealed class SystemInstallPage(ReadUpdate read, StartSystemUpdate start, 
             return PageResult.Redirect("/updates/" + id);
         }
         // what waits is not what was shown: the question again, made of what waits now
-        return one.Error!.Code == "sys.changed" ? PageResult.Redirect(Address(id) + "?changed=1") : UpdatesPage.Answer(one.Error!);
+        // over the list (the script's dialog) the card comes back with its problem; a redirect there would close the dialog without a word
+        return one.Error!.Code == "sys.changed" && !c.Request.Headers.ContainsKey("X-Base-Dialog") ? PageResult.Redirect(Address(id) + "?changed=1") : UpdatesPage.Answer(one.Error!);
     }
 
     public override void Define(PageBody page)

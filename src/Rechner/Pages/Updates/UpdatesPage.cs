@@ -1,4 +1,3 @@
-using System.Globalization;
 using Base.Core;
 using Base.Ui;
 using Base.Web;
@@ -7,19 +6,18 @@ using Rechner.Hosts;
 namespace Rechner.Updates;
 
 /// <summary>
-/// Every waiting update of the person, grouped by machine, two keys per row (update, skip) and in the pill "Update all" and "Check for updates" (the owner's design of 22 December). The system packages of a machine are one row that leads to their table; its button asks first (<see cref="SystemInstallPage"/>), and "Update all" leaves them out.
-/// While something runs the list reads itself again (the region, and without script a refresh).
+/// Every waiting update of the person, grouped by machine, two keys per row (update, skip) and in the page head "Update all" and "Check for updates" (the owner's design of 22 December). The system packages of a machine are one row that leads to their table; its button asks first (<see cref="SystemInstallPage"/>), and "Update all" leaves them out.
+/// Every key shows its job in itself and nothing reloads (JobKey, and a swap of the parts for skip). While something runs the list reads itself again (the region, and without script a refresh).
 /// </summary>
 [Page("/updates", RechnerPermissions.Read)]
-public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAllUpdates all, SearchUpdates search, SkipUpdate skip, UnskipUpdate unskip, RepairRestart fix, TextCatalog texts) : Page
+public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAllUpdates all, SearchUpdates search, SkipUpdate skip, UnskipUpdate unskip, RepairRestart fix) : Page
 {
     private UpdateBoard _board = null!;
-    private bool _canUpdate;
-    private Words _words;
+    private bool _canUpdate, _searched;
 
     public override async ValueTask Load(PageContext c)
     {
-        _words = new Words(texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage));
+        _searched = c.Query("searched") == "1";
         _canUpdate = c.Allows(RechnerPermissions.Update);
         var result = await c.Run(read, default);
         if (!result.Ok) { c.Fail(result.Error!); return; }
@@ -31,7 +29,7 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
         if (form.Get("search") == "1")
         {
             var looked = await c.Run(search, default);
-            return looked.Ok ? PageResult.Redirect("/updates", "upd.searched") : Answer(looked.Error!);
+            return looked.Ok ? PageResult.Redirect("/updates?searched=1", "upd.searched") : Answer(looked.Error!);
         }
         if (form.Get("all") == "1")
         {
@@ -78,9 +76,10 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
     public override void Define(PageBody page)
     {
         page.Title("upd.title");
-        if (Form.Problem is { } problem) page.Add(Notice.Danger(new ProblemText(problem)));
+        var problem = Form.Problem is { } p ? Notice.Danger(new ProblemText(p)) : null;
         if (_board.Machines.Failed)
         {
+            if (problem is not null) page.Add(problem);
             page.Add(ProblemView.For(_board.Machines.Problem, false));
             // the machine that restarts may be the one JulOS runs on: without script the page asks again
             if (_board.Restarting) page.Add(new NoScriptRefresh(5));
@@ -88,24 +87,55 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
         }
         var view = new BoardView(_board, _canUpdate);
         var running = _board.Rows.Any(r => r.State == UpdateStates.Running);
-        page.Add(new LiveRegion(UpdatesTicker.Region, "/updates/live", running || _board.Restarting ? UpdatesTicker.Stream : null, view));
+        var list = new LiveRegion(UpdatesTicker.Region, "/updates/live", running || _board.Restarting ? UpdatesTicker.Stream : null, view);
+        // a press exchanges this part: what starts then brings the region with its stream
+        page.Add(new SwapPart(BoardView.BoardPart, problem is null ? [list] : [problem, list]));
         if (!_canUpdate) return;
-        var actions = new List<IComponent>();
-        if (running) actions.Add(RunningKey("/updates", view.Percent));
-        else if (view.Startable > 0)
-        {
-            page.Add(new Form("/updates", new HiddenField("all", "1")) { Id = "upd-all", Layout = "" });
-            actions.Add(new Button("upd.all", ButtonKind.Primary) { FormId = "upd-all", IconName = "refresh" });
-        }
-        page.Add(new Form("/updates", new HiddenField("search", "1")) { Id = "upd-search", Layout = "" });
         // both stand there, none behind a "⋮"; with nothing to start "Check for updates" is the main key
-        actions.Add(new Button("upd.search_now", actions.Count == 0 ? ButtonKind.Primary : ButtonKind.Quiet) { FormId = "upd-search", IconName = "search" });
-        page.Add(new ActionBar(null, null, [.. actions]) { Pill = true });
+        var all = HeadKeys.All(_board);
+        var look = HeadKeys.Search(all is null, _searched);
+        page.Action(new SwapPart(BoardView.HeadPart, all is null ? [look] : [all, look]));
+    }
+}
+
+/// <summary>
+/// The two keys of the head of the list, both showing their job themselves: "Update all agents" (its share and "3 of 7" over what it started, asked from <see cref="UpdatesKeysPart"/> while it runs, since it stands outside the list's region)
+/// and "Check for updates" (done when the post is answered).
+/// </summary>
+internal static class HeadKeys
+{
+    private static readonly string[] Parts = [BoardView.HeadPart, BoardView.BoardPart];
+
+    /// <param name="ended">The state when there is no key any more: the part that is asked answers one all the same, so the running key hears of its end.</param>
+    public static JobKey? All(UpdateBoard board, JobKeyState? ended = null) => (BoardRules.AllState(board) ?? ended) is not { } state ? null : new JobKey("/updates", "upd.all")
+    {
+        Id = "upd-all", State = state, Fields = [("all", "1")], Kind = ButtonKind.Primary, Counts = true, PhoneRound = true, Parts = Parts,
+        Source = "/updates/keys", Stream = UpdatesTicker.Stream, Region = UpdatesTicker.Region,
+    };
+
+    public static JobKey Search(bool main, bool done) => new("/updates", "upd.search_now")
+    {
+        Id = "upd-search", IconName = "search", Fields = [("search", "1")], Kind = main ? ButtonKind.Primary : ButtonKind.Tonal, PhoneRound = true, Parts = Parts,
+        State = done ? JobKeyState.Done() : JobKeyState.Ready,
+    };
+}
+
+/// <summary>"Update all agents" again while it runs.</summary>
+[Part("/updates/keys", RechnerPermissions.Update)]
+public sealed class UpdatesKeysPart(ReadUpdateBoard read) : Base.Ui.Part
+{
+    private UpdateBoard _board = null!;
+
+    public override async ValueTask Load(PageContext c)
+    {
+        var result = await c.Run(read, default);
+        if (!result.Ok) { c.Fail(result.Error!); return; }
+        _board = result.Value;
+        // a list that cannot be read says nothing about the run: the key stays as it is and asks again
+        if (_board.Machines.Failed) c.Fail(StartSystemUpdate.Refused("away"));
     }
 
-    /// <summary>"Running · 34 %" where the first key stands; it leads to the page it is on.</summary>
-    internal static LinkButton RunningKey(string here, int percent) =>
-        new(here, "upd.running_pct", ButtonKind.Primary) { IconName = "refresh", Words = [("n", percent.ToString(CultureInfo.InvariantCulture))] };
+    public override IComponent Define() => new El(Tag.Div, HeadKeys.All(_board, JobKeyState.Done())!);
 }
 
 /// <summary>The list again, for the region of the page while something runs.</summary>

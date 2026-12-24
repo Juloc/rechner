@@ -24,7 +24,7 @@ public interface IUpdateSource
 /// The one update source the app uses, chosen at every call like <see cref="ChosenHosts"/>: JulOS when this app is connected (without the right <c>updates</c> JulOS refuses, and the page shows no apps and agents and says how the right is given);
 /// without a connection the made-up updates in development, else none.
 /// </summary>
-public sealed class ChosenUpdates(IHubLink link, JulosUpdates julos, FakeUpdates fake, FakeAllowed allowed, IHostSource hosts) : IUpdateSource
+public sealed class ChosenUpdates(IHubLink link, JulosUpdates julos, FakeUpdates fake, FakeAllowed allowed, IHostSource hosts, StartedUpdates started) : IUpdateSource
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _left = new();
     private volatile IUpdateSource? _last;
@@ -41,7 +41,7 @@ public sealed class ChosenUpdates(IHubLink link, JulosUpdates julos, FakeUpdates
     public void Shown(string? person, string id) => _last?.Shown(person, id);
 
     public async ValueTask<UpdateListing> List(string? person, CancellationToken ct = default) =>
-        await Pick(ct) is { Source: { } s } ? s == julos ? await Checked(person, await s.List(person, ct), ct) : await s.List(person, ct) : UpdateListing.Failed((await Pick(ct)).Problem);
+        await Pick(ct) is { Source: { } s } ? started.Over(person, s == julos ? await Checked(person, await s.List(person, ct), ct) : await s.List(person, ct)) : UpdateListing.Failed((await Pick(ct)).Problem);
 
     // the store's note of what runs is not trusted: the machine with Docker is asked (RunningVersions)
     private async ValueTask<UpdateListing> Checked(string? person, UpdateListing list, CancellationToken ct)
@@ -58,8 +58,13 @@ public sealed class ChosenUpdates(IHubLink link, JulosUpdates julos, FakeUpdates
         return list;
     }
 
-    public async ValueTask<UpdateStart> Start(string? person, string id, CancellationToken ct = default) =>
-        await Pick(ct) is { Source: { } s } ? await s.Start(person, id, ct) : UpdateStart.No("not_permitted");
+    public async ValueTask<UpdateStart> Start(string? person, string id, CancellationToken ct = default)
+    {
+        if (await Pick(ct) is not { Source: { } s }) return UpdateStart.No("not_permitted");
+        var answer = await s.Start(person, id, ct);
+        if (answer.JobId is { } job) started.Note(person, id, job);
+        return answer;
+    }
 
     public async ValueTask<UpdateJob?> Job(string? person, Guid jobId, CancellationToken ct = default) =>
         await Pick(ct) is { Source: { } s } ? await s.Job(person, jobId, ct) : null;
