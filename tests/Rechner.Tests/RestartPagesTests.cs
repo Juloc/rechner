@@ -116,6 +116,15 @@ public sealed class RestartPagesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_waiting_kernel_brings_all_waiting_packages_and_the_question_says_how_many()
+    {
+        NewAgent(Reading("idle").Replace("\"kernelWaits\":false", "\"kernelWaits\":true", StringComparison.Ordinal));
+        var (_, question) = await Get(Question);
+        Assert.Contains("Installs 3 packages first.", question);
+        Assert.Contains("Everything on it is away for about 3 minutes.", question);
+    }
+
+    [Fact]
     public async Task The_row_leads_to_the_question_and_twice_orders_once()
     {
         NewAgent(Reading("idle"));
@@ -127,6 +136,7 @@ public sealed class RestartPagesTests : IAsyncLifetime
         var (_, question) = await Get(Question);
         Assert.Contains("Restart Server?", question);
         Assert.Contains("Everything on it is away for about 3 minutes.", question);
+        Assert.DoesNotContain("packages first", question);          // the kernel is in already: nothing is installed
         Assert.Contains("<title>Restart Server?", question);
         var first = await Post(Question, ("confirm", "1"));
         Assert.Equal(HttpStatusCode.SeeOther, first.StatusCode);

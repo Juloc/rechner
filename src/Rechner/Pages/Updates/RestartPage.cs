@@ -36,6 +36,20 @@ public sealed class RestartPage(ReadRestartQuestion read, StartRestart start, Te
         return one.Ok || one.Error!.Code == "sys.running" ? PageResult.Redirect("/updates") : UpdatesPage.Answer(one.Error!);
     }
 
+    // what the press does: the packages that go in first (all that wait, when a kernel is among them), then how long the machine is away
+    private IComponent[] What()
+    {
+        var away = new El(Tag.P, new T("sys.restart_q"));
+        if (!_question.Installs) return [away];
+        IComponent first = _question.Packages switch
+        {
+            0 => new T("sys.restart_all"),
+            1 => new T("sys.restart_one"),
+            var n => new Say("sys.restart_n", ("n", n.ToString(System.Globalization.CultureInfo.InvariantCulture))),
+        };
+        return [new El(Tag.P, first), away];
+    }
+
     public override void Define(PageBody page)
     {
         if (!_question.Offered)
@@ -46,7 +60,7 @@ public sealed class RestartPage(ReadRestartQuestion read, StartRestart start, Te
             return;
         }
         page.TitleOf(_title);          // on a phone the bar shows it when the question is a page of its own
-        page.AddDialog(new ConfirmDialog("sys.restart_title", [new El(Tag.P, new T("sys.restart_q"))], "sys.restart_go", Address(_id), "/updates", danger: false, icon: "power", problem: Form.Problem)
+        page.AddDialog(new ConfirmDialog("sys.restart_title", What(), "sys.restart_go", Address(_id), "/updates", danger: false, icon: "power", problem: Form.Problem)
         {
             TitleValues = [("name", _question.Name)],
             Fields = [new HiddenField("confirm", "1")],

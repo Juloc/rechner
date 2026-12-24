@@ -52,4 +52,6 @@ public sealed record RestartRow(string HostId, string Machine, RestartStage Stag
     bool NotChecked = false, string? Reason = null, bool Offered = false, bool Fixable = false);
 
 /// <summary>What the question page shows: the machine's name, whether a restart is offered and whether one runs already.</summary>
-public sealed record RestartQuestion(string Name, bool Offered, bool Running);
+/// <param name="Installs">The restart puts the waiting packages in first, all of them, because a kernel waits (<see cref="RestartRules.InstallsKernel"/>).</param>
+/// <param name="Packages">How many those are; 0 when the machine did not say.</param>
+public sealed record RestartQuestion(string Name, bool Offered, bool Running, bool Installs = false, int Packages = 0);

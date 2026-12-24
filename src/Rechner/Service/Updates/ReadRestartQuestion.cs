@@ -18,6 +18,12 @@ public sealed class ReadRestartQuestion(IHostSource hosts, IHubPerson people) : 
         var reading = await hosts.ReadRestart(person, c.In, c.Ct);
         var last = (await RestartLog.Latest(c.Sql, [c.In], c.Ct)).GetValueOrDefault(c.In);
         var running = last is { State: RestartStates.Running };
-        return new RestartQuestion(machine.Name, !running && RestartRules.Offered(machine, reading), running);
+        var offered = !running && RestartRules.Offered(machine, reading);
+        // a waiting kernel comes in with everything else that waits: the question says how much that is
+        var installs = offered && RestartRules.InstallsKernel(reading!);
+        // the reading the list was drawn from; a list the agent cut short is no count
+        var waiting = installs ? (await hosts.Updates(person)).FirstOrDefault(h => h.HostId == c.In) : null;
+        var packages = waiting is { Problem: HostProblem.None, Truncated: false } ? waiting.Packages.Count : 0;
+        return new RestartQuestion(machine.Name, offered, running, installs, packages);
     }
 }
