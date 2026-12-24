@@ -1,4 +1,4 @@
-# Rechner
+# Machines
 
 See all your machines in one place: how busy they are, what runs on them, which services are up and which updates are waiting.
 

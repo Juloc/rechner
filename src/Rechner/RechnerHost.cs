@@ -19,7 +19,7 @@ public static class RechnerHost
     public const string AppIdValue = "rechner";
 
     /// <summary>The app's definition. The roles and their permissions are the one table of SEC-03; the role "admin" holds every permission and names none.</summary>
-    public static BaseAppOptions Options => new(AppIdValue, "Rechner", typeof(RechnerHost).Assembly)
+    public static BaseAppOptions Options => new(AppIdValue, "Machines", typeof(RechnerHost).Assembly)
     {
         Description = new Localized("How your machines are doing: load, processes, services and system updates.", "Wie es deinen Rechnern geht: Auslastung, Prozesse, Dienste und Systemupdates."),
         Icon = "cpu",
