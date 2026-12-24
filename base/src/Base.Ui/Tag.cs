@@ -77,7 +77,7 @@ public sealed class Tag
     public static readonly Tag BReleaseDays = E("b-releasedays"), BPicture = E("b-picture"), BEndless = E("b-endless"), BTabs = E("b-tabs"), BStepper = E("b-stepper");
 
     // decision 389 part 5: the element that opens the Menu of an app, a dock item, a window or the desktop at the pointer (the Menu inside it works without script)
-    public static readonly Tag BContext = E("b-context");
+    public static readonly Tag BContext = E("b-context"), BRowGestures = E("b-rowgestures");
 
     // decision 390: the element of the desktop (windows: move, resize, snap, minimise, close) and the template its script copies a new window from
     public static readonly Tag BDesk = E("b-desk"), Template = E("template");

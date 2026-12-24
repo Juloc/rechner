@@ -154,6 +154,7 @@ language-flags
 large-amount
 learning-card
 line-editor
+list-and-entry--the-open-look
 list-and-entry-side-by-side
 list-as-tiles
 list-of-settings-areas
