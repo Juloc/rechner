@@ -105,7 +105,7 @@ public sealed class UpdatesKeysTests : IAsyncLifetime
         await Post("/updates", ("all", "1"));
         var running = await Page("/updates/keys");
         Assert.Equal("running", State(running, "upd-all"));
-        Assert.Contains("0 of 1", Key(running, "upd-all"));
+        Assert.Contains("<span class=\"jk-of\" hidden>", Key(running, "upd-all"));      // one job: no "x of y"
         Assert.Contains("data-source=\"/updates/keys\"", Key(await Page("/updates"), "upd-all"));
         _julos.UpdatesList = FakeJulos.DefaultUpdates.Replace("\"size\":48210,\"state\":\"ready\"", "\"size\":48210,\"state\":\"done\",\"jobId\":\"" + FakeJulos.JobId + "\"");
         Assert.Equal("done", State(await Page("/updates/keys"), "upd-all"));

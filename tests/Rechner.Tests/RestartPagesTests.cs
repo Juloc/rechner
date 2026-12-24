@@ -150,6 +150,23 @@ public sealed class RestartPagesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_restart_key_keeps_its_words_on_a_phone_in_every_state()
+    {
+        NewAgent(Reading("idle"));
+        static string Key(string html) => Regex.Match(html, "<b-jobkey[^>]* id=\"go-restart:" + FakeJulos.Heim + "\"").Value;
+        var need = (await Get("/updates")).Body;
+        Assert.Contains("class=\"jk\"", Key(need));
+        Assert.DoesNotContain("jk-round", Key(need));
+        await Post(Question, ("confirm", "1"));
+        Assert.DoesNotContain("jk-round", Key((await Get("/updates")).Body));
+        NewAgent(Reading("done", await Job()));
+        await Tick();
+        var done = (await Get("/updates")).Body;
+        Assert.DoesNotContain("jk-round", Key(done));
+        Assert.Contains("is-ok is-own", done);
+    }
+
+    [Fact]
     public async Task While_the_restart_runs_and_the_machines_cannot_be_read_the_parts_give_no_answer()
     {
         NewAgent(Reading("idle"));

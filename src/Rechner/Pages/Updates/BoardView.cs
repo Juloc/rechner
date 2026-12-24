@@ -98,12 +98,12 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
                 };
             case RestartStage.Done:
                 var line = r.NotChecked ? w["upd.restart_not_checked"] : r.Name is null ? w["upd.restart_all"] : w.With(r.Repaired ? "upd.restart_runs_again" : "upd.restart_healed", ("name", r.Name));
-                return new UpdateRow(back, "/updates") { Id = id, State = UpdateRowState.Done, Symbol = "check-circle", Note = line, NoBadge = true, Do = RestartKey(r, JobKeyState.Done()) };
+                return new UpdateRow(back, "/updates") { Id = id, State = UpdateRowState.Done, Symbol = "check-circle", Note = line, NoBadge = true, Key = OwnKey(null), Do = RestartKey(r, JobKeyState.Done()) };      // the key's place keeps its width to the end
             case RestartStage.NotOk:
                 var what = r.Count == 1 ? w.With("upd.restart_broken", ("name", r.Name!)) : w.With("upd.restart_broken_n", ("n", N(r.Count)));
                 JobKey? fix = !canUpdate ? null : new JobKey("/updates", "upd.restart_fix")
                 {
-                    Id = "go-" + id, IconName = "check", Kind = ButtonKind.Outline, PhoneRound = true, Parts = Parts,
+                    Id = "go-" + id, IconName = "check", Kind = ButtonKind.Outline, Parts = Parts,
                     Fields = r.Fixable ? [("fix", r.HostId)] : [], State = r.Fixable ? JobKeyState.Ready : JobKeyState.RolledBack("upd.short_failed"),
                 };
                 return new UpdateRow(what, "/updates") { Id = id, State = UpdateRowState.Failed, Symbol = "power", From = w["upd.restart_gone"], Key = new("upd.restart_fix", "check"), Do = fix };
@@ -112,7 +112,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
                 return new UpdateRow(w["upd.restart_failed"], r.Offered ? RestartPage.Address(r.HostId) : "/updates")
                 {
                     Id = id, State = UpdateRowState.Failed, Symbol = "power", From = r.Reason is null ? null : w[r.Reason], Key = OwnKey(offered ? r : null),
-                    Do = offered ? RestartKey(r, JobKeyState.Ready) : !canUpdate ? null : new JobKey("/updates", "updaterow.go") { Id = "go-" + id, Kind = ButtonKind.Outline, PhoneRound = true, Parts = Parts, State = JobKeyState.RolledBack("upd.short_failed") },
+                    Do = offered ? RestartKey(r, JobKeyState.Ready) : !canUpdate ? null : new JobKey("/updates", "updaterow.go") { Id = "go-" + id, Kind = ButtonKind.Outline, Parts = Parts, State = JobKeyState.RolledBack("upd.short_failed") },
                 };
             default:
                 return new UpdateRow(w["upd.restart_need"], RestartPage.Address(r.HostId)) { Id = id, Symbol = "power", From = w[r.Kernel ? "upd.restart_kernel" : "upd.restart_for_updates"], Key = OwnKey(r), Do = RestartKey(r, JobKeyState.Ready) };
@@ -125,7 +125,7 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
     // the key that asks first and then shows the restart; the same shape in every state, so it takes over the next one in place
     private JobKey? RestartKey(RestartRow r, JobKeyState state) => !canUpdate ? null : new JobKey("/updates", "upd.restart_go")
     {
-        Id = "go-restart:" + r.HostId, IconName = "power", Kind = ButtonKind.Outline, PhoneRound = true, Parts = Parts, Question = RestartPage.Address(r.HostId), State = state,
+        Id = "go-restart:" + r.HostId, IconName = "power", Kind = ButtonKind.Outline, Parts = Parts, Question = RestartPage.Address(r.HostId), State = state,
     };
 
     // the key of an update's row in every state; null for who may only look. A row with no key today but a reason has it locked; a system one asks first
