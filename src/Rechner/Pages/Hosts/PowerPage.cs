@@ -37,10 +37,10 @@ internal static class PowerQuestion
 }
 
 [Page("/machines/{id}/shutdown", RechnerPermissions.Act)]
-public sealed class ShutdownPage(ReadOrderQuestion read, ShutDownMachine order) : Page
+public sealed class ShutdownPage(ReadOrderQuestion read, ShutDownMachine order, TextCatalog texts) : Page
 {
     private OrderQuestion _q = null!;
-    private string _id = "";
+    private string _id = "", _title = "";
     private string? _from;
 
     public override async ValueTask Load(PageContext c)
@@ -49,6 +49,8 @@ public sealed class ShutdownPage(ReadOrderQuestion read, ShutDownMachine order) 
         var result = await c.Run(read, new MachineRef(_id));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _q = result.Value;
+        // on a phone the bar shows it: the name of the machine is in it
+        _title = new Words(texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage)).With("power.off_title", ("name", _q.Name));
         _from = c.Query("from");
         if (!_q.Online && Form.Problem is null) c.Redirect(PowerQuestion.Back(_from, _id));
     }
@@ -63,16 +65,16 @@ public sealed class ShutdownPage(ReadOrderQuestion read, ShutDownMachine order) 
 
     public override void Define(PageBody page)
     {
-        page.Title("power.off_bar");
+        page.TitleOf(_title);
         page.AddDialog(PowerQuestion.Of(_q, shutdown: true, "/machines/" + Uri.EscapeDataString(_id) + "/shutdown" + PowerQuestion.Keep(_from), PowerQuestion.Back(_from, _id), Form.Problem));
     }
 }
 
 [Page("/machines/{id}/restart", RechnerPermissions.Act)]
-public sealed class MachineRestartPage(ReadOrderQuestion read, RestartMachine order) : Page
+public sealed class MachineRestartPage(ReadOrderQuestion read, RestartMachine order, TextCatalog texts) : Page
 {
     private OrderQuestion _q = null!;
-    private string _id = "";
+    private string _id = "", _title = "";
     private string? _from;
 
     public override async ValueTask Load(PageContext c)
@@ -81,6 +83,8 @@ public sealed class MachineRestartPage(ReadOrderQuestion read, RestartMachine or
         var result = await c.Run(read, new MachineRef(_id));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _q = result.Value;
+        // on a phone the bar shows it: the name of the machine is in it
+        _title = new Words(texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage)).With("power.restart_title", ("name", _q.Name));
         _from = c.Query("from");
         if (!_q.Online && Form.Problem is null) c.Redirect(PowerQuestion.Back(_from, _id));
     }
@@ -95,7 +99,7 @@ public sealed class MachineRestartPage(ReadOrderQuestion read, RestartMachine or
 
     public override void Define(PageBody page)
     {
-        page.Title("power.restart_bar");
+        page.TitleOf(_title);
         page.AddDialog(PowerQuestion.Of(_q, shutdown: false, "/machines/" + Uri.EscapeDataString(_id) + "/restart" + PowerQuestion.Keep(_from), PowerQuestion.Back(_from, _id), Form.Problem));
     }
 }
