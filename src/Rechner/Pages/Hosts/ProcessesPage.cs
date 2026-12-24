@@ -63,7 +63,7 @@ public sealed class ProcessesPage(ReadProcesses read, HostsTicker ticker) : Page
             [FilterItem.Select("f", "proc.filter", [C("all", counts.All), C("mine", counts.Mine), C("system", counts.System), C("container", counts.Container), C("attention", counts.Attention)], _filter, "all")])
         {
             SearchValue = _search, SearchPlaceholderKey = "proc.search_ph", SearchLabelKey = "proc.search", Keep = keep,
-            Views = new ViewSwitch("view", _tree ? "tree" : "list", new ViewChoice("list", "proc.v_list", Ic.List), new ViewChoice("tree", "proc.v_tree", "tree")),
+            Views = new ViewSwitch("view", _tree ? "tree" : "list", new ViewChoice("list", "proc.v_list", Ic.List), new ViewChoice("tree", "proc.v_tree", "branch")),
         };
     }
 
