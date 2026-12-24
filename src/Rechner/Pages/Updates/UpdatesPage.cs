@@ -6,7 +6,7 @@ using Rechner.Hosts;
 namespace Rechner.Updates;
 
 /// <summary>
-/// Every waiting update of the person, grouped by machine, two keys per row (update, skip) and in the page head "Update all" and "Check for updates" (the owner's design of 22 December). The system packages of a machine are one row that leads to their table; its button asks first (<see cref="SystemInstallPage"/>), and "Update all" leaves them out.
+/// Every waiting update of the person, grouped by machine, two keys per row (update, skip) and in the pill "Update all" and "Check for updates" (the owner's design of 22 December). The system packages of a machine are one row that leads to their table; its button asks first (<see cref="SystemInstallPage"/>), and "Update all" leaves them out.
 /// Every key shows its job in itself and nothing reloads (JobKey, and a swap of the parts for skip). While something runs the list reads itself again (the region, and without script a refresh).
 /// Its budget of HTML is larger than the usual 100 kB: every key is written with the words of all its states (so none of them moves anything), and a home with many apps has some twenty of them.
 /// </summary>
@@ -96,28 +96,28 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
         // both stand there, none behind a "⋮"; with nothing to start "Check for updates" is the main key
         var all = HeadKeys.All(_board);
         var look = HeadKeys.Search(all is null, _searched);
-        page.Action(new SwapPart(BoardView.HeadPart, all is null ? [look] : [all, look]));
+        page.Add(new ActionBar(null, null, all is null ? [look] : [all, look]) { Pill = true });
     }
 }
 
 /// <summary>
-/// The two keys of the head of the list, both showing their job themselves: "Update all agents" (its share and "3 of 7" over what it started, asked from <see cref="UpdatesKeysPart"/> while it runs, since it stands outside the list's region)
+/// The two keys of the list's action bar, both showing their job themselves: "Update all agents" (its share and "3 of 7" over what it started, asked from <see cref="UpdatesKeysPart"/> while it runs, since it stands outside the list's region)
 /// and "Check for updates" (done when the post is answered).
 /// </summary>
 internal static class HeadKeys
 {
-    private static readonly string[] Parts = [BoardView.HeadPart, BoardView.BoardPart];
+    private static readonly string[] Parts = [BoardView.BoardPart];
 
     /// <param name="ended">The state when there is no key any more: the part that is asked answers one all the same, so the running key hears of its end.</param>
     public static JobKey? All(UpdateBoard board, JobKeyState? ended = null) => (BoardRules.AllState(board) ?? ended) is not { } state ? null : new JobKey("/updates", "upd.all")
     {
-        Id = "upd-all", State = state, Fields = [("all", "1")], Kind = ButtonKind.Primary, Counts = true, PhoneRound = true, Parts = Parts,
+        Id = "upd-all", State = state, Fields = [("all", "1")], Kind = ButtonKind.Primary, Counts = true, Parts = Parts,
         Source = "/updates/keys", Stream = UpdatesTicker.Stream, Region = UpdatesTicker.Region,
     };
 
     public static JobKey Search(bool main, bool done) => new("/updates", "upd.search_now")
     {
-        Id = "upd-search", IconName = "search", Fields = [("search", "1")], Kind = main ? ButtonKind.Primary : ButtonKind.Tonal, PhoneRound = true, Parts = Parts,
+        Id = "upd-search", IconName = "search", Fields = [("search", "1")], Kind = main ? ButtonKind.Primary : ButtonKind.Quiet, Parts = Parts,
         State = done ? JobKeyState.Done() : JobKeyState.Ready,
     };
 }

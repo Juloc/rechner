@@ -57,7 +57,7 @@ public sealed class UpdatesKeysTests : IAsyncLifetime
         return await _kit.Client.SendAsync(request);
     }
 
-    static string Key(string html, string id) => Regex.Match(html, "<b-jobkey[^>]* id=\"" + Regex.Escape(id) + "\".*?</b-jobkey>", RegexOptions.Singleline).Value;
+    static string Key(string html, string id) => Regex.Match(html, "<b-jobkey[^>]* id=\"" + Regex.Escape(id) + "(-top-acts)?\".*?</b-jobkey>", RegexOptions.Singleline).Value;
     static string State(string html, string id) => Regex.Match(Key(html, id), "data-state=\"([a-z]+)\"").Groups[1].Value;
 
     // the app Todo of the made-up list in another state, with the job of the door
@@ -89,9 +89,8 @@ public sealed class UpdatesKeysTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.SeeOther, (await Post("/updates", ("id", "app:todo"))).StatusCode);
         var html = await Page("/updates");
         Assert.Equal("running", State(html, "go-app:todo"));
-        Assert.Contains("data-parts=\"upd-head upd-board\"", Key(html, "go-app:todo"));
+        Assert.Contains("data-parts=\"upd-board\"", Key(html, "go-app:todo"));
         Assert.Contains("data-swap=\"upd-board\"", html);
-        Assert.Contains("data-swap=\"upd-head\"", html);
         Assert.Contains("/api/live/updates", Regex.Match(html, "<b-region[^>]*>").Value);
         Assert.Equal("running", State(await Page("/updates/live"), "go-app:todo"));
         await Post("/updates", ("id", "app:todo"));
@@ -112,10 +111,21 @@ public sealed class UpdatesKeysTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_keys_of_the_list_stand_in_the_bar_each_place_with_an_id_of_its_own()
+    {
+        var html = await Page("/updates");
+        Assert.Contains("id=\"upd-all-top-acts\" data-job=\"upd-all\"", html);
+        Assert.Contains("id=\"upd-search-top-acts\" data-job=\"upd-search\"", html);
+        var ids = Regex.Matches(html, "<b-jobkey[^>]* id=\"([^\"]+)\"").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(ids.Count, ids.Distinct().Count());
+        Assert.DoesNotContain("data-swap=\"upd-head\"", html);
+    }
+
+    [Fact]
     public async Task The_rows_post_in_place_and_a_system_one_asks_first()
     {
         var html = await Page("/updates");
-        Assert.Contains("<b-swap data-parts=\"upd-head upd-board\">", html);
+        Assert.Contains("<b-swap data-parts=\"upd-board\">", html);
         var system = Key(html, "go-system:" + FakeJulos.Heim);
         Assert.Contains("href=\"/updates/system:" + FakeJulos.Heim + "/install\"", system);
         Assert.Contains("data-dialog", system);
@@ -133,14 +143,15 @@ public sealed class UpdatesKeysTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_page_of_one_update_has_its_keys_under_the_head_also_while_it_runs()
+    public async Task The_page_of_one_update_has_its_keys_in_the_bar_also_while_it_runs()
     {
         var page = await Page("/updates/app:todo");
         Assert.Equal("ready", State(page, "det-go"));
         Assert.Equal("ready", State(page, "det-skip"));
         await Post("/updates/app:todo");
         Assert.Equal("running", State(await Page("/updates/app:todo"), "det-go"));
-        Assert.Equal("running", State(await Page("/updates/head?id=app%3Atodo"), "det-go"));
+        Assert.Equal("locked", State(await Page("/updates/app:todo"), "det-skip"));
+        Assert.Equal("running", State(await Page("/updates/detail-keys?id=app%3Atodo"), "det-go"));
     }
 
     [Fact]

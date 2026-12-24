@@ -88,7 +88,7 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
         Assert.Contains("This update has no button yet.", bare);
         // nothing to start there: the pill only skips it, and looking again stands on the list
         Assert.DoesNotContain("det-go", bare);
-        Assert.Contains("id=\"det-skip\"", bare);
+        Assert.Contains("id=\"det-skip-top-acts\"", bare);
         Assert.DoesNotContain("det-search", bare);
     }
 
@@ -108,7 +108,7 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
         _julos.UpdatesList = FakeJulos.DefaultUpdates.Replace("\"startable\":true", "\"startable\":false").Replace("\"state\":\"ready\"}", "\"state\":\"ready\",\"startable\":false}");
         var html = await Page("/updates");
         Assert.DoesNotContain("Update all", html);
-        Assert.Contains("id=\"upd-search\"", html);
+        Assert.Contains("id=\"upd-search-top-acts\"", html);
         Assert.DoesNotContain("upd-all", html);
         Assert.DoesNotContain("page-more-btn", html);
     }

@@ -15,9 +15,9 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
 
     public static string DetailHref(string id) => "/updates/" + id;
 
-    /// <summary>The two parts of the list page a press exchanges: the keys of the head, and everything below them.</summary>
-    public const string HeadPart = "upd-head", BoardPart = "upd-board";
-    private static readonly string[] Parts = [HeadPart, BoardPart];
+    /// <summary>The part of the list page a press exchanges: everything below the head.</summary>
+    public const string BoardPart = "upd-board";
+    private static readonly string[] Parts = [BoardPart];
 
     // the place a key posts from, so without script the page comes back there ("g2": the third machine, "ga": the apps of no machine, "gs": the skipped)
     private string Anchor(string? machine)

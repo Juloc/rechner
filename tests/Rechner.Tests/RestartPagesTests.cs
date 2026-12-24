@@ -161,6 +161,7 @@ public sealed class RestartPagesTests : IAsyncLifetime
         Assert.DoesNotContain("jk-round", Key((await Get("/updates")).Body));
         NewAgent(Reading("done", await Job()));
         await Tick();
+        await Task.Delay(JulosHosts.SnapshotKeep + TimeSpan.FromMilliseconds(200));      // what the machine said last is kept that long
         var done = (await Get("/updates")).Body;
         Assert.DoesNotContain("jk-round", Key(done));
         Assert.Contains("is-ok is-own", done);
