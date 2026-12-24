@@ -1,6 +1,7 @@
 # The texts of the door (sign-in, setup, sign-out). The wording is that of the 0.x door (ui/i18n), so the family keeps one voice.
 
 auth.title = Anmelden
+auth.already_in = Du warst schon angemeldet.
 auth.user = Benutzername
 auth.password = Passwort
 auth.code = Code aus der App
@@ -1146,6 +1147,9 @@ catalog.calbar.overview = Übersicht
 catalog.calbar.family = Familie zeigen
 catalog.calbar.search = Suchen
 catalog.kp2.week = Woche 49
+catalog.daymarks.label = Gewohnheiten der Woche
+catalog.daymarks.take = Fr 17:00 nehmen
+catalog.daymarks.resume = Fortsetzen
 catalog.year.label = Das Jahr 2026, Monat für Monat
 catalog.agenda.label = Terminübersicht ab 3. Dezember
 catalog.kp2.year = Wochen 2026, ein Quadrat je Woche

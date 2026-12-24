@@ -1,7 +1,7 @@
 # State
 
 ## 24 Dec: the first page as two columns (branch feat/job-keys)
-`Logic/NeedsRules.cs` makes needs, states and the state line; `Service/Hosts/ReadOverview` gathers the facts (memory of the sampler: `MachineMemory`, migration 009). `rechner.act`: `/machines/{id}/shutdown|restart`, restart of a service `/machines/{id}/service?s=` (`Service/Hosts/Orders.cs`). Made-up set for pictures: `--Fake:Set=fleet`, cases `?case=N-M` or `info`. Base: the tag v2.0.1-dev.101. Not checked: a real agent or JulOS, a real power or service order. 
+`Logic/NeedsRules.cs` makes needs, states and the state line; `Service/Hosts/ReadOverview` gathers the facts (memory of the sampler: `MachineMemory`, migration 009). `rechner.act`: `/machines/{id}/shutdown|restart`, restart of a service `/machines/{id}/service?s=` (`Service/Hosts/Orders.cs`). Made-up set for pictures: `--Fake:Set=fleet`, cases `?case=N-M` or `info`. Base: the tag v2.0.1-dev.106. Not checked: a real agent or JulOS, a real power or service order. 
 
 Slices 1 (read only, stand-in machines), 2 (history of the curves) and 3 (real data through JulOS) are built. Handing over:
 

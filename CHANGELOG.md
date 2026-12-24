@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Fixed: opened from the home screen of a phone the app showed the sign-in although the person was signed in (base 2.0.1-dev.106).
 - For development: `?case=kernel` shows the made-up machines with a waiting system kernel.
 - A container is not counted as a second machine: it says which machine it runs on, and it cannot be restarted or shut down from here.
 - A full disk is said in plain words (system disk, boot area or the disk by its name), and "Ansehen" opens a window that says how much is free, what happens when it is full and what helps.
