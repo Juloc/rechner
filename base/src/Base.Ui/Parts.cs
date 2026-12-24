@@ -475,6 +475,7 @@ public sealed class ActionBar(string? textKey, string? iconName, params ICompone
         switch (a)
         {
             case Button b: b.WriteSlot(ref h, b.IconOnly, "lg", slot, as_: b.Kind is ButtonKind.Quiet or ButtonKind.Outline or ButtonKind.Neutral ? ButtonKind.Tonal : null); break;
+            case JobKey j: j.WriteBar(ref h, null, j.Kind, "lg"); break;
             case LinkButton l: l.WriteSlot(ref h, l.IconOnly, "lg", slot, as_: l.Kind is ButtonKind.Quiet or ButtonKind.Outline or ButtonKind.Neutral ? ButtonKind.Tonal : null); break;
             default: a.Write(ref h); break;
         }

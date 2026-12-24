@@ -44,13 +44,13 @@ internal sealed class PageActions
     }
 
     /// <summary>A button or link that is not destructive and not marked <c>InMenu</c> (a rare action): the dock shows it as a key of its own.</summary>
-    private static bool IsInline(IComponent a) => a is PageKey or DaySelectButton { IconName: not null } or LinkButton { InMenu: false, Kind: not (ButtonKind.Danger or ButtonKind.QuietDanger) } or Button { InMenu: false, Kind: not (ButtonKind.Danger or ButtonKind.QuietDanger) };
+    private static bool IsInline(IComponent a) => a is PageKey or JobKey { Kind: not (ButtonKind.Danger or ButtonKind.QuietDanger) } or DaySelectButton { IconName: not null } or LinkButton { InMenu: false, Kind: not (ButtonKind.Danger or ButtonKind.QuietDanger) } or Button { InMenu: false, Kind: not (ButtonKind.Danger or ButtonKind.QuietDanger) };
 
-    private static bool IsKey(IComponent a) => IsInline(a) && a is LinkButton { IconName: not null } or Button { IconName: not null } or DaySelectButton;
+    private static bool IsKey(IComponent a) => IsInline(a) && a is LinkButton { IconName: not null } or Button { IconName: not null } or DaySelectButton or JobKey;
 
     /// <summary>The main action and the head's own key may leave the bar for the "⋮" (an icon is what a key is).</summary>
-    private bool MainMoves => _main is LinkButton { IconName: not null } or Button { IconName: not null };
-    private bool HeadMoves => _head is LinkButton { IconName: not null } or Button { IconName: not null };
+    private bool MainMoves => _main is LinkButton { IconName: not null } or Button { IconName: not null } or JobKey;
+    private bool HeadMoves => _head is LinkButton { IconName: not null } or Button { IconName: not null } or JobKey;
 
     /// <summary>The keys that may leave the bar, in the order they keep their place: the main action, the head's key, the page's filters (<paramref name="filters"/>), then the further actions.</summary>
     public int Movable(int filters) => (MainMoves ? 1 : 0) + (HeadMoves ? 1 : 0) + filters + _rest.Count(IsKey);
@@ -74,10 +74,14 @@ internal sealed class PageActions
         var moved = new List<IComponent>();
         if (MainMoves && _fit.ContainsKey(_main!)) moved.Add(_main!);
         if (HeadMoves && _fit.ContainsKey(_head!)) moved.Add(_head!);
-        WriteMenu(ref h, moved, label: false);
+        WriteMenu(ref h, moved, "moved", label: false);
     }
 
-    private static bool IsPrimary(IComponent a) => a is LinkButton { Kind: ButtonKind.Primary } or Button { Kind: ButtonKind.Primary };
+    private static bool IsPrimary(IComponent a) => a is LinkButton { Kind: ButtonKind.Primary } or Button { Kind: ButtonKind.Primary } or JobKey { Kind: ButtonKind.Primary };
+
+    // a job key in the bar (decision 1027): filled only as the main action, so there is at most one filled key; every place it is written is a copy of its own
+    private void Job(ref Html h, JobKey k, string place, string classes) =>
+        k.WriteBar(ref h, place, ReferenceEquals(k, _main) ? ButtonKind.Primary : k.Kind is ButtonKind.Danger or ButtonKind.QuietDanger ? k.Kind : ButtonKind.Tonal, classes);
 
     /// <summary>The further actions that may stand in the bar as keys.</summary>
     public int Extras => _rest.Count(IsKey);
@@ -89,10 +93,11 @@ internal sealed class PageActions
     /// <summary>The bar of the page when it holds only the selection (a computer in the menu frame keeps the floating selection bar, which the page's head cannot carry while it has scrolled away).</summary>
     public ActionBar? SelectionBar => _selection;
 
-    private static void Slot(ref Html h, IComponent a, string cls)
+    private void Slot(ref Html h, IComponent a, string cls, string place)
     {
         switch (a)
         {
+            case JobKey j: Job(ref h, j, place, cls); break;
             case LinkButton l: l.WriteSlot(ref h, false, l.IconName is null ? cls + " no-icon" : cls, true); break;
             case Button b: b.WriteSlot(ref h, false, b.IconName is null ? cls + " no-icon" : cls, true); break;
             case DaySelectButton { IconName: not null } d: d.WriteSlot(ref h, false, cls, true); break;
@@ -101,10 +106,11 @@ internal sealed class PageActions
         }
     }
 
-    private static void IconOnly(ref Html h, IComponent a, string cls)
+    private void IconOnly(ref Html h, IComponent a, string cls, string place)
     {
         switch (a)
         {
+            case JobKey j: Job(ref h, j, place, cls + " jk-icon"); break;
             case LinkButton l when l.IconName is not null: l.WriteSlot(ref h, true, cls); break;
             case Button b when b.IconName is not null: b.WriteSlot(ref h, true, cls); break;
             case DaySelectButton { IconName: not null } d: d.WriteSlot(ref h, true, cls); break;
@@ -123,18 +129,18 @@ internal sealed class PageActions
         {
             h.Use("c/ActionPill.js");
             h.Open(Tag.Span); h.Class("top-change"u8);
-            foreach (var a in _change) Slot(ref h, a, a is LinkButton { Kind: ButtonKind.Primary } or Button { Kind: ButtonKind.Primary } ? act + " top-main" : act);
+            foreach (var a in _change) Slot(ref h, a, a is LinkButton { Kind: ButtonKind.Primary } or Button { Kind: ButtonKind.Primary } ? act + " top-main" : act, cls);
             h.Open(Tag.BChanged); h.Set(Attr.DataSelectForm, _watched!); h.Close(Tag.BChanged);
             h.Close(Tag.Span);
         }
-        if (_main is not null) Slot(ref h, _main, _fit.TryGetValue(_main, out var mc) ? act + " top-main top-key " + mc : act + " top-main");
-        if (_head is not null) { if (dock) Slot(ref h, _head, act); else IconOnly(ref h, _head, _fit.TryGetValue(_head, out var hc) ? act + " top-key " + hc : act); }       // a phone: an icon in the bar; a computer: a key in the dock
+        if (_main is not null) Slot(ref h, _main, _fit.TryGetValue(_main, out var mc) ? act + " top-main top-key " + mc : act + " top-main", cls);
+        if (_head is not null) { if (dock) Slot(ref h, _head, act, cls); else IconOnly(ref h, _head, _fit.TryGetValue(_head, out var hc) ? act + " top-key " + hc : act, cls); }       // a phone: an icon in the bar; a computer: a key in the dock
         if (fit is not null)
             foreach (var a in _rest)
-                if (_fit.TryGetValue(a, out var kw)) IconOnly(ref h, a, "top-act round top-x top-key " + kw);
+                if (_fit.TryGetValue(a, out var kw)) IconOnly(ref h, a, "top-act round top-x top-key " + kw, cls);
         // the dock (owner, 20 Dec: "Why is Import in the dots? There is room."): the other actions stand as keys beside the main one; only the destructive ones, the ones marked InMenu (and what is no button) stay behind the "⋮" from the start,
         // and ActionPill.js moves the last keys into it when the room is short. Without script every key stays (the bar may wrap).
-        if (dock) foreach (var a in _rest) if (IsInline(a)) Slot(ref h, a, act);
+        if (dock) foreach (var a in _rest) if (IsInline(a)) Slot(ref h, a, act, cls);
         var menu = dock ? _rest.Where(a => !IsInline(a)).ToList() : _rest;
         if (_rest.Count > 0)
         {
@@ -144,7 +150,7 @@ internal sealed class PageActions
             Icon.Write(ref h, Ic.More);
             h.Close(Tag.Button);
             h.Open(Tag.Div); h.Class("menu"u8); h.Class("act-menu"u8); h.Set(Attr.Id, menuId); h.Set(Attr.Popover, "");
-            WriteMenu(ref h, menu);
+            WriteMenu(ref h, menu, cls + "-more");
             h.Close(Tag.Div);
         }
         h.Close(Tag.Div);
@@ -172,9 +178,9 @@ internal sealed class PageActions
     }
 
     /// <summary>The other actions, as the lines of a menu (the "⋮" of the phone's head holds them above the bell, the settings and the account).</summary>
-    public void WriteRest(ref Html h) => WriteMenu(ref h, _rest);
+    public void WriteRest(ref Html h) => WriteMenu(ref h, _rest, "lines");
 
-    private void WriteMenu(ref Html h, List<IComponent> items, bool label = true)
+    private void WriteMenu(ref Html h, List<IComponent> items, string place, bool label = true)
     {
         if (items.Count == 0) return;
         if (label && _textKey is not null) { h.Open(Tag.Div); h.Class("menu-label"u8); h.T(_textKey); h.Close(Tag.Div); }
@@ -184,6 +190,7 @@ internal sealed class PageActions
             var twin = _fit.TryGetValue(a, out var n) ? "fit-twin " + n : null;
             switch (a)
             {
+                case JobKey j: Job(ref h, j, place, twin ?? ""); break;
                 case LinkButton l: l.WriteSlot(ref h, false, twin, menu: true); break;
                 case Button b: b.WriteSlot(ref h, false, twin, menu: true); break;
                 case PostButton p: p.WriteAsMenuItem(ref h); break;
@@ -208,7 +215,7 @@ internal sealed class PageActions
         h.Open(Tag.Span); h.T("bar.selected"); h.Close(Tag.Span);
         h.Close(Tag.Span);
         var direct = actions.Count <= 3 ? actions.Count : 2;
-        for (var i = 0; i < direct; i++) IconOnly(ref h, actions[i], "top-act bare");
+        for (var i = 0; i < direct; i++) IconOnly(ref h, actions[i], "top-act bare", "sel");
         if (actions.Count > direct)
         {
             h.Open(Tag.Button); h.Class("btn"u8); h.Class("ghost"u8); h.Class("icon-only"u8); h.Class("page-more-btn"u8); h.Set(Attr.Type, "button");

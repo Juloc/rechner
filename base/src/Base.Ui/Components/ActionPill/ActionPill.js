@@ -56,7 +56,8 @@ const fitKeys = ({ box, short: mark, bar, more, menu, movable }) => {
     mark.classList.add('short');
     let k;
     while (menu && over() && (k = movable().pop())) {
-      k.dataset.was = k.className; k.className = k.classList.contains('dgo') ? 'menu-item danger' : 'menu-item'; k.setAttribute('data-moved', '');     // in the menu a key is a line of the menu, with the classes it had kept for the way back
+      // a job's key keeps its classes: the menu styles it where it stands (JobKey.css), and its answers rewrite them
+      k.dataset.was = k.className; if (!k.matches('b-jobkey')) k.className = k.classList.contains('dgo') ? 'menu-item danger' : 'menu-item'; k.setAttribute('data-moved', '');     // in the menu a key is a line of the menu, with the classes it had kept for the way back
       const first = menu.querySelector('.menu-label')?.nextSibling ?? menu.firstChild;
       menu.insertBefore(k, first); sync();
     }
@@ -69,7 +70,7 @@ const fitKeys = ({ box, short: mark, bar, more, menu, movable }) => {
 const fitDock = (dock) => {
   const bar = dock.querySelector('.dock-acts');
   if (!bar || dock.classList.contains('selecting')) return;      // while rows are chosen the pill of the selection stands here (fitPill)
-  fitKeys({ box: dock, short: dock, bar, more: bar.querySelector('.page-more-btn'), menu: bar.querySelector('.menu.act-menu'), movable: () => [...bar.children].filter((c) => c.matches('.btn.top-act:not(.top-main)')) });
+  fitKeys({ box: dock, short: dock, bar, more: bar.querySelector('.page-more-btn'), menu: bar.querySelector('.menu.act-menu'), movable: () => [...bar.children].filter((c) => c.matches('.btn.top-act:not(.top-main), b-jobkey.jk-bar:not(.top-main)')) });
 };
 // The pill of chosen rows on a computer (decision 977): the count, the keys, the "⋮", the red keys and the cross; the red ones, the count and the cross never move.
 const fitPill = (pill) => {
