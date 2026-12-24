@@ -311,7 +311,8 @@ internal static class MachineTable
                 if (update && x.NeedsReboot && !x.Os.StartsWith("Proxmox", StringComparison.OrdinalIgnoreCase)) RowAction.Link(ref h, "/updates/system:", x.Id, "/restart", "mb.restart", "refresh", dialog: true);
                 else if (act) RowAction.Link(ref h, "/machines/", x.Id, "/restart", "mb.restart", "refresh", dialog: true);
                 else RowAction.Gap(ref h);
-                if (act) RowAction.Link(ref h, "/machines/", x.Id, "/shutdown", "mb.shutdown", "power", dialog: true);
+                if (act && x.Shutdown != ShutdownLock.None) RowAction.Link(ref h, "/machines/", x.Id, "/shutdown", ShutdownRules.MenuKey(x.Shutdown), Ic.Lock, dialog: true);
+                else if (act) RowAction.Link(ref h, "/machines/", x.Id, "/shutdown", "mb.shutdown", "power", dialog: true);
                 else RowAction.Gap(ref h);
                 Manage(ref h, site, x);
             },

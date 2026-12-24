@@ -13,6 +13,9 @@ public sealed record AgentSys(
     string Hostname, string Os, string Kernel, int Cpus, double? CpuPercent, IReadOnlyList<double> CpuCores, IReadOnlyList<double> Load, long UptimeSeconds,
     long MemTotal, long MemAvailable, IReadOnlyList<AgentDisk> Disks, long NetRxBytes, long NetTxBytes, string? BusiestIface, IReadOnlyList<(string Label, int C)> Temps, bool RebootRequired, string? NewKernel)
 {
+    /// <summary>Whether it is a Proxmox host; null when the agent does not say (an older one).</summary>
+    public bool? Proxmox { get; init; }
+
     public double MemUsedPercent => MemTotal > 0 ? 100.0 * (MemTotal - MemAvailable) / MemTotal : 0;
     public AgentDisk? Root => Disks.FirstOrDefault(d => d.Mount == "/") ?? Disks.FirstOrDefault();
 
@@ -91,7 +94,8 @@ public static class AgentMap
         var temps = Items(b, "temps").Select(t => (Str(t, "label"), (int)Num(t, "c"))).Where(t => t.Item2 > 0).ToList();
         return new(Str(b, "hostname"), Str(b, "os"), Str(b, "kernel"), (int)Num(b, "cpuCount"), Prop(b, "cpuPercent", out var cp) && cp.ValueKind == JsonValueKind.Number ? Num(b, "cpuPercent") : null,
             Numbers(b, "cpuCores"), Numbers(b, "load"), Long(b, "uptimeSeconds"), Long(mem, "totalBytes"), Long(mem, "availableBytes"), disks, rx, tx, iface, temps, Bool(b, "rebootRequired"),
-            Prop(b, "newKernel", out var nk) && nk.ValueKind == JsonValueKind.String ? nk.GetString() : null);
+            Prop(b, "newKernel", out var nk) && nk.ValueKind == JsonValueKind.String ? nk.GetString() : null)
+        { Proxmox = Prop(b, "proxmox", out var px) ? px.ValueKind is not (JsonValueKind.Null or JsonValueKind.False) : null };
     }
 
     /// <summary><c>GET /v1/host/jobs</c>: the agent's last jobs; an entry without a job number is left out.</summary>

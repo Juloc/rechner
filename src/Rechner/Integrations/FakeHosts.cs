@@ -99,7 +99,7 @@ public sealed partial class FakeHosts(TimeProvider time, FakeSet? set = null) : 
     private HostSummary With(HostSummary host, params DiskUse[] disks)
     {
         var now = SampleAt(host.Id, Minute)!;
-        return host with { Disks = disks, NetIn = now.NetIn, NetOut = now.NetOut };
+        return host with { Disks = disks, NetIn = now.NetIn, NetOut = now.NetOut, Shutdown = ShutdownRules.Known(host.Os, false, host.Docker) };
     }
 
     // the machines of the agreed design of the updates pages: the home server with docker, an office PC with two Windows updates and a laptop with nothing (the ids are the made-up machines' own, so their install and refresh work as elsewhere)

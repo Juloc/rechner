@@ -57,6 +57,8 @@ public sealed record HostSummary(
     public IReadOnlyList<DiskUse> Disks { get; init; } = [];
     public double NetIn { get; init; }
     public double NetOut { get; init; }
+    /// <summary>Whether it can be shut down from here, as far as the machine says it itself (<see cref="ShutdownRules"/>); not told: locked.</summary>
+    public ShutdownLock Shutdown { get; init; } = ShutdownLock.Unclear;
     /// <summary>A new kernel waits for the restart.</summary>
     public bool NewKernel { get; init; }
     public double MemPercent => MemTotalGb > 0 ? 100 * MemUsedGb / MemTotalGb : 0;

@@ -111,7 +111,7 @@ public sealed partial class FakeHosts
             var host = new HostSummary(id, label, HostState.On, os, "6.12.5", id == Pve ? 16 : 4, mem, Math.Round(mem * last1.Mem / 100, 1),
                 disks[0].TotalGb, disks[0].FreeGb, days, last1.Cpu, open, security, id == Heim && soon >= 1 && !restarted,
                 [.. recent.TakeLast(40).Select(x => x.Cpu)], [.. recent.TakeLast(40).Select(x => x.Mem)], Docker: id == Heim)
-            { Disks = disks, NetIn = net.NetIn, NetOut = net.NetOut, NewKernel = id == Heim && soon >= 1 && !restarted };
+            { Shutdown = ShutdownRules.Known(os, false, id == Heim), Disks = disks, NetIn = net.NetIn, NetOut = net.NetOut, NewKernel = id == Heim && soon >= 1 && !restarted };
             IReadOnlyList<FailedService> failed = id == Heim && now >= 5
                 ? [.. new[] { "rsyslog", "smartd" }.Take(now >= 6 ? 2 : 1).Where(u => !_restartedUnits.ContainsKey((id, u))).Select(u => new FailedService(u, "svc.desc." + u, null))]
                 : [];

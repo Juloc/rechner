@@ -47,6 +47,7 @@ public sealed partial class ActTests : IAsyncLifetime
         var request = _kit.Get(url, who);
         request.Method = HttpMethod.Post;
         request.Headers.Add("Origin", "http://localhost");
+        request.Headers.Add("Accept-Language", "en");
         request.Content = new FormUrlEncodedContent([new(token.Groups[1].Value, token.Groups[2].Value), .. fields.Select(f => new KeyValuePair<string, string>(f.Item1, f.Item2))]);
         return await _kit.Client.SendAsync(request);
     }
@@ -56,9 +57,9 @@ public sealed partial class ActTests : IAsyncLifetime
     {
         var (_, html) = await Get("/", _viewer);
         Assert.DoesNotContain("/machines/", html);
-        Assert.Contains("/machines/heim/shutdown", (await Get("/", _admin)).Body);
-        Assert.Equal(HttpStatusCode.Forbidden, (await Get("/machines/heim/shutdown", _viewer)).Status);
-        Assert.Equal(HttpStatusCode.Forbidden, (await Post("/machines/heim/shutdown", _viewer, ("confirm", "1"))).StatusCode);
+        Assert.Contains("/machines/werk/shutdown", (await Get("/", _admin)).Body);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Get("/machines/werk/shutdown", _viewer)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post("/machines/werk/shutdown", _viewer, ("confirm", "1"))).StatusCode);
         // the key of a service on the first page is a way to the services for them; its question and its post are refused
         Assert.Equal(HttpStatusCode.Forbidden, (await Get("/machines/heim/service?s=rsyslog", _viewer)).Status);
         Assert.Equal(HttpStatusCode.Forbidden, (await Post("/machines/heim/service?s=rsyslog", _viewer, ("confirm", "1"))).StatusCode);
@@ -68,15 +69,14 @@ public sealed partial class ActTests : IAsyncLifetime
     [Fact]
     public async Task A_machine_is_shut_down_only_by_the_post_of_the_question_and_it_stands_in_the_history()
     {
-        var (status, question) = await Get("/machines/heim/shutdown", _admin);
+        var (status, question) = await Get("/machines/werk/shutdown", _admin);
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Contains("switched on at the device", question);
-        Assert.Contains("JulOS", question);                                   // it runs Docker: the stronger question
-        Assert.DoesNotContain("JulOS", (await Get("/machines/pve/shutdown", _admin)).Body.Split("<main")[^1]);
-        Assert.Equal(HttpStatusCode.SeeOther, (await Post("/machines/heim/shutdown", _admin)).StatusCode);       // no "confirm": back to the question
+        Assert.DoesNotContain("JulOS", question.Split("<main")[^1]);
+        Assert.Equal(HttpStatusCode.SeeOther, (await Post("/machines/werk/shutdown", _admin)).StatusCode);       // no "confirm": back to the question
         Assert.Empty(Fake.Orders);
-        Assert.Equal(HttpStatusCode.SeeOther, (await Post("/machines/heim/shutdown", _admin, ("confirm", "1"))).StatusCode);
-        Assert.Equal(["poweroff heim"], Fake.Orders);
+        Assert.Equal(HttpStatusCode.SeeOther, (await Post("/machines/werk/shutdown", _admin, ("confirm", "1"))).StatusCode);
+        Assert.Equal(["poweroff werk"], Fake.Orders);
         Assert.Equal(["machine.shutdown"], await _kit.ColumnAsync("select event from account_audit where event like 'machine.%'"));
     }
 
@@ -100,11 +100,10 @@ public sealed partial class ActTests : IAsyncLifetime
     public async Task The_question_for_a_machine_that_others_run_on_says_they_go_off_too()
     {
         string Question(string html) => html.Split("<main")[^1];
-        var pve = Question((await Get("/machines/pve/shutdown", _admin)).Body);
-        Assert.Contains("All machines that run on this one go off too.", pve);
+        var pve = Question((await Get("/machines/pve/restart", _admin)).Body);
+        Assert.Contains("go off with it", pve);
         Assert.DoesNotContain("JulOS", pve);
-        Assert.Contains("go off with it", Question((await Get("/machines/pve/restart", _admin)).Body));
-        Assert.DoesNotContain("All machines", Question((await Get("/machines/heim/shutdown", _admin)).Body));
+        Assert.DoesNotContain("All machines", Question((await Get("/machines/werk/restart", _admin)).Body));
     }
 
     [Fact]
@@ -113,6 +112,25 @@ public sealed partial class ActTests : IAsyncLifetime
         foreach (var id in new[] { "heim", "werk", "pve" })
             foreach (var tile in new[] { "cpu", "mem", "temp", "disk0", "disk1" })
                 Assert.True((await Get("/performance?host=" + id + "&tile=" + tile, _admin)).Status == HttpStatusCode.OK, id + " " + tile);
+    }
+
+    [Theory]
+    [InlineData("pve", "No shutdown: other machines run here", "Other machines run here.")]
+    [InlineData("heim", "No shutdown: Docker and maybe JulOS run here", "Docker and maybe JulOS run here.")]
+    public async Task A_machine_that_others_or_JulOS_may_run_on_is_never_shut_down_and_says_why(string id, string menu, string why)
+    {
+        Assert.Contains(menu, (await Get("/", _admin)).Body);
+        Assert.Contains(menu, (await Get("/performance?host=" + id, _admin)).Body);
+        var page = (await Get("/machines/" + id + "/shutdown", _admin)).Body.Split("<main")[^1];
+        Assert.Contains(why, page);
+        Assert.DoesNotContain("name=\"confirm\"", page);
+        // the service refuses it, not only the page
+        var answer = await Post("/machines/" + id + "/shutdown", _admin, ("confirm", "1"));
+        Assert.NotEqual(HttpStatusCode.SeeOther, answer.StatusCode);
+        Assert.Contains(why, await answer.Content.ReadAsStringAsync());
+        Assert.Empty(Fake.Orders);
+        // the restart stays as it was
+        Assert.Contains("name=\"confirm\"", (await Get("/machines/" + id + "/restart", _admin)).Body);
     }
 
     [Fact]

@@ -23,11 +23,16 @@ internal static class PowerQuestion
     /// <summary>The same word again for the post's address; nothing for an unknown one.</summary>
     public static string Keep(string? from, char sign = '?') => from is "overview" or "performance" or "processes" or "services" ? sign + "from=" + from : "";
 
+    /// <summary>In place of the question: why this machine is not shut down from here.</summary>
+    public static DialogCard No(OrderQuestion q, string back) =>
+        new("power.no_off_title", back, [new El(Tag.P, new T("err.sys." + ShutdownRules.Code(q.Lock)))], [], [new LinkButton(back, "common.close", ButtonKind.Primary) { IconName = Ic.Check }]) { TitleValues = [("name", q.Name)] };
+
     public static ConfirmDialog Of(OrderQuestion q, bool shutdown, string address, string back, Error? problem)
     {
         var words = new List<IComponent> { new El(Tag.P, new T(shutdown ? "power.off_q" : "power.restart_q")) };
-        if (q.Guests) words.Add(new El(Tag.P, new El(Tag.B, new T(shutdown ? "power.off_guests" : "power.restart_guests"))));
-        if (q.Docker) words.Add(new El(Tag.P, new El(Tag.B, new T(shutdown ? "power.off_julos" : "power.restart_julos"))));
+        // a machine with guests or Docker has no shutdown (No): these two are of the restart
+        if (q.Guests && !shutdown) words.Add(new El(Tag.P, new El(Tag.B, new T("power.restart_guests"))));
+        if (q.Docker && !shutdown) words.Add(new El(Tag.P, new El(Tag.B, new T("power.restart_julos"))));
         return new ConfirmDialog(shutdown ? "power.off_title" : "power.restart_title", [.. words], shutdown ? "power.off_go" : "power.restart_go", address, back, danger: shutdown || q.Docker || q.Guests, icon: "power", problem: problem)
         {
             TitleValues = [("name", q.Name)],
@@ -46,11 +51,11 @@ public sealed class ShutdownPage(ReadOrderQuestion read, ShutDownMachine order, 
     public override async ValueTask Load(PageContext c)
     {
         _id = c.Route("id") ?? "";
-        var result = await c.Run(read, new MachineRef(_id));
+        var result = await c.Run(read, new QuestionOf(_id, Shutdown: true));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _q = result.Value;
         // on a phone the bar shows it: the name of the machine is in it
-        _title = new Words(texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage)).With("power.off_title", ("name", _q.Name));
+        _title = new Words(texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage)).With(_q.Lock == ShutdownLock.None ? "power.off_title" : "power.no_off_title", ("name", _q.Name));
         _from = c.Query("from");
         if (!_q.Online && Form.Problem is null) c.Redirect(PowerQuestion.Back(_from, _id));
     }
@@ -66,6 +71,7 @@ public sealed class ShutdownPage(ReadOrderQuestion read, ShutDownMachine order, 
     public override void Define(PageBody page)
     {
         page.TitleOf(_title);
+        if (_q.Lock != ShutdownLock.None) { page.AddDialog(PowerQuestion.No(_q, PowerQuestion.Back(_from, _id))); return; }
         page.AddDialog(PowerQuestion.Of(_q, shutdown: true, "/machines/" + Uri.EscapeDataString(_id) + "/shutdown" + PowerQuestion.Keep(_from), PowerQuestion.Back(_from, _id), Form.Problem));
     }
 }
@@ -80,7 +86,7 @@ public sealed class MachineRestartPage(ReadOrderQuestion read, RestartMachine or
     public override async ValueTask Load(PageContext c)
     {
         _id = c.Route("id") ?? "";
-        var result = await c.Run(read, new MachineRef(_id));
+        var result = await c.Run(read, new QuestionOf(_id));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _q = result.Value;
         // on a phone the bar shows it: the name of the machine is in it
@@ -119,7 +125,7 @@ public sealed class ServiceRestartPage(ReadOrderQuestion read, RestartService or
         _id = c.Route("id") ?? "";
         _unit = c.Query("s") ?? "";
         if (_unit.Length is 0 or > 100) { c.Fail(Error.NotFound()); return; }
-        var result = await c.Run(read, new MachineRef(_id));
+        var result = await c.Run(read, new QuestionOf(_id));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _q = result.Value;
         _title = new Words(texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage)).With("power.service_title", ("name", _unit));

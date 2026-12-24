@@ -65,9 +65,40 @@ public sealed class JulosPagesTests : IAsyncLifetime
     {
         _julos.HostsJson = FakeJulos.DefaultHosts.Replace("[\"host\",\"sysinfo\",\"updates\",\"services\"]", "[\"host\",\"sysinfo\",\"updates\",\"services\",\"docker\"]");
         _julos.SetAgent(FakeJulos.Heim, "/v1/host/updates", 200, FakeJulos.UpdatesJson.Replace("\"manager\":\"apt\"", "\"manager\":\"apt\",\"proxmox\":true"));
-        var html = await Page("/machines/" + FakeJulos.Heim + "/shutdown");
-        Assert.Contains("All machines that run on this one go off too.", html);
-        Assert.Contains("If JulOS runs on this machine, JulOS is gone too", html);
+        var html = await Page("/machines/" + FakeJulos.Heim + "/restart");
+        Assert.True(html.Contains("go off with it"), html.Split("<main")[^1]);
+        Assert.Contains("If JulOS runs on this machine, JulOS is away", html);
+    }
+
+    // what the machine says about itself, and what runs on it: only a machine that says "no" to both, with a whole process list without containers or guests, is shut down
+    [Theory]
+    [InlineData(null, false, "bash", false, "It is not known what runs here.")]                // an agent that does not say whether it is Proxmox
+    [InlineData("null", false, "bash", true, "It is not known what runs here.")]               // a list that was cut
+    [InlineData("null", false, "containerd-shim", false, "Docker and maybe JulOS run here.")]  // containers without the system's Docker
+    [InlineData("null", false, "kvm", false, "Other machines run here.")]
+    [InlineData("null", true, "bash", false, "Docker and maybe JulOS run here.")]
+    [InlineData("{\"product\":\"ve\",\"version\":\"8.4\"}", false, "bash", false, "Other machines run here.")]
+    [InlineData("null", false, "bash", false, null)]
+    [InlineData("null", false, "kvm-irqfd-clean", false, null)]                                // a thread of the kernel, no guest
+    public async Task A_shutdown_goes_only_to_a_machine_that_is_known_to_carry_nothing(string? proxmox, bool docker, string program, bool cut, string? why)
+    {
+        if (docker) _julos.HostsJson = FakeJulos.DefaultHosts.Replace("[\"host\",\"sysinfo\",\"updates\",\"services\"]", "[\"host\",\"sysinfo\",\"updates\",\"services\",\"docker\"]");
+        if (proxmox is not null) _julos.SetAgent(FakeJulos.Heim, "/v1/host/sysinfo", 200, FakeJulos.SysinfoJson.Replace("\"rebootRequired\"", "\"proxmox\":" + proxmox + ",\"rebootRequired\""));
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/processes", 200, $$"""{"processes":[{"pid":7,"ppid":0,"name":"{{program}}","user":"root","state":"S","cpu":0.0,"rss":1,"threads":1,"start":1700000000,"nice":0,"cmd":""}],"count":1,"truncated":{{(cut ? "true" : "false")}}}""");
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/poweroff", 200, """{"accepted":true}""");
+        var html = (await Page("/machines/" + FakeJulos.Heim + "/shutdown")).Split("<main")[^1];
+        if (why is null) Assert.True(html.Contains("name=\"confirm\""), html);
+        else { Assert.Contains(why, html); Assert.DoesNotContain("name=\"confirm\"", html); }
+        // the order goes past the page: the service itself decides
+        var form = Regex.Match(await Page("/"), "<input type=\"hidden\" name=\"([^\"]*)\" value=\"([^\"]*)\"");
+        var request = _kit.Get("/machines/" + FakeJulos.Heim + "/shutdown", _token);
+        request.Method = HttpMethod.Post;
+        request.Headers.Add("Origin", "http://localhost");
+        request.Headers.Add("Accept-Language", "en");
+        request.Content = new FormUrlEncodedContent([new(form.Groups[1].Value, form.Groups[2].Value), new("confirm", "1")]);
+        var answer = await _kit.Client.SendAsync(request);
+        Assert.Equal(why is null ? 1 : 0, _julos.Orders.Count(o => o.Path == "/v1/host/poweroff"));
+        if (why is not null) Assert.Contains(why, await answer.Content.ReadAsStringAsync());
     }
 
     [Fact]

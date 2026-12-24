@@ -10,11 +10,14 @@ namespace Rechner.Hosts;
 /// <summary>A machine to act on.</summary>
 public sealed record MachineRef(string HostId);
 
+/// <summary>Which question: about the shutdown, or about a restart (of the machine or a service).</summary>
+public sealed record QuestionOf(string HostId, bool Shutdown = false);
+
 /// <summary>A service of a machine to restart.</summary>
 public sealed record UnitRef(string HostId, string Unit);
 
-/// <summary>What the question before an order shows. <paramref name="Docker"/>: the machine runs Docker, so JulOS may run on it. <paramref name="Guests"/>: other machines run on it.</summary>
-public sealed record OrderQuestion(string Name, bool Online, bool Docker, bool Guests = false);
+/// <summary>What the question before an order shows. <paramref name="Lock"/>: why there is no shutdown, then nothing is asked. <paramref name="Docker"/>: the machine runs Docker, so JulOS may run on it. <paramref name="Guests"/>: other machines run on it.</summary>
+public sealed record OrderQuestion(string Name, bool Online, bool Docker, bool Guests = false, ShutdownLock Lock = ShutdownLock.None);
 
 /// <summary>
 /// What the orders share: the machine is one of the person's own, it answers, no other run of this app is at work on it, and the order stands in the person's history (every order, also a refused one of the agent).
@@ -46,29 +49,31 @@ public static class Orders
 
 /// <summary>What the question before shutting down or restarting shows.</summary>
 [NoTool("the question before an order; no tool in V1")]
-public sealed class ReadOrderQuestion(IHostSource hosts, IHubPerson people) : Service<MachineRef, OrderQuestion>
+public sealed class ReadOrderQuestion(IHostSource hosts, IHubPerson people) : Service<QuestionOf, OrderQuestion>
 {
     public override ServiceInfo Info => new(Op.Read, RechnerPermissions.Act);
 
-    protected override async ValueTask<Result<OrderQuestion>> Run(Call<MachineRef> c)
+    protected override async ValueTask<Result<OrderQuestion>> Run(Call<QuestionOf> c)
     {
         var person = await people.Sub(c.Caller.UserId, c.Sql, c.Ct);
         var read = await hosts.Hosts(person);
         if (read.Rows.FirstOrDefault(h => h.Id == c.In.HostId) is not { } m) return Error.NotFound();
         // the system's name too: a machine whose packages could not be read says nothing about its guests
         var guests = m.Os.StartsWith("Proxmox", StringComparison.OrdinalIgnoreCase) || (await hosts.Updates(person)).Any(u => u.HostId == m.Id && u.Guests);
-        return new OrderQuestion(m.Name, m.Online, m.Docker, guests);
+        var why = c.In.Shutdown && m.Online ? await PowerOrders.Lock(hosts, person, m) : ShutdownLock.None;
+        return new OrderQuestion(m.Name, m.Online, m.Docker, guests, why);
     }
 }
 
-/// <summary>Shuts a machine down. It can only be switched on at the machine again (or woken by the network), so the page asks first.</summary>
+/// <summary>Shuts a machine down. It can only be switched on at the machine again (or woken by the network), so the page asks first. A machine that others or JulOS may run on is refused here, whoever asks (<see cref="ShutdownRules"/>).</summary>
 [NoTool("shuts a machine down; no tool until the person's confirmation is built for it")]
 public sealed class ShutDownMachine(IHostSource hosts, IHubPerson people, NpgsqlDataSource db, AuditStore audit, MachineLocks locks) : Service<MachineRef, None>
 {
     public override ServiceInfo Info => new(Op.Execute, RechnerPermissions.Act);
 
     protected override ValueTask<Result<None>> Run(Call<MachineRef> c) =>
-        PowerOrders.Send(c.Caller, c.In.HostId, Orders.ShutdownEvent, hosts, people, db, audit, locks, (person, job) => hosts.PowerOff(person, c.In.HostId, job, CancellationToken.None), c.Ct);
+        PowerOrders.Send(c.Caller, c.In.HostId, Orders.ShutdownEvent, hosts, people, db, audit, locks, (person, job) => hosts.PowerOff(person, c.In.HostId, job, CancellationToken.None), c.Ct,
+            async (person, machine) => await PowerOrders.Lock(hosts, person, machine) is var why and not ShutdownLock.None ? Orders.Refused(ShutdownRules.Code(why)) : null);
 }
 
 /// <summary>Restarts a machine as it is, for one that needs no restart of its own (that one has its own question and row).</summary>
@@ -83,11 +88,16 @@ public sealed class RestartMachine(IHostSource hosts, IHubPerson people, NpgsqlD
 
 internal static class PowerOrders
 {
+    // the process list is asked only when the machine's own word leaves it open
+    public static async ValueTask<ShutdownLock> Lock(IHostSource hosts, string? person, HostSummary machine) =>
+        machine.Shutdown != ShutdownLock.None ? machine.Shutdown : ShutdownRules.Before(machine, await hosts.Processes(person, machine.Id));
+
     public static async ValueTask<Result<None>> Send(Caller caller, string hostId, string what, IHostSource hosts, IHubPerson people, NpgsqlDataSource db, AuditStore audit, MachineLocks locks,
-        Func<string?, string, ValueTask<RestartOrder>> order, CancellationToken ct)
+        Func<string?, string, ValueTask<RestartOrder>> order, CancellationToken ct, Func<string?, HostSummary, ValueTask<Error?>>? refuse = null)
     {
         var (error, machine, person) = await Orders.Own(hosts, people, caller, hostId, ct);
         if (error is not null) return error;
+        if (refuse is not null && await refuse(person, machine!) is { } no) return no;
         using var mine = await locks.TryEnter(hostId, TimeSpan.FromSeconds(3), ct);
         if (mine is null) return Orders.Refused("busy");
         // an install or a restart of this app must not be cut off in the middle

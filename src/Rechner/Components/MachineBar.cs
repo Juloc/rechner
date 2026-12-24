@@ -54,7 +54,8 @@ public sealed class MachineBar(Machines machines, string path, bool act) : IComp
                 // a restart the machine waits for has its own question
                 var waits = on.NeedsReboot && !on.Os.StartsWith("Proxmox", StringComparison.OrdinalIgnoreCase);
                 IconLink(ref h, waits ? "/updates/system:" + id + "/restart" + from : "/machines/" + id + "/restart" + from, "refresh", "mb.restart");
-                IconLink(ref h, "/machines/" + id + "/shutdown" + from, "power", "mb.shutdown");
+                var free = on.Shutdown == ShutdownLock.None;
+                IconLink(ref h, "/machines/" + id + "/shutdown" + from, free ? "power" : Ic.Lock, free ? "mb.shutdown" : ShutdownRules.MenuKey(on.Shutdown));
             }
             h.Close(Tag.Span);
         }
