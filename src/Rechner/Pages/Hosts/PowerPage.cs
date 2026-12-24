@@ -39,6 +39,7 @@ internal static class PowerQuestion
         var words = new List<IComponent> { new El(Tag.P, new T(shutdown ? "power.off_q" : "power.restart_q")) };
         // a machine with guests or Docker has no shutdown (No): these two are of the restart
         if (q.Guests && !shutdown) words.Add(new El(Tag.P, new El(Tag.B, new T("power.restart_guests"))));
+        if (q.KernelStays && !shutdown) words.Add(new El(Tag.P, new T("power.kernel_stays")));
         if (q.Docker && !shutdown) words.Add(new El(Tag.P, new El(Tag.B, new T("power.restart_julos"))));
         return new ConfirmDialog(shutdown ? "power.off_title" : "power.restart_title", [.. words], shutdown ? "power.off_go" : "power.restart_go", address, back, danger: shutdown || q.Docker || q.Guests, icon: "power", problem: problem)
         {

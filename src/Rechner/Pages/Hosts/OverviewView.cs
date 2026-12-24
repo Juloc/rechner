@@ -143,7 +143,7 @@ internal sealed class NeedsPart(OverviewData data, string self, OverviewQueryStr
             case NeedKind.Cpu: return Look("/processes?host=" + id);
             case NeedKind.Heat: return Look("/performance?host=" + id + "&tile=temp");
             case NeedKind.Memory: return Look("/performance?host=" + id + "&tile=mem");
-            case NeedKind.Disk: return Look(DiskPage.Address(n.HostId, n.Subject));
+            case NeedKind.Disk: return new LinkButton(DiskPage.Address(n.HostId, n.Subject), "need.look", kind) { IconName = Ic.Eye, Dialog = true };
             default: return Look("/performance?host=" + id);
         }
     }

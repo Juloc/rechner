@@ -130,7 +130,7 @@ public sealed class RestartPagesTests : IAsyncLifetime
         NewAgent(Reading("idle"));
         var (_, list) = await Get("/updates");
         Assert.Contains("Restart needed", list);
-        Assert.Contains("the new system kernel works only after it", list);
+        Assert.Contains("new system kernel", list);
         Assert.Contains("href=\"" + Question + "\"", list);
         Assert.Contains("id=\"go-restart:", list);
         var (_, question) = await Get(Question);
@@ -340,8 +340,7 @@ public sealed class RestartPagesTests : IAsyncLifetime
         Assert.Contains("goes in with the restart", first);
         Assert.DoesNotContain("security update", first);
         var (_, list) = await Get("/updates");
-        Assert.Contains("New system kernel", list);
-        Assert.Contains("goes in with the restart", list);
+        Assert.Contains("new system kernel", list);
         Assert.DoesNotContain("id=\"go-system:" + FakeJulos.Heim + "\"", list);       // the row of the two packages stays hidden
         var (_, question) = await Get(MachineRestart);
         Assert.Contains("Installs the new system kernel first (2 packages).", question);
@@ -370,7 +369,7 @@ public sealed class RestartPagesTests : IAsyncLifetime
         await Task.Delay(JulosHosts.SnapshotKeep + TimeSpan.FromMilliseconds(200));
         Assert.DoesNotContain("New system kernel", (await Get("/")).Body);
         var (_, list) = await Get("/updates");
-        Assert.DoesNotContain("New system kernel", list);
+        Assert.DoesNotContain("new system kernel", list);
         Assert.DoesNotContain("security update", list);
     }
 
@@ -398,16 +397,16 @@ public sealed class RestartPagesTests : IAsyncLifetime
         NewAgent(Reading("idle"));
         var (_, first) = await Get("/?all=1");
         // the other made-up agent tells the same start, kernel, processors and memory: it is the carrier
-        Assert.Contains("runs on Old one", first);
+        Assert.Contains(">on Old one<", first);
         Assert.DoesNotContain("href=\"" + MachineRestart + "\"", first);
         foreach (var url in new[] { MachineRestart, "/machines/" + FakeJulos.Heim + "/shutdown" })
         {
             var (_, page) = await Get(url);
-            Assert.Contains("This is a container.", page);
+            Assert.Contains("A container has no restart and no shutdown here.", page);
             Assert.DoesNotContain("name=\"confirm\"", page);
             var answer = await Post(url, ("confirm", "1"));
             Assert.NotEqual(HttpStatusCode.SeeOther, answer.StatusCode);
-            Assert.Contains("This is a container.", await answer.Content.ReadAsStringAsync());
+            Assert.Contains("A container has no restart and no shutdown here.", await answer.Content.ReadAsStringAsync());
         }
         await Post(Question, ("confirm", "1"));
         Assert.Empty(_julos.Orders);

@@ -24,10 +24,10 @@ public sealed class KernelCaseTests
         var first = await Get("/?case=kernel&all=1");
         Assert.Contains("New system kernel", first);
         Assert.Contains("Disk “sandisk-dev” is almost full", WebUtility.HtmlDecode(first));
-        Assert.Contains("runs on Homeserver", first);
+        Assert.Contains(">on Homeserver<", first);
         Assert.Contains("href=\"/machines/pve/restart\"", first);
         var list = await Get("/updates");
-        Assert.Contains("New system kernel", list);
+        Assert.Contains("new system kernel", list);
         Assert.Contains("/machines/pve/restart?from=updates", list);
         var question = await Get("/machines/heim/restart");
         Assert.Contains("Installs the new system kernel first (2 packages).", question);
@@ -40,6 +40,6 @@ public sealed class KernelCaseTests
         Assert.Equal(HttpStatusCode.SeeOther, (await kit.Client.SendAsync(post)).StatusCode);
         await Task.Delay(TimeSpan.FromSeconds(FakeHosts.RestartSeconds + 1), TestContext.Current.CancellationToken);
         Assert.DoesNotContain("New system kernel", await Get("/"));
-        Assert.DoesNotContain("New system kernel", await Get("/updates"));
+        Assert.DoesNotContain("/updates/system:heim/restart", await Get("/updates"));      // the Proxmox host still has its own
     }
 }

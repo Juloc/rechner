@@ -16,8 +16,8 @@ public sealed record QuestionOf(string HostId, bool Shutdown = false);
 /// <summary>A service of a machine to restart.</summary>
 public sealed record UnitRef(string HostId, string Unit);
 
-/// <summary>What the question before an order shows. <paramref name="Lock"/>: why there is no shutdown, then nothing is asked. <paramref name="Docker"/>: the machine runs Docker, so JulOS may run on it. <paramref name="Guests"/>: other machines run on it.</summary>
-public sealed record OrderQuestion(string Name, bool Online, bool Docker, bool Guests = false, ShutdownLock Lock = ShutdownLock.None, string? Carrier = null);
+/// <summary>What the question before an order shows. <paramref name="KernelStays"/>: a kernel waits that a plain restart does not put in. <paramref name="Lock"/>: why there is no shutdown, then nothing is asked. <paramref name="Docker"/>: the machine runs Docker, so JulOS may run on it. <paramref name="Guests"/>: other machines run on it.</summary>
+public sealed record OrderQuestion(string Name, bool Online, bool Docker, bool Guests = false, ShutdownLock Lock = ShutdownLock.None, string? Carrier = null, bool KernelStays = false);
 
 /// <summary>
 /// What the orders share: the machine is one of the person's own, it answers, no other run of this app is at work on it, and the order stands in the person's history (every order, also a refused one of the agent).
@@ -61,7 +61,7 @@ public sealed class ReadOrderQuestion(IHostSource hosts, IHubPerson people) : Se
         // the system's name too: a machine whose packages could not be read says nothing about its guests
         var guests = m.Proxmox || (await hosts.Updates(person)).Any(u => u.HostId == m.Id && u.Guests);
         var why = m.Container ? ShutdownLock.Container : c.In.Shutdown && m.Online ? await PowerOrders.Lock(hosts, person, m) : ShutdownLock.None;
-        return new OrderQuestion(m.Name, m.Online, m.Docker, guests, why, m.Carrier);
+        return new OrderQuestion(m.Name, m.Online, m.Docker, guests, why, m.Carrier, m.KernelWaits && !m.Proxmox);
     }
 }
 

@@ -189,6 +189,13 @@ public sealed class NeedsRulesTests
     }
 
     [Fact]
+    public void Held_back_security_packages_without_a_kernel_stay_named()
+    {
+        var need = Assert.Single(Of(Kernel(false, security: 2, kept: 2)).Needs);
+        Assert.Equal((NeedKind.Security, 2), (need.Kind, need.Number));
+    }
+
+    [Fact]
     public void An_installed_kernel_is_soon_and_a_waiting_one_brings_later_back()
     {
         var installed = One(Kernel(false, installed: true), NeedKind.Restart)!;

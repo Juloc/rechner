@@ -116,9 +116,9 @@ public sealed class BoardView(UpdateBoard board, bool canUpdate, bool part = fal
                 };
             default:
                 // the same words as the first page's need
-                return new UpdateRow(w[r.Waits ? "need.kernel.title" : "need.restart.title"], Ask(r))
+                return new UpdateRow(w["need.restart.title"], Ask(r))
                 {
-                    Id = id, Symbol = "power", From = w[r.Waits ? "need.kernel.line" : r.Kernel ? "need.restart.kernel" : "need.restart.line"], Key = OwnKey(r), Do = RestartKey(r, JobKeyState.Ready),
+                    Id = id, Symbol = "power", From = w[r.Waits || r.Kernel ? "upd.restart_kernel" : "upd.restart_for_updates"], Key = OwnKey(r), Do = RestartKey(r, JobKeyState.Ready),
                 };
         }
     }

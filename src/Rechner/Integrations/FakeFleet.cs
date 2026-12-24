@@ -64,8 +64,8 @@ public sealed partial class FakeHosts
     public IReadOnlyList<MachineFacts>? MadeUpFacts(string? name)
     {
         if (set?.Fleet != true) return null;
-        var packages = Packages().ToDictionary(p => p.HostId);
         if (name is not null) _asked = name;
+        var packages = Packages().ToDictionary(p => p.HostId);
         return [.. MadeUp(CaseNow).Select(m =>
         {
             var host = Off([m.Host])[0];
