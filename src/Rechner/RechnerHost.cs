@@ -22,6 +22,7 @@ public static class RechnerHost
     public static BaseAppOptions Options => new(AppIdValue, "Machines", typeof(RechnerHost).Assembly)
     {
         Description = new Localized("How your machines are doing: load, processes, services and system updates.", "Wie es deinen Rechnern geht: Auslastung, Prozesse, Dienste und Systemupdates."),
+        LocalName = new Localized("Machines", "Rechner"),          // the owner: English to the outside, German in German
         Icon = "cpu",
         AppIcon = "hosts",                     // the designed icon set (Directory.Build.props names it)
         AppPictures = true,                    // the family's pictures of the apps on the updates pages

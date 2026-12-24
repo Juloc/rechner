@@ -8,8 +8,8 @@ public static class LiveNumbers
 {
     /// <summary>The region of a page (named as the page's ticker entry) that asks <paramref name="address"/> when the stream names it.</summary>
     public static LiveRegion Region(string page, string address, params IComponent[] inner) =>
-        // TO SWITCH ON after the base lift: add `{ Readings = true }` here (no glow, asks nothing while the page is hidden, asks once when it is visible again)
-        new(page, address, HostsTicker.Stream, inner);
+        // numbers that change all the time: no glow, nothing asked while the page is hidden, asked once when it is visible again
+        new(page, address, HostsTicker.Stream, inner) { Readings = true };
 
     /// <summary>The machine bar over what a region shows: part of the region, so its facts and its "Live" follow the numbers. Without a list of machines there is no bar.</summary>
     public static IComponent[] Under(Machines machines, string path, params IComponent[] content) => machines.All.Count > 0 ? [new MachineBar(machines, path), .. content] : content;
