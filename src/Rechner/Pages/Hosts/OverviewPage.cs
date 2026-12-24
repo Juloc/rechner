@@ -8,12 +8,13 @@ namespace Rechner.Hosts;
 /// the icons that lead on. One service reads all of it (one call, no trip of its own: the machines are in memory).
 /// </summary>
 [Page("/", RechnerPermissions.Read)]
-public sealed class OverviewPage(ReadOverview read) : Page
+public sealed class OverviewPage(ReadOverview read, HostsTicker ticker) : Page
 {
-    private OverviewData _data = null!;
+    private OverviewData? _data;
 
     public override async ValueTask Load(PageContext c)
     {
+        if (c.Caller is { } me) ticker.Watch(me.UserId, HostsTicker.Overview);
         var result = await c.Run(read, default);
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _data = result.Value;
@@ -23,8 +24,8 @@ public sealed class OverviewPage(ReadOverview read) : Page
 
     private IComponent Tiles()
     {
-        var hosts = _data.Hosts;
-        var look = _data.Must.Where(i => i.Danger).ToList();
+        var hosts = _data!.Hosts;
+        var look = _data!.Must.Where(i => i.Danger).ToList();
         var open = hosts.Sum(x => x.UpdatesOpen);
         var security = hosts.Sum(x => x.UpdatesSecurity);
         var reboot = hosts.Where(x => x.NeedsReboot).ToList();
@@ -34,7 +35,7 @@ public sealed class OverviewPage(ReadOverview read) : Page
             new("tile.look", new Text(N(look.Count)), new Say("tile.look_sub", ("hosts", string.Join(", ", look.Select(i => i.Host).Distinct()))), look.Count > 0 ? "d" : ""),
             new("tile.updates", new Text(N(open)), new Say("tile.updates_sub", ("n", N(security))), open > 0 ? "w" : "", "/updates"),
             new("tile.reboot", new Text(N(reboot.Count)), reboot.Count > 0 ? new Say("tile.reboot_sub", ("host", reboot[0].Name)) : new T("tile.reboot_none"), reboot.Count > 0 ? "w" : "", "/updates"),
-            new("tile.copy", _data.LastCopyHour < 0 ? new Text("–") : new Say("tile.copy_value", ("hour", _data.LastCopyHour.ToString("00", CultureInfo.InvariantCulture))), new T(_data.LastCopyHour < 0 ? "tile.copy_unknown" : "tile.copy_sub"), "", "/updates"));
+            new("tile.copy", _data!.LastCopyHour < 0 ? new Text("–") : new Say("tile.copy_value", ("hour", _data!.LastCopyHour.ToString("00", CultureInfo.InvariantCulture))), new T(_data!.LastCopyHour < 0 ? "tile.copy_unknown" : "tile.copy_sub"), "", "/updates"));
     }
 
     private static IComponent Items(string titleKey, IReadOnlyList<AttentionItem> items)
@@ -62,16 +63,11 @@ public sealed class OverviewPage(ReadOverview read) : Page
         new("host.col.up", static (ref Html h, HostSummary x) => { if (x.Online) h.T("uptime.d", "n", x.UptimeDays.ToString(CultureInfo.InvariantCulture)); else h.T("host.off_short"); }) { End = true, From = ColumnFrom.Xl, PhoneHide = true },
     ];
 
-    public override void Define(PageBody page)
+    /// <summary>The numbers of the page, the content of its region; null when there are none to show.</summary>
+    internal IComponent[]? Numbers()
     {
-        page.Title("overview.title").Sub("overview.sub");
-        if (_data.Problem != HostProblem.None) { page.Add(ProblemView.For(_data.Problem, false)); return; }
-        page.Add(new MachineBar(new Machines(_data.Hosts, null), "/"));
-        page.Add(new El(Tag.H2, new T("overview.how")).Class("sec"));
-        page.Add(Tiles());
-        page.Add(new El(Tag.Div, Items("overview.must", _data.Must), Items("overview.risky", _data.Risky)).Class("ov-two"));
-        page.Add(new El(Tag.H2, new T("overview.machines")).Class("sec"));
-        page.Add(new Table<HostSummary>(_data.Hosts, Columns(), "overview.none")
+        if (_data is null || _data.Problem != HostProblem.None) return null;
+        var machines = new Table<HostSummary>(_data!.Hosts, Columns(), "overview.none")
         {
             LabelKey = "overview.machines", Explorer = true,
             Actions = static (ref Html h, HostSummary x) =>
@@ -82,6 +78,39 @@ public sealed class OverviewPage(ReadOverview read) : Page
                 RowAction.Link(ref h, "/soon/", "restart", "", "mb.restart", "refresh");
                 RowAction.Link(ref h, "/soon/", "shutdown", "", "mb.shutdown", "power");
             },
-        });
+        };
+        return
+        [
+            new El(Tag.H2, new T("overview.how")).Class("sec"),
+            Tiles(),
+            new El(Tag.Div, Items("overview.must", _data.Must), Items("overview.risky", _data.Risky)).Class("ov-two"),
+            new El(Tag.H2, new T("overview.machines")).Class("sec"),
+            machines,
+        ];
     }
+
+    public override void Define(PageBody page)
+    {
+        page.Title("overview.title").Sub("overview.sub");
+        if (Numbers() is not { } numbers) { page.Add(ProblemView.For(_data!.Problem, false)); return; }
+        page.Add(new MachineBar(new Machines(_data!.Hosts, null), "/"));
+        page.Add(LiveNumbers.Region(HostsTicker.Overview, "/overview/live", numbers));
+    }
+}
+
+/// <summary>The numbers of the page again, for its region (<see cref="LiveNumbers"/>): the same query, the same checks, the same markup.</summary>
+[Part("/overview/live", RechnerPermissions.Read)]
+public sealed class OverviewLivePart(ReadOverview read, HostsTicker ticker) : Part
+{
+    private IComponent[]? _numbers;
+
+    public override async ValueTask Load(PageContext c)
+    {
+        var page = new OverviewPage(read, ticker);
+        await page.Load(c);
+        _numbers = page.Numbers();
+        if (_numbers is null) c.Fail(Base.Core.Error.NotFound());
+    }
+
+    public override IComponent Define() => new LivePiece(_numbers!);
 }

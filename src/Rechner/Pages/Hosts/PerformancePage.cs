@@ -10,30 +10,34 @@ namespace Rechner.Hosts;
 /// A range that has too few rows yet says so in one sentence (UI-RULES D6).
 /// </summary>
 [Page("/performance", RechnerPermissions.Read)]
-public sealed class PerformancePage(ReadPerformance read) : Page
+public sealed class PerformancePage(ReadPerformance read, HostsTicker ticker) : Page
 {
     private static readonly string[] Ranges = ["live", "1h", "24h", "7d"];
     private const int MinPoints = 2;
 
-    private PerformanceView _view = null!;
+    private PerformanceView? _view;
     private string _tile = "cpu", _range = "live", _language = "en";
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
 
+    /// <summary>Set by the part: only what its region holds is read (no history for a range).</summary>
+    internal bool RegionOnly { get; init; }
+
     public override async ValueTask Load(PageContext c)
     {
+        if (c.Caller is { } me) ticker.Watch(me.UserId, HostsTicker.Performance);
         var range = c.Query("range");
         _range = Array.IndexOf(Ranges, range) >= 0 ? range! : "live";
-        var result = await c.Run(read, new PerformanceQuery(c.Query("host"), _range));
+        var result = await c.Run(read, new PerformanceQuery(c.Query("host"), RegionOnly ? "live" : _range));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _view = result.Value;
-        if (_view.Data is null) return;
+        if (_view!.Data is null) return;
         var tile = c.Query("tile");
-        _tile = _view.Data.Tiles.Any(t => t.Id == tile) ? tile! : "cpu";
+        _tile = _view!.Data.Tiles.Any(t => t.Id == tile) ? tile! : "cpu";
         _language = c.Caller?.Language ?? "en";
         _zone = c.Request.HttpContext.RequestServices.GetService(typeof(Zones)) is Zones zones ? zones.For(c.Caller) : TimeZoneInfo.Utc;
     }
 
-    private string Address(string tile, string range) => "/performance?host=" + _view.Data!.Host.Id + "&tile=" + tile + (range == "live" ? "" : "&range=" + range);
+    private string Address(string tile, string range) => "/performance?host=" + _view!.Data!.Host.Id + "&tile=" + tile + (range == "live" ? "" : "&range=" + range);
 
     private IComponent Big(PerfTile tile)
     {
@@ -49,7 +53,7 @@ public sealed class PerformancePage(ReadPerformance read) : Page
                 : curve!;
             var note = _range != "live" && tile.Metric == Metric.Disk ? new El(Tag.P, new T("perf.disk_total")).Class("muted") : null;
             IComponent left = note is null ? chart : new El(Tag.Div, chart, note);
-            body = new El(Tag.Div, left, new FactGrid(_view.Data!.Facts.GetValueOrDefault(tile.Id, []))).Class("rk-big");
+            body = new El(Tag.Div, left, new FactGrid(_view!.Data!.Facts.GetValueOrDefault(tile.Id, []))).Class("rk-big");
         }
         var cap = new Capsule("perf.range",
             new NavLink(Address(tile.Id, "live"), "perf.r_live", _range == "live"), new NavLink(Address(tile.Id, "1h"), "perf.r_1h", _range == "1h"),
@@ -71,7 +75,7 @@ public sealed class PerformancePage(ReadPerformance read) : Page
         };
         var range = SampleMath.ParseRange(_range) ?? HistoryRange.Live;
         var points = new List<ChartPoint>();
-        foreach (var row in _view.History ?? [])
+        foreach (var row in _view!.History ?? [])
             if (columns.Pick(row) is { } values)
                 points.Add(new(SampleMath.Label(row.Minute, _zone, range, _language, false), values, SampleMath.Label(row.Minute, _zone, range, _language, true)));
         if (points.Count < MinPoints) return false;
@@ -81,8 +85,8 @@ public sealed class PerformancePage(ReadPerformance read) : Page
 
     private IComponent Consumers()
     {
-        var top = _view.Data!.Top;
-        var host = _view.Data!.Host.Id;
+        var top = _view!.Data!.Top;
+        var host = _view!.Data!.Host.Id;
         IComponent list = top.Count == 0 ? new El(Tag.P, new T("perf.no_consumers")).Class("muted")
             : new El(Tag.Ul, top.Select(p => (IComponent)new El(Tag.Li,
                 new El(Tag.A, new Text(p.Name)).Set(Attr.Href, "/processes?host=" + host + "&f=all&q=" + Uri.EscapeDataString(p.Name)),
@@ -91,15 +95,45 @@ public sealed class PerformancePage(ReadPerformance read) : Page
         return new Card("perf.top", list, new El(Tag.P, new LinkButton("/processes?host=" + host, "perf.all_processes", ButtonKind.Quiet) { IconName = "list" }));
     }
 
+    /// <summary>The numbers of the page, the content of its region: the tiles, and for the live curve also the big view, the cores and the consumers (a range of an hour or more is history: it stands outside). Null when there are none to show.</summary>
+    internal IComponent[]? Numbers()
+    {
+        if (_view is null || _view.Machines.Failed || _view.Data is not { Host.Online: true } data) return null;
+        var tiles = new PerfTiles(data, _tile, "/performance");
+        return _range == "live" ? [tiles, Big(data.Tiles.First(t => t.Id == _tile)), Lower()] : [tiles];
+    }
+
+    private IComponent Lower() => new El(Tag.Div, new Card("perf.cores", _view!.Data!.Cores.Count > 0 ? new CoreGrid(_view.Data.Cores) : new EmptyState("download", "problem.tooold", "problem.tooold_cores")), Consumers()).Class("rk-two");
+
     public override void Define(PageBody page)
     {
         page.Title("perf.title").Sub("perf.sub");
-        if (_view.Machines.All.Count > 0) page.Add(new MachineBar(_view.Machines, "/performance"));
+        if (_view!.Machines.All.Count > 0) page.Add(new MachineBar(_view.Machines, "/performance"));
         if (_view.Machines.Failed || _view.Data is null) { page.Add(ProblemView.For(_view.Machines.Problem is HostProblem.None ? HostProblem.Unreadable : _view.Machines.Problem, _view.Machines.Selected is not null)); return; }
         var data = _view.Data;
         if (!data.Host.Online) { page.Add(new Card(null, new EmptyState("power", "host.is_off", "host.is_off_text"))); return; }
-        page.Add(new PerfTiles(data, _tile, "/performance"));
+        page.Add(LiveNumbers.Region(HostsTicker.Performance, "/performance/live?host=" + data.Host.Id + "&tile=" + _tile + (_range == "live" ? "" : "&range=" + _range), Numbers()!));
+        if (_range == "live") return;
         page.Add(Big(data.Tiles.First(t => t.Id == _tile)));
-        page.Add(new El(Tag.Div, new Card("perf.cores", data.Cores.Count > 0 ? new CoreGrid(data.Cores) : new EmptyState("download", "problem.tooold", "problem.tooold_cores")), Consumers()).Class("rk-two"));
+        page.Add(Lower());
     }
+
+    internal Machines? Shown => _view?.Machines;
+}
+
+/// <summary>The numbers of the page again, for its region (<see cref="LiveNumbers"/>): the same query, the same checks, the same markup.</summary>
+[Part("/performance/live", RechnerPermissions.Read)]
+public sealed class PerformanceLivePart(ReadPerformance read, HostsTicker ticker) : Part
+{
+    private IComponent[]? _numbers;
+
+    public override async ValueTask Load(PageContext c)
+    {
+        var page = new PerformancePage(read, ticker) { RegionOnly = true };
+        await page.Load(c);
+        _numbers = page.Numbers();
+        if (_numbers is null || LiveNumbers.OtherMachine(c, page.Shown!)) c.Fail(Base.Core.Error.NotFound());
+    }
+
+    public override IComponent Define() => new LivePiece(_numbers!);
 }

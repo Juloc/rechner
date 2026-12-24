@@ -86,6 +86,10 @@ public static class RechnerHost
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Updates.ListRefresher>());
         // the history of the curves: who looks (the page's service tells it) and the worker that reads the machines and keeps the table
         builder.Services.AddSingleton<ViewTracker>();
+        // the pages of the machines change by themselves while somebody looks; the processes keep their places per open view
+        builder.Services.AddSingleton<HostsTicker>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<HostsTicker>());
+        builder.Services.AddSingleton<ProcessOrders>();
         builder.Services.AddSingleton<Sampler>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Sampler>());
         builder.Services.AddSingleton<Updates.WaitingCounts>();
@@ -95,6 +99,7 @@ public static class RechnerHost
         app.UseBase();
         app.MapBase();
         app.MapLiveStream(Updates.UpdatesTicker.Stream, RechnerPermissions.Read, caller => Updates.UpdatesTicker.Topic(caller.UserId));
+        app.MapLiveStream(HostsTicker.Stream, RechnerPermissions.Read, caller => HostsTicker.Topic(caller.UserId));
         app.MapGet("/updates/{id}/steps", (Func<HttpContext, string, Task<IResult>>)Updates.StepsDoor.Answer);
         // the addresses up to 0.2.0-dev.5 were German words: a bookmark still finds its page
         foreach (var (old, page) in OldAddresses) app.MapGet(old, (HttpContext c) => Results.LocalRedirect(page + c.Request.QueryString, permanent: true));

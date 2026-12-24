@@ -6,8 +6,8 @@ namespace Rechner.Hosts;
 /// </summary>
 public sealed class ViewTracker(TimeProvider time)
 {
-    /// <summary>How long after the last request somebody still counts as looking (the page does not refresh by itself, so a person reads it for a while).</summary>
-    public static readonly TimeSpan Window = TimeSpan.FromMinutes(2);
+    /// <summary>How long after the last request somebody still counts as looking: the page asks by itself every few seconds (<see cref="HostsTicker"/>), so the fast sampling stops soon after it is left.</summary>
+    public static readonly TimeSpan Window = TimeSpan.FromSeconds(30);
 
     private long _last = long.MinValue;
 

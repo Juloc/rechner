@@ -13,7 +13,8 @@ public sealed record Machines(IReadOnlyList<HostSummary> All, HostSummary? Selec
 /// <param name="Filter">One of <see cref="ProcessRules.Filters"/>.</param>
 /// <param name="Sort">One of <see cref="ProcessRules.SortKeys"/>.</param>
 /// <param name="Panel">The process whose panel the address asks for (without script), as <see cref="ProcessRef"/> packs it; its machine wins over <c>Host</c>.</param>
-public sealed record ProcessQuery(string? Host, string? Filter, string? Search, string? Sort, bool Descending, bool Tree, Guid? Panel = null);
+/// <param name="Order">The token of the open view whose rows keep their places (<see cref="ProcessOrders"/>); null sorts as asked.</param>
+public sealed record ProcessQuery(string? Host, string? Filter, string? Search, string? Sort, bool Descending, bool Tree, Guid? Panel = null, string? Order = null);
 
 public sealed record ProcessCounts(int All, int Mine, int System, int Container, int Attention);
 

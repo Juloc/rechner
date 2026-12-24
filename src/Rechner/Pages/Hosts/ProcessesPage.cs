@@ -9,26 +9,32 @@ namespace Rechner.Hosts;
 /// the side panel, a right click that opens the row's menu. Read only in V1: every action leads to the page that says it comes with V1.1. The page works without script (PAGE-01): sorting, filter, search, tree and the panel (<c>?panel=</c>) are addresses.
 /// </summary>
 [Page("/processes", RechnerPermissions.Read)]
-public sealed class ProcessesPage(ReadProcesses read) : Page
+public sealed class ProcessesPage(ReadProcesses read, HostsTicker ticker) : Page
 {
-    private ProcessList _list = null!;
+    private ProcessList? _list;
+    private string _order = "";
     private string _search = "", _filter = "all", _hostId = "";
     private TableSort _sort;
     private bool _tree;
     private Guid? _panelId;
 
+    /// <summary>The token of the view whose order the part keeps (its query <c>o</c>); a page makes a new one, so a click on a column sorts anew.</summary>
+    internal string? PartOrder { get; init; }
+
     public override async ValueTask Load(PageContext c)
     {
+        if (c.Caller is { } me) ticker.Watch(me.UserId, HostsTicker.Processes);
+        _order = PartOrder ?? ProcessOrders.NewToken();
         _search = (c.Query("q") ?? "").Trim();
         if (_search.Length > 100) _search = _search[..100];
         _filter = ProcessRules.FilterKey(c.Query("f"));
         var (key, desc) = TableSort.Parse(c.Query("sort"), c.Query("dir"), ProcessRules.SortKeys, ProcessRules.DefaultSort, true);
         _tree = c.Query("view") == "tree";
         _panelId = c.QueryGuid(TablePanel<ProcessInfo>.Query);
-        var result = await c.Run(read, new ProcessQuery(c.Query("host"), _filter, _search, key, desc, _tree, _panelId));
+        var result = await c.Run(read, new ProcessQuery(c.Query("host"), _filter, _search, key, desc, _tree, _panelId, _order));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _list = result.Value;
-        _hostId = _list.Machines.Selected?.Id ?? "";
+        _hostId = _list!.Machines.Selected?.Id ?? "";
         _sort = new TableSort(key, desc, Address(sort: false));
     }
 
@@ -50,7 +56,7 @@ public sealed class ProcessesPage(ReadProcesses read) : Page
         var keep = new List<(string, string)> { ("host", _hostId) };
         if (_filter != "all") keep.Add(("f", _filter));
         if (_tree) keep.Add(("view", "tree"));
-        var counts = _list.Counts;
+        var counts = _list!.Counts;
         return new El(Tag.Div,
             new Toolbar("proc.search", "/processes") { SearchValue = _search, SearchPlaceholderKey = "proc.search_ph", Keep = keep },
             new FilterChips("proc.filter",
@@ -90,28 +96,29 @@ public sealed class ProcessesPage(ReadProcesses read) : Page
         ];
     }
 
-    private int HostIndex(HostSummary host) { var i = _list.Machines.All.ToList().FindIndex(m => m.Id == host.Id); return Math.Max(i, 0); }
+    private int HostIndex(HostSummary host) { var i = _list!.Machines.All.ToList().FindIndex(m => m.Id == host.Id); return Math.Max(i, 0); }
 
-    public override void Define(PageBody page)
+    private TableSelection<ProcessInfo> Chosen() => new("/soon/end", "pid", static (ref Html h, ProcessInfo p) => h.Set(Attr.Value, p.Pid.ToString(CultureInfo.InvariantCulture)),
+        new BulkAction("act.priority", "priority", "sliders"), new BulkAction("act.force", "force", "x-circle"), new BulkAction("act.end", "end", "power", ButtonKind.Primary));
+
+    /// <summary>The table, the content of the page's region (search, chips and view in its head, ticks and an open menu are not touched by an update); null when there is none to show.</summary>
+    internal IComponent[]? Numbers()
     {
-        page.Title("proc.title").Sub("proc.sub");
-        if (_list.Machines.All.Count > 0) page.Add(new MachineBar(_list.Machines, "/processes"));
-        if (_list.Machines.Failed) { page.Add(ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null)); return; }
-        var host = _list.Machines.Selected!;
+        if (_list is null || _list.Machines.Failed) return null;
+        var host = _list!.Machines.Selected!;
         var index = HostIndex(host);
-        IReadOnlyList<ProcessInfo> rows = _list.Rows;
+        IReadOnlyList<ProcessInfo> rows = _list!.Rows;
         Func<ProcessInfo, IReadOnlyList<ProcessInfo>?>? children = null;
         if (_tree)
         {
             var map = ProcessRules.Children(rows);
-            rows = rows.Where(p => ProcessRules.IsRoot(_list.Rows, p)).ToList();
+            rows = rows.Where(p => ProcessRules.IsRoot(_list!.Rows, p)).ToList();
             children = p => map.TryGetValue(p.Pid, out var kids) ? kids : null;
         }
-        var sel = new TableSelection<ProcessInfo>("/soon/end", "pid", static (ref Html h, ProcessInfo p) => h.Set(Attr.Value, p.Pid.ToString(CultureInfo.InvariantCulture)),
-            new BulkAction("act.priority", "priority", "sliders"), new BulkAction("act.force", "force", "x-circle"), new BulkAction("act.end", "end", "power", ButtonKind.Primary));
+        var sel = Chosen();
         IComponent empty = host.Online ? new EmptyState(Ic.Search, "proc.none", "proc.none_text") : new EmptyState("power", "host.is_off", "host.is_off_text");
-        var open = _list.Panel;
-        page.Add(new Table<ProcessInfo>(rows, Columns(host), "proc.none")
+        var open = _list!.Panel;
+        var table = new Table<ProcessInfo>(rows, Columns(host), "proc.none")
         {
             LabelKey = "proc.title", Explorer = true, Key = "procs", Head = Bar(), Empty = empty, Children = children,
             Sort = _tree ? null : _sort,
@@ -131,9 +138,40 @@ public sealed class ProcessesPage(ReadProcesses read) : Page
                 RowAction.Link(ref h, "/soon/", "force", "", "act.force", "x-circle", RowKind.Danger);
                 RowAction.Link(ref h, "/soon/", "end", "", "act.end", "power");
             },
-            Foot = new Say("proc.shown", ("n", _list.Rows.Count.ToString(CultureInfo.InvariantCulture)), ("all", _list.Counts.All.ToString(CultureInfo.InvariantCulture))),
-        });
-        if (host.Online) page.Add(new ActionBar(null, null) { Pill = true, SelectionForm = sel.FormId, SelectionActions = sel.PillActions() });
-        if (open is not null) page.Add(ProcessPanel.Build(host, open, _list.PanelParent, Address()));
+            Foot = new Say("proc.shown", ("n", _list!.Rows.Count.ToString(CultureInfo.InvariantCulture)), ("all", _list!.Counts.All.ToString(CultureInfo.InvariantCulture))),
+        };
+        return [table];
     }
+
+    internal Machines? Shown => _list?.Machines;
+
+    public override void Define(PageBody page)
+    {
+        page.Title("proc.title").Sub("proc.sub");
+        if (_list!.Machines.All.Count > 0) page.Add(new MachineBar(_list.Machines, "/processes"));
+        if (Numbers() is not { } numbers) { page.Add(ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null)); return; }
+        var host = _list.Machines.Selected!;
+        var live = Address().Replace("/processes?", "/processes/live?") + (_panelId is { } id ? "&" + TablePanel<ProcessInfo>.Query + "=" + id : "") + "&o=" + _order;
+        page.Add(LiveNumbers.Region(HostsTicker.Processes, live, numbers));
+        var sel = Chosen();
+        if (host.Online) page.Add(new ActionBar(null, null) { Pill = true, SelectionForm = sel.FormId, SelectionActions = sel.PillActions() });
+        if (_list.Panel is { } open) page.Add(ProcessPanel.Build(host, open, _list.PanelParent, Address()));
+    }
+}
+
+/// <summary>The numbers of the page again, for its region (<see cref="LiveNumbers"/>): the same query, the same checks, the same markup.</summary>
+[Part("/processes/live", RechnerPermissions.Read)]
+public sealed class ProcessesLivePart(ReadProcesses read, HostsTicker ticker) : Part
+{
+    private IComponent[]? _numbers;
+
+    public override async ValueTask Load(PageContext c)
+    {
+        var page = new ProcessesPage(read, ticker) { PartOrder = c.Query("o") ?? "" };
+        await page.Load(c);
+        _numbers = page.Numbers();
+        if (_numbers is null || LiveNumbers.OtherMachine(c, page.Shown!)) c.Fail(Base.Core.Error.NotFound());
+    }
+
+    public override IComponent Define() => new LivePiece(_numbers!);
 }

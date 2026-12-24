@@ -5,13 +5,14 @@ namespace Rechner.Hosts;
 
 /// <summary>The services of one machine (decision 9 of the owner): name, state, whether it starts with the machine, how long it has run, memory and its description; fixed icons for start/stop, restart and logs (they come with V1.1), chips for running, failed and off.</summary>
 [Page("/services", RechnerPermissions.Read)]
-public sealed class ServicesPage(ReadServices read) : Page
+public sealed class ServicesPage(ReadServices read, HostsTicker ticker) : Page
 {
-    private ServiceList _list = null!;
+    private ServiceList? _list;
     private string _search = "", _filter = "all";
 
     public override async ValueTask Load(PageContext c)
     {
+        if (c.Caller is { } me) ticker.Watch(me.UserId, HostsTicker.Services);
         _search = (c.Query("q") ?? "").Trim();
         if (_search.Length > 100) _search = _search[..100];
         _filter = ServiceRules.FilterKey(c.Query("f"));
@@ -20,13 +21,13 @@ public sealed class ServicesPage(ReadServices read) : Page
         _list = result.Value;
     }
 
-    private string With(string filter) => "/services?host=" + _list.Machines.Selected!.Id + (filter == "all" ? "" : "&f=" + filter) + (_search.Length > 0 ? "&q=" + Uri.EscapeDataString(_search) : "");
+    private string With(string filter) => "/services?host=" + _list!.Machines.Selected!.Id + (filter == "all" ? "" : "&f=" + filter) + (_search.Length > 0 ? "&q=" + Uri.EscapeDataString(_search) : "");
 
     private IComponent Bar()
     {
-        var keep = new List<(string, string)> { ("host", _list.Machines.Selected!.Id) };
+        var keep = new List<(string, string)> { ("host", _list!.Machines.Selected!.Id) };
         if (_filter != "all") keep.Add(("f", _filter));
-        var c = _list.Counts;
+        var c = _list!.Counts;
         return new El(Tag.Div,
             new Toolbar("svc.search", "/services") { SearchValue = _search, SearchPlaceholderKey = "svc.search_ph", Keep = keep },
             new FilterChips("svc.filter",
@@ -44,24 +45,53 @@ public sealed class ServicesPage(ReadServices read) : Page
         new("svc.col.desc", static (ref Html h, MachineService s) => { h.Open(Tag.Span); h.Class("cut"u8); if (s.DescriptionKey is { } k) h.T(k); else h.Text(s.Description ?? ""); h.Close(Tag.Span); }) { From = ColumnFrom.L, OwnLine = true },
     ];
 
-    public override void Define(PageBody page)
+    /// <summary>The list, the content of the page's region (search and chips in its head are not touched by an update); null when there is none to show.</summary>
+    internal IComponent[]? Numbers()
     {
-        page.Title("svc.title").Sub("svc.sub");
-        if (_list.Machines.All.Count > 0) page.Add(new MachineBar(_list.Machines, "/services"));
-        if (_list.Machines.Failed) { page.Add(ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null)); return; }
+        if (_list is null || _list.Machines.Failed) return null;
         var host = _list.Machines.Selected!;
         IComponent empty = host.Online ? new EmptyState(Ic.Search, "svc.none", "svc.none_text") : new EmptyState("power", "host.is_off", "host.is_off_text");
-        page.Add(new Table<MachineService>(_list.Rows, Columns, "svc.none")
+        var table = new Table<MachineService>(_list!.Rows, Columns, "svc.none")
         {
             LabelKey = "svc.title", Explorer = true, Head = Bar(), Empty = empty,
             Actions = static (ref Html h, MachineService s) =>
             {
                 var running = s.State is ServiceState.Run or ServiceState.Start;
-                RowAction.Link(ref h, "/soon/", running ? "stop" : "start", "", running ? "act.stop" : "act.start", running ? "pause" : "play");
-                RowAction.Link(ref h, "/soon/", "restart-service", "", "act.restart", "refresh");
-                RowAction.Link(ref h, "/soon/", "logs", "", "act.logs", "file");
+                // the name in the address also tells the rows apart, so the live region changes the right one
+                var of = "?s=" + Uri.EscapeDataString(s.Name);
+                RowAction.Link(ref h, "/soon/", running ? "stop" : "start", of, running ? "act.stop" : "act.start", running ? "pause" : "play");
+                RowAction.Link(ref h, "/soon/", "restart-service", of, "act.restart", "refresh");
+                RowAction.Link(ref h, "/soon/", "logs", of, "act.logs", "file");
             },
-            Foot = new Say("svc.shown", ("n", _list.Rows.Count.ToString(CultureInfo.InvariantCulture)), ("all", _list.Counts.All.ToString(CultureInfo.InvariantCulture))),
-        });
+            Foot = new Say("svc.shown", ("n", _list!.Rows.Count.ToString(CultureInfo.InvariantCulture)), ("all", _list!.Counts.All.ToString(CultureInfo.InvariantCulture))),
+        };
+        return [table];
     }
+
+    internal Machines? Shown => _list?.Machines;
+
+    public override void Define(PageBody page)
+    {
+        page.Title("svc.title").Sub("svc.sub");
+        if (_list!.Machines.All.Count > 0) page.Add(new MachineBar(_list.Machines, "/services"));
+        if (Numbers() is not { } numbers) { page.Add(ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null)); return; }
+        page.Add(LiveNumbers.Region(HostsTicker.Services, With(_filter).Replace("/services?", "/services/live?"), numbers));
+    }
+}
+
+/// <summary>The numbers of the page again, for its region (<see cref="LiveNumbers"/>): the same query, the same checks, the same markup.</summary>
+[Part("/services/live", RechnerPermissions.Read)]
+public sealed class ServicesLivePart(ReadServices read, HostsTicker ticker) : Part
+{
+    private IComponent[]? _numbers;
+
+    public override async ValueTask Load(PageContext c)
+    {
+        var page = new ServicesPage(read, ticker);
+        await page.Load(c);
+        _numbers = page.Numbers();
+        if (_numbers is null || LiveNumbers.OtherMachine(c, page.Shown!)) c.Fail(Base.Core.Error.NotFound());
+    }
+
+    public override IComponent Define() => new LivePiece(_numbers!);
 }

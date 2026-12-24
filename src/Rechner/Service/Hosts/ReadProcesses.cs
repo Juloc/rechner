@@ -5,7 +5,7 @@ namespace Rechner.Hosts;
 
 /// <summary>The processes of one machine: the list or the tree, filtered, searched and in the asked order. The key of the order and of the filter are whitelisted here again (the page's words are not trusted).</summary>
 [NoTool("the processes page's list; no tool in V1")]
-public sealed class ReadProcesses(IHostSource source, IHubPerson people) : Service<ProcessQuery, ProcessList>
+public sealed class ReadProcesses(IHostSource source, IHubPerson people, ProcessOrders orders) : Service<ProcessQuery, ProcessList>
 {
     public override ServiceInfo Info => new(Op.Read, RechnerPermissions.Read);
 
@@ -14,6 +14,7 @@ public sealed class ReadProcesses(IHostSource source, IHubPerson people) : Servi
         var v = new Validator();
         v.OptionalText("host", input.Host, 40);
         v.OptionalText("q", input.Search, 100);
+        v.OptionalText("o", input.Order, 40);
         return v.Error;
     }
 
@@ -32,6 +33,8 @@ public sealed class ReadProcesses(IHostSource source, IHubPerson people) : Servi
         var filter = ProcessRules.FilterKey(c.In.Filter);
         var search = (c.In.Search ?? "").Trim();
         IReadOnlyList<ProcessInfo> rows = c.In.Tree ? ProcessRules.Tree(all, filter, search) : ProcessRules.Flat(all, filter, search, ProcessRules.SortKey(c.In.Sort), c.In.Descending);
+        // a reading that failed has no rows: it must not take the view's places away
+        if (reading.Problem == HostProblem.None) rows = orders.Keep(c.In.Order, c.Caller.UserId, rows);
         var panel = panelAsked is { } p1 ? all.FirstOrDefault(p => p.Pid == p1.Pid) : null;
         var parent = panel is null ? null : all.FirstOrDefault(p => p.Pid == panel.ParentPid)?.Name;
         return new ProcessList(new(hosts, host, reading.Problem), rows, ProcessRules.Count(all), panel, parent);
