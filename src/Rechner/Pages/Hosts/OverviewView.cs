@@ -63,8 +63,8 @@ internal sealed class StandLine(OverviewData data, Error? problem) : IComponent
     {
         if (problem is not null) Notice.Danger(new ProblemText(problem)).Write(ref h);
         var (now, soon) = (data.Needs.Count(NeedLevel.Now), data.Needs.Count(NeedLevel.Soon));
-        var all = data.Hosts.Count();
-        var on = data.Hosts.Count(x => x.Online);
+        var all = data.Hosts.Count(x => x.Counted);
+        var on = data.Hosts.Count(x => x.Online && x.Counted);
         var detail = on == all ? h.Plain("stand.all_on").Replace("{n}", N(all), StringComparison.Ordinal)
             : h.Plain("stand.some_on").Replace("{n}", N(on), StringComparison.Ordinal).Replace("{all}", N(all), StringComparison.Ordinal);
         if (data.Needs.Later > 0) detail += " · " + h.Plain("stand.later").Replace("{n}", N(data.Needs.Later), StringComparison.Ordinal);
@@ -203,7 +203,7 @@ internal sealed class NumbersStrip(OverviewData data, TimeZoneInfo zone) : IComp
 {
     public void Write(ref Html h)
     {
-        var on = data.Machines.Where(m => m.Host.Online).Select(m => m.Host).ToList();
+        var on = data.Machines.Where(m => m.Host.Online && m.Host.Counted).Select(m => m.Host).ToList();
         var numbers = data.Numbers;
         var cpu = on.Count > 0 ? on.Average(x => x.Cpu) : 0;
         var ramAll = on.Sum(x => x.MemTotalGb);
@@ -261,7 +261,15 @@ internal static class MachineTable
         var security = data.Machines.ToDictionary(m => m.Host.Id, m => (m.Packages, m.Security), StringComparer.Ordinal);
         Column<HostSummary>[] columns =
         [
-            new("host.col.name", static (ref Html h, HostSummary x) => h.Text(x.Name)) { Link = static (ref Html h, HostSummary x) => h.Set(Attr.Href, "/performance?host=" + x.Id), Width = ColumnWidth.Narrow },
+            new("host.col.name", static (ref Html h, HostSummary x) =>
+            {
+                h.Text(x.Name);
+                if (!x.Container) return;
+                h.Text(" ");
+                h.Open(Tag.Span); h.Class("muted"u8);
+                if (x.Carrier is { } under) h.T("host.runs_on", "name", under); else h.T("host.in_container");
+                h.Close(Tag.Span);
+            }) { Link = static (ref Html h, HostSummary x) => h.Set(Attr.Href, "/performance?host=" + x.Id), Width = ColumnWidth.Narrow },
             new("host.col.state", static (ref Html h, HostSummary x) =>
             {
                 if (x.Problem == HostProblem.NoAgent) Badge.Write(ref h, "problem.noagent_short", "no", "plug", true);
@@ -305,7 +313,9 @@ internal static class MachineTable
                 RowAction.Link(ref h, "/performance?host=", x.Id, "", "nav.performance", "activity");
                 RowAction.Link(ref h, "/processes?host=", x.Id, "", "nav.processes", "list");
                 // the restart of a machine asks the right question itself; who may only update has the question of a restart the machine waits for
-                if (act) RowAction.Link(ref h, "/machines/", x.Id, "/restart", "mb.restart", "restart", dialog: true);
+                // a container has no restart: the lock of the next place says why
+                if (x.Container) RowAction.Gap(ref h);
+                else if (act) RowAction.Link(ref h, "/machines/", x.Id, "/restart", "mb.restart", "restart", dialog: true);
                 else if (update && (x.NeedsReboot || x.KernelWaits) && !x.Proxmox) RowAction.Link(ref h, "/updates/system:", x.Id, "/restart", "mb.restart", "restart", dialog: true);
                 else RowAction.Gap(ref h);
                 if (act && x.Shutdown != ShutdownLock.None) RowAction.Link(ref h, "/machines/", x.Id, "/shutdown", ShutdownRules.MenuKey(x.Shutdown), Ic.Lock, dialog: true);

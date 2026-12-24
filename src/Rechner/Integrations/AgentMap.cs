@@ -16,6 +16,12 @@ public sealed record AgentSys(
     /// <summary>Whether it is a Proxmox host; null when the agent does not say (an older one).</summary>
     public bool? Proxmox { get; init; }
 
+    /// <summary>The agent says it runs in a container (<c>virt.kind</c>).</summary>
+    public bool Container { get; init; }
+
+    /// <summary>The mark of the running start of the kernel; null when the agent does not tell it.</summary>
+    public string? BootId { get; init; }
+
     public double MemUsedPercent => MemTotal > 0 ? 100.0 * (MemTotal - MemAvailable) / MemTotal : 0;
     public AgentDisk? Root => Disks.FirstOrDefault(d => d.Mount == "/") ?? Disks.FirstOrDefault();
 
@@ -95,7 +101,11 @@ public static class AgentMap
         return new(Str(b, "hostname"), Str(b, "os"), Str(b, "kernel"), (int)Num(b, "cpuCount"), Prop(b, "cpuPercent", out var cp) && cp.ValueKind == JsonValueKind.Number ? Num(b, "cpuPercent") : null,
             Numbers(b, "cpuCores"), Numbers(b, "load"), Long(b, "uptimeSeconds"), Long(mem, "totalBytes"), Long(mem, "availableBytes"), disks, rx, tx, iface, temps, Bool(b, "rebootRequired"),
             Prop(b, "newKernel", out var nk) && nk.ValueKind == JsonValueKind.String ? nk.GetString() : null)
-        { Proxmox = Prop(b, "proxmox", out var px) ? px.ValueKind is not (JsonValueKind.Null or JsonValueKind.False) : null };
+        {
+            Proxmox = Prop(b, "proxmox", out var px) ? px.ValueKind is not (JsonValueKind.Null or JsonValueKind.False) : null,
+            Container = Prop(b, "virt", out var virt) && Str(virt, "kind") == "container",
+            BootId = Str(b, "bootId") is { Length: > 0 } boot ? boot : null,
+        };
     }
 
     /// <summary><c>GET /v1/host/jobs</c>: the agent's last jobs; an entry without a job number is left out.</summary>

@@ -70,3 +70,4 @@
 /machines/pve/shutdown
 /machines/pve/restart
 /machines/heim/service?s=rsyslog
+/machines/heim/disk?m=%2Fbackup

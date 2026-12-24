@@ -112,7 +112,7 @@ public static class NeedsRules
             yield break;
         }
         var today = DateOnly.FromDateTime(now.UtcDateTime);
-        foreach (var disk in h.Disks)
+        foreach (var disk in h.Counted ? h.Disks : [])
         {
             var days = DaysLeft(m.History.Days, disk, today);
             var full = disk.Percent >= DiskNowPercent || days <= FullWithinDays;
@@ -126,11 +126,11 @@ public static class NeedsRules
         else
             foreach (var service in m.Failed)
                 yield return Make(NeedKind.Service, NeedLevel.Now, service.Name, 0, note: service.Description ?? service.DescriptionKey);
-        if (Sustained(m.History.Recent, now, x => x.Temp, HotCelsius, HotFor) is { } hot) yield return Make(NeedKind.Heat, NeedLevel.Now, "", hot.Mean, (int)Math.Round(hot.Mean));
+        if (h.Counted && Sustained(m.History.Recent, now, x => x.Temp, HotCelsius, HotFor) is { } hot) yield return Make(NeedKind.Heat, NeedLevel.Now, "", hot.Mean, (int)Math.Round(hot.Mean));
         // one need for a kernel that waits and one that is installed; Value 1 while it waits, Number 1 when it is installed. A Proxmox host has no restart with a kernel: it only says what is in already
         var waits = h.KernelWaits && !h.Proxmox;
-        if (waits || h.NeedsReboot) yield return Make(NeedKind.Restart, waits && m.KeptSecurity > 0 ? NeedLevel.Now : NeedLevel.Soon, "", waits ? 1 : 0, waits ? 0 : h.NewKernel ? 1 : 0);
-        if (Sustained(m.History.Recent, now, x => x.Cpu, LoadPercent, LoadFor) is { } cpu) yield return Make(NeedKind.Cpu, NeedLevel.Soon, "", cpu.Mean, (int)Math.Round(cpu.Mean), cpu.Minutes, note: m.TopProcess);
-        if (Sustained(m.History.Recent, now, x => x.Mem, LoadPercent, LoadFor) is { } mem) yield return Make(NeedKind.Memory, NeedLevel.Soon, "", mem.Mean, (int)Math.Round(mem.Mean), mem.Minutes);
+        if ((waits || h.NeedsReboot) && !h.Container) yield return Make(NeedKind.Restart, waits && m.KeptSecurity > 0 ? NeedLevel.Now : NeedLevel.Soon, "", waits ? 1 : 0, waits ? 0 : h.NewKernel ? 1 : 0);
+        if (h.Counted && Sustained(m.History.Recent, now, x => x.Cpu, LoadPercent, LoadFor) is { } cpu) yield return Make(NeedKind.Cpu, NeedLevel.Soon, "", cpu.Mean, (int)Math.Round(cpu.Mean), cpu.Minutes, note: m.TopProcess);
+        if (h.Counted && Sustained(m.History.Recent, now, x => x.Mem, LoadPercent, LoadFor) is { } mem) yield return Make(NeedKind.Memory, NeedLevel.Soon, "", mem.Mean, (int)Math.Round(mem.Mean), mem.Minutes);
     }
 }

@@ -1,10 +1,10 @@
 namespace Rechner.Hosts;
 
 /// <summary>Why a machine cannot be shut down from here; None: it can.</summary>
-public enum ShutdownLock { None, Guests, Docker, Unclear }
+public enum ShutdownLock { None, Guests, Docker, Unclear, Container }
 
 /// <summary>
-/// Which machines are never shut down from here: one that other machines run on, and one that runs containers, because JulOS (and this app) may be among them and nothing tells which machine that is.
+/// Which machines are never shut down from here: a container, one that other machines run on, and one that runs containers, because JulOS (and this app) may be among them and nothing tells which machine that is.
 /// Told by what the machine's agent says and by the programs that run there, never by a name of a machine. What is not known counts as locked. Pure.
 /// </summary>
 public static class ShutdownRules
@@ -13,8 +13,9 @@ public static class ShutdownRules
     private static readonly string[] Containers = ["dockerd", "containerd", "podman", "conmon"], Guests = ["qemu-system", "pmxcfs", "pvedaemon"];
 
     /// <summary>From what the machine says about itself. <paramref name="proxmox"/> and <paramref name="docker"/>: null when it does not say.</summary>
-    public static ShutdownLock Known(string os, bool? proxmox, bool? docker) =>
-        proxmox == true || os.StartsWith("Proxmox", StringComparison.OrdinalIgnoreCase) ? ShutdownLock.Guests
+    public static ShutdownLock Known(string os, bool? proxmox, bool? docker, bool container = false) =>
+        container ? ShutdownLock.Container
+        : proxmox == true || os.StartsWith("Proxmox", StringComparison.OrdinalIgnoreCase) ? ShutdownLock.Guests
         : docker == true ? ShutdownLock.Docker
         : proxmox is null || docker is null ? ShutdownLock.Unclear
         : ShutdownLock.None;

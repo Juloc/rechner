@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- A container is not counted as a second machine: it says which machine it runs on, and it cannot be restarted or shut down from here.
 - A full disk is said in plain words (system disk, boot area or the disk by its name), and "Ansehen" opens a window that says how much is free, what happens when it is full and what helps.
 - A Proxmox host that needs a restart has the key "Neu starten" on the first page and its own row on the updates page; the agent's own word tells that it is Proxmox, not only the name of the system.
 - The restart icon in the table and in the bar of a machine is a round arrow, not the sign of "update".

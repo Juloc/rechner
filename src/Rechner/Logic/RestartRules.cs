@@ -18,7 +18,7 @@ public static class RestartRules
 
     /// <summary>Whether a restart is offered: the machine needs one (or a kernel waits and may be installed), nothing blocks it, its permission file allows it, and none runs. A Proxmox machine never.</summary>
     public static bool Offered(HostSummary host, RestartReading? r) =>
-        r is { Problem: HostProblem.None, Blocked: null, CanReboot: true } && !host.Proxmox && !RestartPhases.Runs(r.Phase) && (r.Needed || r.KernelWaits && r.CanUpdate);
+        r is { Problem: HostProblem.None, Blocked: null, CanReboot: true } && !host.Proxmox && !host.Container && !RestartPhases.Runs(r.Phase) && (r.Needed || r.KernelWaits && r.CanUpdate);
 
     /// <summary>Whether the order asks the machine to put the waiting kernel in first: only with the right to install.</summary>
     public static bool InstallsKernel(RestartReading r) => r.KernelWaits && r.CanUpdate;
@@ -86,6 +86,7 @@ public static class RestartRules
     {
         // a Proxmox host has no restart with a kernel at the agent: what it needs is the plain restart of the machine
         if (host.Proxmox) return host.Online && host.NeedsReboot ? new(host.Id, host.Name, RestartStage.Need, host.NewKernel, Offered: true) { Plain = true } : null;
+        if (host.Container) return null;
         var kernel = r is { } k && (k.KernelWaits || k.NewKernel is { Length: > 0 });
         if (run is { State: RestartStates.Running })
         {

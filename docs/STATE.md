@@ -88,6 +88,7 @@ Owner decisions of 13 Dec: Rechner 1.0 only with the actions; wake through anoth
 
 ## One key for a waiting kernel (branch feat/job-keys, 0.2.0-dev.12)
 - `HostSummary.KernelWaits` and `Proxmox`; one restart need per machine (`NeedsRules`). Every restart of a machine asks the question of `RestartPage` where `RestartRules.Offered`; `RestartMachine` hands over to `StartRestart.Go`, so no road skips the kernel. `RestartFollower` reads the packages anew when a run ends.
+- A container (`virt.kind`, carrier by `bootId` or start, kernel, processors, memory: `Logic/ContainerRules`) has no restart and no shutdown and, with its carrier there, counts in no number. The agent does not send `bootId` yet. Disks in plain words with a window at `/machines/{id}/disk` (`ReadDisk`).
 
 ## Restart of a machine (branch feat/restart-row)
 - Built: table `restarts` (008), `RestartRules`, the host source (JulOS and made-up), start and repair services, `RestartFollower`, the question page, the rows. Spec: handover plan "Restart of a machine".

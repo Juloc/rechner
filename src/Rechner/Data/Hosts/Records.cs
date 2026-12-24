@@ -45,6 +45,9 @@ public enum OriginKind { System, Service, Container, User, Schedule }
 
 public sealed record Origin(OriginKind Kind, string Name);
 
+/// <summary>The start of the kernel a machine runs on: its mark (when the agent tells it), its moment, its version, and the processors and memory it sees.</summary>
+public sealed record MachineBoot(string? BootId, DateTimeOffset Started, string Kernel, int Cpus, long MemBytes);
+
 /// <summary>What the machine bar and the overview know of one machine. Sizes in gigabytes, shares in per cent; the two series are the last values of the live minute (oldest first).</summary>
 public sealed record HostSummary(
     string Id, string Name, HostState State, string Os, string Kernel, int Cores,
@@ -67,6 +70,15 @@ public sealed record HostSummary(
     public bool Proxmox => SaysProxmox || Os.StartsWith("Proxmox", StringComparison.OrdinalIgnoreCase);
     /// <summary>The agent's own word: a real host's system says "Debian GNU/Linux".</summary>
     public bool SaysProxmox { get; init; }
+    /// <summary>It is a container: it is never restarted or shut down from here.</summary>
+    public bool Container { get; init; }
+    /// <summary>What tells which machine a container runs on.</summary>
+    public MachineBoot? Boot { get; init; }
+    /// <summary>The machine of the same list a container runs on, when that is on and clear (<see cref="ContainerRules"/>), and its name.</summary>
+    public string? CarrierId { get; init; }
+    public string? Carrier { get; init; }
+    /// <summary>It counts in the numbers over the table: a container whose carrier is there is a part of that one.</summary>
+    public bool Counted => !(Container && CarrierId is not null);
     public double MemPercent => MemTotalGb > 0 ? 100 * MemUsedGb / MemTotalGb : 0;
     public double DiskPercent => DiskTotalGb > 0 ? 100 * (DiskTotalGb - DiskFreeGb) / DiskTotalGb : 0;
 }

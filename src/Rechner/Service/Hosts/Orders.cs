@@ -17,7 +17,7 @@ public sealed record QuestionOf(string HostId, bool Shutdown = false);
 public sealed record UnitRef(string HostId, string Unit);
 
 /// <summary>What the question before an order shows. <paramref name="Lock"/>: why there is no shutdown, then nothing is asked. <paramref name="Docker"/>: the machine runs Docker, so JulOS may run on it. <paramref name="Guests"/>: other machines run on it.</summary>
-public sealed record OrderQuestion(string Name, bool Online, bool Docker, bool Guests = false, ShutdownLock Lock = ShutdownLock.None);
+public sealed record OrderQuestion(string Name, bool Online, bool Docker, bool Guests = false, ShutdownLock Lock = ShutdownLock.None, string? Carrier = null);
 
 /// <summary>
 /// What the orders share: the machine is one of the person's own, it answers, no other run of this app is at work on it, and the order stands in the person's history (every order, also a refused one of the agent).
@@ -60,8 +60,8 @@ public sealed class ReadOrderQuestion(IHostSource hosts, IHubPerson people) : Se
         if (read.Rows.FirstOrDefault(h => h.Id == c.In.HostId) is not { } m) return Error.NotFound();
         // the system's name too: a machine whose packages could not be read says nothing about its guests
         var guests = m.Proxmox || (await hosts.Updates(person)).Any(u => u.HostId == m.Id && u.Guests);
-        var why = c.In.Shutdown && m.Online ? await PowerOrders.Lock(hosts, person, m) : ShutdownLock.None;
-        return new OrderQuestion(m.Name, m.Online, m.Docker, guests, why);
+        var why = m.Container ? ShutdownLock.Container : c.In.Shutdown && m.Online ? await PowerOrders.Lock(hosts, person, m) : ShutdownLock.None;
+        return new OrderQuestion(m.Name, m.Online, m.Docker, guests, why, m.Carrier);
     }
 }
 
@@ -88,7 +88,8 @@ public sealed class RestartMachine(IHostSource hosts, IHubPerson people, NpgsqlD
     {
         var (error, machine, person) = await Orders.Own(hosts, people, c.Caller, c.In.HostId, c.Ct);
         if (error is not null) return error;
-        if (RestartRules.Offered(machine!, await hosts.ReadRestart(person, c.In.HostId, c.Ct)))
+        if (machine!.Container) return Orders.Refused(ShutdownRules.Code(ShutdownLock.Container));
+        if (RestartRules.Offered(machine, await hosts.ReadRestart(person, c.In.HostId, c.Ct)))
             return permissions.Has(c.Caller.Role, RechnerPermissions.Update) ? await StartRestart.Go(hosts, people, db, ticker, locks, audit, time, c.Caller, c.In.HostId, c.Ct) : Error.Forbidden();
         return await PowerOrders.Send(c.Caller, c.In.HostId, Orders.RebootEvent, hosts, people, db, audit, locks, (who, job) => hosts.Reboot(who, c.In.HostId, job, CancellationToken.None), c.Ct);
     }

@@ -25,8 +25,14 @@ internal static class PowerQuestion
     public static string Keep(string? from, char sign = '?') => from is "overview" or "updates" or "performance" or "processes" or "services" ? sign + "from=" + from : "";
 
     /// <summary>In place of the question: why this machine is not shut down from here.</summary>
-    public static DialogCard No(OrderQuestion q, string back) =>
-        new("power.no_off_title", back, [new El(Tag.P, new T("err.sys." + ShutdownRules.Code(q.Lock)))], [], [new LinkButton(back, "common.close", ButtonKind.Primary) { IconName = Ic.Check }]) { TitleValues = [("name", q.Name)] };
+    public static DialogCard No(OrderQuestion q, string back)
+    {
+        var words = new List<IComponent> { new El(Tag.P, new T("err.sys." + ShutdownRules.Code(q.Lock))) };
+        if (q.Carrier is { } under) words.Add(new El(Tag.P, new Say("power.runs_on", ("name", under))));
+        return new(NoTitle(q.Lock), back, [.. words], [], [new LinkButton(back, "common.close", ButtonKind.Primary) { IconName = Ic.Check }]) { TitleValues = [("name", q.Name)] };
+    }
+
+    public static string NoTitle(ShutdownLock why) => why == ShutdownLock.Container ? "power.no_container_title" : "power.no_off_title";
 
     public static ConfirmDialog Of(OrderQuestion q, bool shutdown, string address, string back, Error? problem)
     {
@@ -56,7 +62,7 @@ public sealed class ShutdownPage(ReadOrderQuestion read, ShutDownMachine order, 
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _q = result.Value;
         // on a phone the bar shows it: the name of the machine is in it
-        _title = new Words(texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage)).With(_q.Lock == ShutdownLock.None ? "power.off_title" : "power.no_off_title", ("name", _q.Name));
+        _title = new Words(texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage)).With(_q.Lock == ShutdownLock.None ? "power.off_title" : PowerQuestion.NoTitle(_q.Lock), ("name", _q.Name));
         _from = c.Query("from");
         if (!_q.Online && Form.Problem is null) c.Redirect(PowerQuestion.Back(_from, _id));
     }
@@ -92,7 +98,7 @@ public sealed class MachineRestartPage(ReadOrderQuestion read, ReadRestartQuesti
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _q = result.Value;
         // on a phone the bar shows it: the name of the machine is in it
-        _title = new Words(texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage)).With("power.restart_title", ("name", _q.Name));
+        _title = new Words(texts.For(c.Caller?.Language, c.Request.Headers.AcceptLanguage)).With(_q.Lock == ShutdownLock.Container ? PowerQuestion.NoTitle(_q.Lock) : "power.restart_title", ("name", _q.Name));
         _from = c.Query("from");
         _kernel = await Offered(c, _id);
         if (!_q.Online && Form.Problem is null) c.Redirect(PowerQuestion.Back(_from, _id));
@@ -113,6 +119,7 @@ public sealed class MachineRestartPage(ReadOrderQuestion read, ReadRestartQuesti
     public override void Define(PageBody page)
     {
         page.TitleOf(_title);
+        if (_q.Lock == ShutdownLock.Container) { page.AddDialog(PowerQuestion.No(_q, PowerQuestion.Back(_from, _id))); return; }
         var address = "/machines/" + Uri.EscapeDataString(_id) + "/restart" + PowerQuestion.Keep(_from);
         if (_kernel is not null) page.AddDialog(RestartPage.Dialog(_kernel, address, PowerQuestion.Back(_from, _id), Form.Problem));
         else page.AddDialog(PowerQuestion.Of(_q, shutdown: false, address, PowerQuestion.Back(_from, _id), Form.Problem));

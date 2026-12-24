@@ -390,4 +390,26 @@ public sealed class RestartPagesTests : IAsyncLifetime
         await Post(MachineRestart, ("confirm", "1"));
         Assert.Equal(["/v1/host/reboot"], _julos.Orders.Select(o => o.Path));
     }
+
+    [Fact]
+    public async Task A_container_is_neither_restarted_nor_shut_down_whoever_asks()
+    {
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/sysinfo", 200, FakeJulos.SysinfoJson.Replace("\"rebootRequired\":false", "\"rebootRequired\":true,\"virt\":{\"kind\":\"container\"}", StringComparison.Ordinal));
+        NewAgent(Reading("idle"));
+        var (_, first) = await Get("/?all=1");
+        // the other made-up agent tells the same start, kernel, processors and memory: it is the carrier
+        Assert.Contains("runs on Old one", first);
+        Assert.DoesNotContain("href=\"" + MachineRestart + "\"", first);
+        foreach (var url in new[] { MachineRestart, "/machines/" + FakeJulos.Heim + "/shutdown" })
+        {
+            var (_, page) = await Get(url);
+            Assert.Contains("This is a container.", page);
+            Assert.DoesNotContain("name=\"confirm\"", page);
+            var answer = await Post(url, ("confirm", "1"));
+            Assert.NotEqual(HttpStatusCode.SeeOther, answer.StatusCode);
+            Assert.Contains("This is a container.", await answer.Content.ReadAsStringAsync());
+        }
+        await Post(Question, ("confirm", "1"));
+        Assert.Empty(_julos.Orders);
+    }
 }

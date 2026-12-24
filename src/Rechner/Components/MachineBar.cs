@@ -51,7 +51,8 @@ public sealed class MachineBar(Machines machines, string path, bool act) : IComp
             if (!act) { RowAction.Gap(ref h); RowAction.Gap(ref h); }
             else
             {
-                IconLink(ref h, "/machines/" + id + "/restart" + from, "restart", "mb.restart");
+                if (on.Container) RowAction.Gap(ref h);
+                else IconLink(ref h, "/machines/" + id + "/restart" + from, "restart", "mb.restart");
                 var free = on.Shutdown == ShutdownLock.None;
                 IconLink(ref h, "/machines/" + id + "/shutdown" + from, free ? "power" : Ic.Lock, free ? "mb.shutdown" : ShutdownRules.MenuKey(on.Shutdown));
             }

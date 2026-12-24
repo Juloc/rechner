@@ -318,6 +318,8 @@ internal sealed class JulosReader : IDisposable
         if (fetchUpdates.Count > 0) await Task.WhenAll(fetchUpdates);
         // the summaries carry the open updates: made again now that the readings are in
         var final = machines.Select(m => m with { Summary = WithUpdates(m.Summary, m.Door.Id) }).ToList();
+        var linked = ContainerRules.Link([.. final.Select(m => m.Summary)]);
+        final = [.. final.Select((m, i) => m with { Summary = linked[i] })];
         if (only is null or "") _updatesOpen = final.Count(m => m.Summary.UpdatesOpen > 0);
         // as old as its oldest part, so no reading is kept longer than 5 s
         return new(oldest, HostProblem.None, final);
@@ -369,7 +371,7 @@ internal sealed class JulosReader : IDisposable
         if (sys.Temps.Count > 0) Push(h.Id, "temp", sys.Temps.Max(t => t.C));
         for (var i = 0; i < Math.Min(sys.Disks.Count, 4); i++) Push(h.Id, "disk" + i, sys.Disks[i].Percent);
         for (var i = 0; i < sys.CpuCores.Count; i++) Push(h.Id, "core" + i, sys.CpuCores[i]);
-        return new(h, sys, HostProblem.None, netIn, netOut, Summary(h, sys, 0, 0, false) with { NetIn = netIn, NetOut = netOut });
+        return new(h, sys, HostProblem.None, netIn, netOut, Summary(h, sys, 0, 0, false) with { NetIn = netIn, NetOut = netOut, Boot = new(sys.BootId, now.AddSeconds(-sys.UptimeSeconds), sys.Kernel, sys.Cpus, sys.MemTotal) });
     }
 
     private static HostSummary Down(AgentMap.DoorHost h, HostProblem problem) =>
@@ -392,8 +394,9 @@ internal sealed class JulosReader : IDisposable
             Disks = [.. s.Disks.Take(8).Select(d => new DiskUse(d.Mount, Math.Round(d.TotalBytes / Gb, 1), Math.Round((d.TotalBytes - d.FreeBytes) / Gb, 1)))],
             NewKernel = s.NewKernel is { Length: > 0 },
             SaysProxmox = s.Proxmox == true,
+            Container = s.Container,
             // an agent that names no abilities at all does not say whether there is Docker either
-            Shutdown = ShutdownRules.Known(s.Os.Length > 0 ? s.Os : h.Os ?? "", s.Proxmox, h.Agent is { Caps.Count: > 0 } ? RunsDocker(h) : null),
+            Shutdown = ShutdownRules.Known(s.Os.Length > 0 ? s.Os : h.Os ?? "", s.Proxmox, h.Agent is { Caps.Count: > 0 } ? RunsDocker(h) : null, s.Container),
         };
     }
 

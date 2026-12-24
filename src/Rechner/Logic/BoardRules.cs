@@ -267,7 +267,7 @@ public static class BoardRules
     }
 
     /// <summary>The machines that need a restart of their own (the agent's word), as long as it is true.</summary>
-    public static IReadOnlySet<string> Rebooting(IReadOnlyList<HostSummary> hosts) => hosts.Where(h => h.NeedsReboot).Select(h => h.Name).ToHashSet(StringComparer.Ordinal);
+    public static IReadOnlySet<string> Rebooting(IReadOnlyList<HostSummary> hosts) => hosts.Where(h => h.NeedsReboot && !h.Container).Select(h => h.Name).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>Whether something runs, or ran to its end within the last hour.</summary>
     public static bool Lately(UpdateBoard board, DateTimeOffset now) =>

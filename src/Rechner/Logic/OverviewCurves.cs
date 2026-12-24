@@ -7,7 +7,7 @@ public static class OverviewCurves
 
     public static OverviewNumbers Of(IReadOnlyList<MachineFacts> machines, DateTimeOffset now)
     {
-        var on = machines.Where(m => m.Host.Online).ToList();
+        var on = machines.Where(m => m.Host.Online && m.Host.Counted).ToList();
         var from = now.AddHours(-1);
         // per machine and place: the mean of its minutes; then over the machines
         var places = on.SelectMany(m => m.History.Recent.Where(r => r.At > from).GroupBy(r => r.At.ToUnixTimeSeconds() / (60 * Step))
