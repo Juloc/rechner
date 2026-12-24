@@ -165,7 +165,7 @@ internal sealed class NeedsPart(OverviewData data, string self, OverviewQueryStr
             case NeedKind.Disk:
                 var percent = Fmt.Percent(ref h, n.Value);
                 var room = n.Days is { } days
-                    ? T(ref h, (int)Math.Floor(days) == 1 ? "need.disk.day" : "need.disk.days", ("n", ((int)Math.Floor(days)).ToString(CultureInfo.InvariantCulture)))
+                    ? T(ref h, Whole(days) == 1 ? "need.disk.day" : "need.disk.days", ("n", Whole(days).ToString(CultureInfo.InvariantCulture)))
                     : T(ref h, "need.disk.free", ("gb", Fmt.Gb(ref h, n.FreeGb)));
                 return ("disk", T(ref h, "need.disk.title", ("mount", n.Subject)), On(percent + ", " + room));
             case NeedKind.Security:
