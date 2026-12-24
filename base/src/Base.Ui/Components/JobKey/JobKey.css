@@ -45,16 +45,12 @@
 .jk-bar .jk-l > .icon { width: 22px; height: 22px; }
 .jk-bar:is(.round, .jk-icon) { width: var(--touch); grid-template-columns: minmax(0, 1fr); container: jk / inline-size; }
 .top-acts > .jk-bar.top-x { display: none; }
-.dock-acts > .jk-bar .btn:is(.jk-key, .jk-link) { height: 46px; min-height: 0; border-radius: var(--r-btn); }
 .dock-acts > .jk-bar .jk-say { inset-block: auto calc(100% + 4px); }      /* the dock is at the foot of the page: the sentence of a fault stands above it */
 .actions-dock.short .dock-acts > .jk-bar { width: 50px; grid-template-columns: minmax(0, 1fr); container: jk / inline-size; }
-.actions-dock.short .dock-acts > .jk-bar .btn:is(.jk-key, .jk-link) { width: 50px; height: 46px; border-radius: var(--r-btn); }
 /* moved into the "more" menu: a line of the menu that goes on running */
 .menu > .jk-bar { width: 100%; grid-template-columns: minmax(0, 1fr); }
-.menu > .jk-bar .btn:is(.jk-key, .jk-link) { width: 100%; }
 @media (max-width: 899px) {
   .top-acts > .jk-bar { width: 40px; grid-template-columns: minmax(0, 1fr); container: jk / inline-size; }
   .top-acts > .jk-bar.round { width: var(--touch); }
-  .top-acts > .jk-bar:not(.round) .btn:is(.jk-key, .jk-link) { width: 40px; height: 40px; }
   .shell-head .top-acts > .jk-bar.top-key { display: var(--k, inline-grid); }
 }

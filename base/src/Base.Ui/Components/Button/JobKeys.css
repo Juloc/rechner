@@ -20,3 +20,10 @@
   .jk .btn.jk-key .jk-ring { inset: 1px; width: auto; height: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .btn.jk-key .jk-ring { animation: none; } .btn.jk-key .jk-fill { transition: none; } }
+/* the key as an action of a page's bar (decision 1027; its place and width: JobKey.css): the size of the key there */
+.dock-acts > .jk-bar .btn:is(.jk-key, .jk-link) { height: 46px; min-height: 0; border-radius: var(--r-btn); }
+.actions-dock.short .dock-acts > .jk-bar .btn:is(.jk-key, .jk-link) { width: 50px; height: 46px; border-radius: var(--r-btn); }
+.menu > .jk-bar .btn:is(.jk-key, .jk-link) { width: 100%; }
+@media (max-width: 899px) {
+  .top-acts > .jk-bar:not(.round) .btn:is(.jk-key, .jk-link) { width: 40px; height: 40px; }
+}
