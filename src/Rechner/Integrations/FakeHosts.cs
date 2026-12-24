@@ -78,7 +78,7 @@ public sealed partial class FakeHosts(TimeProvider time, FakeSet? set = null) : 
 
     public ValueTask<HostReading<HostSummary>> Hosts(string? person) => new(HostReading<HostSummary>.Of(Summaries()));
 
-    private IReadOnlyList<HostSummary> Summaries() => Off(set?.Fleet == true ? [.. MadeUp(set.Case).Select(m => m.Host)] : Four());
+    private IReadOnlyList<HostSummary> Summaries() => Off(set?.Fleet == true ? [.. MadeUp(CaseNow).Select(m => m.Host)] : Four());
 
     private IReadOnlyList<HostSummary> Four()
     {
@@ -106,6 +106,8 @@ public sealed partial class FakeHosts(TimeProvider time, FakeSet? set = null) : 
     public ValueTask<HostReading<HostSummary>> UpdateHosts(string? person)
     {
         var all = Summaries();
+        // the case of a waiting kernel shows its machines on the updates page too
+        if (KernelWaiting) return new(HostReading<HostSummary>.Of(all));
         var office = all.First(h => h.Id == Werk);
         var laptop = all.First(h => h.Id == Win);
         if (set?.Big == true) return new(HostReading<HostSummary>.Of(FakeBigSet.Machines(all)));
@@ -309,6 +311,8 @@ public sealed partial class FakeHosts(TimeProvider time, FakeSet? set = null) : 
         var elapsed = restarted ? Elapsed(r.At) : 0;
         var kernel = hostId == Heim ? "6.12.119" : null;
         RestartReading reading = new(Needed: Waits(hostId), NewKernel: Waits(hostId) ? kernel : null, KernelWaits: Waits(hostId) && hostId == Heim, CanReboot: true, CanUpdate: true);
+        // the real case: nothing is in yet, the kernel only waits
+        if (KernelWaiting && hostId == Heim) reading = reading with { Needed = false, NewKernel = null };
         if (restarted && elapsed < 3600)
         {
             var caddy = new[] { new RestartItem("Caddy", "address") };
@@ -381,7 +385,7 @@ public sealed partial class FakeHosts(TimeProvider time, FakeSet? set = null) : 
             U("KB5048667", "26100.2454", "26100.2605", PackageKind.Security, 1_000_000, Ms), U("KB5048652", "4.8.9290", "4.8.9300", PackageKind.Normal, 74_219, Ms),
         ];
         var read = time.GetUtcNow().AddHours(-3);
-        if (set?.Fleet == true) return Installs(FleetPackages(heim, U, read));
+        if (set?.Fleet == true) return Installs(FleetPackages(heim, U, read, KernelWaiting));
         IReadOnlyList<HostUpdates> list =
         [
             new(Heim, "Home server", HostState.On, CopyKind.Btrfs, heim.Count, heim.Count(p => p.Kind == PackageKind.Security), true, heim, ListsCheckedAt: read),
