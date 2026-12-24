@@ -108,6 +108,14 @@ public sealed partial class ActTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Every_tile_of_every_machine_opens_also_when_the_chosen_one_is_a_warning()
+    {
+        foreach (var id in new[] { "heim", "werk", "pve" })
+            foreach (var tile in new[] { "cpu", "mem", "temp", "disk0", "disk1" })
+                Assert.True((await Get("/performance?host=" + id + "&tile=" + tile, _admin)).Status == HttpStatusCode.OK, id + " " + tile);
+    }
+
+    [Fact]
     public async Task After_an_order_the_person_is_back_on_the_page_they_came_from_and_never_on_an_address_of_the_request()
     {
         Assert.Contains("/machines/pve/shutdown?from=services", (await Get("/services?host=pve", _admin)).Body);

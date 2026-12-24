@@ -47,7 +47,8 @@ public sealed class PerfTiles(PerformanceData data, string chosen, string path) 
         h.Open(Tag.Div); h.Class("rk-tiles"u8); h.Set(Attr.Role, "group"); h.AttrT(Attr.AriaLabel, "perf.tiles");
         foreach (var t in data.Tiles)
         {
-            h.Open(Tag.A); h.Class("rk-tile"u8); if (t.Id == chosen) { h.Class("on"u8); h.Set(Attr.AriaCurrent, "true"); } if (t.Warn) h.Class("w"u8);
+            h.Open(Tag.A); h.Class("rk-tile"u8); if (t.Id == chosen) h.Class("on"u8); if (t.Warn) h.Class("w"u8);
+            if (t.Id == chosen) h.Set(Attr.AriaCurrent, "true");
             h.Set(Attr.Href, path + "?host=" + data.Host.Id + "&tile=" + t.Id);
             h.Open(Tag.Span); h.Class("rm"u8); MetricWords.Title(ref h, t); h.Close(Tag.Span);
             h.Open(Tag.B); h.Text(MetricWords.Value(ref h, t)); h.Close(Tag.B);
