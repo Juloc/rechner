@@ -307,8 +307,8 @@ internal static class MachineTable
                 RowAction.Link(ref h, "/performance?host=", x.Id, "", "nav.performance", "activity");
                 RowAction.Link(ref h, "/processes?host=", x.Id, "", "nav.processes", "list");
                 // the restart of a machine asks the right question itself; who may only update has the question of a restart the machine waits for
-                if (act) RowAction.Link(ref h, "/machines/", x.Id, "/restart", "mb.restart", "refresh", dialog: true);
-                else if (update && (x.NeedsReboot || x.KernelWaits) && !x.Proxmox) RowAction.Link(ref h, "/updates/system:", x.Id, "/restart", "mb.restart", "refresh", dialog: true);
+                if (act) RowAction.Link(ref h, "/machines/", x.Id, "/restart", "mb.restart", "restart", dialog: true);
+                else if (update && (x.NeedsReboot || x.KernelWaits) && !x.Proxmox) RowAction.Link(ref h, "/updates/system:", x.Id, "/restart", "mb.restart", "restart", dialog: true);
                 else RowAction.Gap(ref h);
                 if (act && x.Shutdown != ShutdownLock.None) RowAction.Link(ref h, "/machines/", x.Id, "/shutdown", ShutdownRules.MenuKey(x.Shutdown), Ic.Lock, dialog: true);
                 else if (act) RowAction.Link(ref h, "/machines/", x.Id, "/shutdown", "mb.shutdown", "power", dialog: true);
