@@ -77,7 +77,7 @@ internal sealed class NotificationsPage(ReadNotifications read, MarkNotification
     }
 }
 
-/// <summary>The list alone, as the centre of the desk and the sheet of the phone fetch it when they open and when a notification arrives (a part, PERF-01); <c>?next=</c> is the page the forms come back to (a path of this server). Opened by its address, a small page.</summary>
+/// <summary>The list alone, the newest 100 (the most the service gives; older ones are on the page), as the centre of the desk and the sheet of the phone fetch it when they open and when a notification arrives (a part, PERF-01); <c>?next=</c> is the page the forms come back to (a path of this server). Opened by its address, a small page.</summary>
 [Part(NotifyHost.PanelAt, Permissions.Session)]
 internal sealed class NotificationsPanelPart(ReadNotifications read, BaseAppOptions options, AppId app) : Part
 {
@@ -91,7 +91,7 @@ internal sealed class NotificationsPanelPart(ReadNotifications read, BaseAppOpti
     {
         _app = options.NameOnPage(c);
         _next = RequestChecks.LocalOrNull(c.Query("next"));
-        var result = await c.Run(read, new NotificationQuery(null, null, 30));
+        var result = await c.Run(read, new NotificationQuery(null, null, 100));
         if (!result.Ok) { c.Fail(result.Error!); return; }
         _list = result.Value;
     }

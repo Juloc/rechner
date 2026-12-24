@@ -123,6 +123,6 @@
 .ur-do > form, .ur-do > form > .btn, .ur-do > .btn { width: 100%; justify-content: center; }
 @container ur-list (max-width: 559px) {
   .ur-row.has-do:not(.is-own) .ur-slot { width: var(--touch); }
-  .ur-row.has-do.is-own .ur-slot { width: 9.25rem; }
+  .ur-row.has-do.is-own .ur-slot { width: 10.25rem; }
 }
 @container ur-list (max-width: 479px) { .ur-row.has-do.is-ok .ur-skip { display: inline-flex; } }

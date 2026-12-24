@@ -667,3 +667,6 @@ updcode.database_major = die Datenbank müsste mit umziehen
 updcode.not_newer = es läuft schon eine neuere Version
 host.add = Rechner hinzufügen
 host.manage = In JulOS verwalten
+updcode.network_lost = das Netz der App fehlt
+updcode.no_address_range = Docker hat kein freies Netz mehr
+updcode.side_file_missing = eine Datei der App fehlt
