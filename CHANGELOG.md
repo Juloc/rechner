@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Fixed: "Check for updates", skipping and showing an update again gave no notice when nothing on the page changed (base 2.0.1-dev.124).
 - An arrow before the heading leads back; in a window of a desk it stands in the title bar. A page of an update shows one way back instead of two (base 2.0.1-dev.119).
 - A process opened from a searched, filtered or sorted list keeps that list when the panel closes.
 - A restarted service says that the restart is ordered. Skipping and showing an update again says so in the list.

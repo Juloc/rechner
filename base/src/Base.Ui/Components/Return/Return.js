@@ -4,6 +4,9 @@
 // The arrow before the heading on a computer (BackArrow) is one of those links. In a window of a desk (Kit/dock.js) the page says whether it can go back ({can}) and goes back when the desk asks; once the desk says it draws
 // the arrow itself, the page's own is taken out (remembered for the session). No address is ever in such a message.
 // base sends no referrer, so the browser hides the address of an earlier document: each entry keeps its own in its state ({u, y, posted, auto}).
+// A page that has a way of its own inside one address (the folders of an explorer) says so after each step, from DOMContentLoaded on: document.dispatchEvent(new CustomEvent('base:way', { detail: { up, inside } })). `up` is the address
+// one level up (null: at the top), `inside(at)` says whether the view on screen is further in than `at`, the address of this page the person came to first. Inside, the arrow leads up; else to the place they came from, and up only when
+// there is none. A press for up asks the page first ('base:up', cancelable), so it can take the step in place; the address is followed when it does not.
 // A link with data-back goes to that very entry. A form posts up to five such places in _back; the server takes the first when the post finished something (PageHost, BackPlaces).
 import { onPage } from './dom.js';
 
@@ -22,6 +25,9 @@ export function walk(entries, index, most = MOST) {
   }
   return found;
 }
+
+/** The address of the page on screen the person came to first: the oldest entry of the same path after the place before (`from` its position, -1 without one). */
+export const cameTo = (entries, index, from) => entries.slice(from + 1, index + 1).find((one) => one.at && pathOf(one.at) === pathOf(entries[index]?.at))?.at ?? null;
 
 /** The lines of the field: the places, for a button of a page (`own` false) the page itself first; "" when there is nothing to say. */
 export function lines(here, found, own) {
@@ -115,21 +121,38 @@ function onSubmit(event) {
   keep({ y: Math.round(scrollY), ...(places.own ? { posted: true } : {}), auto: sendsItself() });
 }
 
+// the page's own way (base:way), null on every other page
+let way = null;
+function wayUp() {
+  if (!way?.up) return null;
+  const to = before()[0];
+  if (!to) return way.up;
+  const all = history_(), first = cameTo(all, nav().currentEntry.index, all.findIndex((one) => one.key === to.key));
+  return first && way.inside(first) ? way.up : null;
+}
+
+function onWay(event) {
+  const { up, inside } = event.detail ?? {};
+  way = { up: typeof up === 'string' && new URL(up, location.href).origin === location.origin ? up : null, inside: typeof inside === 'function' ? inside : () => false };
+  aim();
+  tellDesk();
+}
+
 // the links of the page that lead back: the head's Back, the cross and Cancel of a card that is the page (the cross is marked by the server, Cancel is the link of the foot to the same address)
 function aim() {
-  if (!nav() || document.querySelector('b-back')) return;
+  if ((!nav() && !way) || document.querySelector('b-back')) return;
   for (const card of document.querySelectorAll('dialog.sheet.as-page')) {
     const cross = card.querySelector('.sheet-head a[data-back]');
     if (cross) for (const a of card.querySelectorAll('.sheet-foot a[href]')) if (a.href === cross.href && !a.hasAttribute('data-dialog')) a.setAttribute('data-back', '');
   }
-  const to = before()[0];
+  const to = before()[0], up = wayUp();
   for (const a of document.querySelectorAll('a[data-back]')) {
     a.dataset.written ??= a.getAttribute('href') ?? '';
-    const at = to && goesBack(a.dataset.written) ? to.at : a.dataset.written;
+    const at = up && a.matches('.head-arrow') ? up : to && goesBack(a.dataset.written) ? to.at : a.dataset.written;
     if (at) { a.setAttribute('href', at); a.removeAttribute('aria-disabled'); }
     else { a.removeAttribute('href'); a.setAttribute('aria-disabled', 'true'); }      // only the arrow is ever without both
   }
-  document.documentElement.classList.toggle('can-back', !!to);
+  document.documentElement.classList.toggle('can-back', !!to || !!up);
 }
 
 // a way back to another view of this very page is that view, not the place before
@@ -140,7 +163,13 @@ function onClick(event) {
   if (!a || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   const media = a.matches('.head-arrow') && document.querySelector('b-back a[href]');      // a details page of media leads back its own way (MediaBack.js)
   if (media) { event.preventDefault(); media.click(); return; }
-  if (a.target || a.hasAttribute('data-dialog') || a.closest('b-back') || a.closest('dialog:modal') || !nav()) return;
+  if (a.target || a.hasAttribute('data-dialog') || a.closest('b-back') || a.closest('dialog:modal')) return;
+  const up = a.matches('.head-arrow') ? wayUp() : null;
+  if (up) {
+    if (!document.dispatchEvent(new CustomEvent('base:up', { cancelable: true, detail: { up } }))) event.preventDefault();
+    return;
+  }
+  if (!nav()) return;
   const to = before()[0], written = a.dataset.written ?? a.getAttribute('href') ?? '';
   if (!to || !goesBack(written)) return;
   event.preventDefault();
@@ -149,14 +178,23 @@ function onClick(event) {
 
 // ---- a window of a desk (Kit/dock.js) ----
 
+const bare = (path) => path.replace(/\/+$/, '');
+/** Whether a written way back is somewhere to go: not the path of the own desk (`desk`, null outside its windows), which is the desk itself and no page of the window (decision 1065). */
+export const leadsBack = (written, base, desk) => !!written && (desk === null || bare(new URL(written, base).pathname) !== bare(desk));
+// the path of the desk around this window, when the window belongs to this app's own desk (decision 507); a desk of another origin cannot be read, and there "/" is this app's own start
+function ownDesk() {
+  try { return document.querySelector('.shell.in-desk') ? window.parent.document.querySelector('b-desk')?.dataset.deskPath ?? null : null; } catch { return null; }
+}
+const wayOut = (a) => leadsBack(a.dataset.written ?? a.getAttribute('href'), location.href, ownDesk());
+
 /** Whether there is somewhere to go back to: an earlier page, or a way back the page wrote. */
-const canBack = () => before().length > 0 || [...document.querySelectorAll('a[data-back]')].some((a) => (a.dataset.written ?? a.getAttribute('href')));
+const canBack = () => before().length > 0 || !!wayUp() || [...document.querySelectorAll('a[data-back]')].some(wayOut);
 const tellDesk = () => globalThis.baseDesk?.back?.(canBack());
 
 // the desk's arrow is pressed: what the person would press in the page, so an edit still asks before it is left; a dialog that is open closes first
 function deskBack() {
   const open = document.querySelector('dialog:modal .sheet-head a[href]');
-  const link = open ?? document.querySelector('a.head-arrow[href], a[data-back][href]');
+  const link = open ?? [...document.querySelectorAll('a.head-arrow[href], a[data-back][href]')].find((a) => before().length > 0 || (a.matches('.head-arrow') && wayUp()) || wayOut(a));
   if (link) link.click();
   else if (before()[0]) nav().traverseTo(before()[0].key);
 }
@@ -197,16 +235,17 @@ function arrive(restored) {
 
 function start() {
   const api = nav();
-  if (!api) { desk(); globalThis.baseDesk?.back?.(!!document.querySelector('a[data-back][href]')); return; }
+  document.addEventListener('base:way', onWay);
+  document.addEventListener('click', onClick);
+  if (!api) { desk(); globalThis.baseDesk?.back?.([...document.querySelectorAll('a[data-back][href]')].some(wayOut)); return; }
   desk();
-  onPage(() => { keep({ auto: sendsItself() }); aim(); tellDesk(); });      // also after a soft page change (decision 880)
+  onPage(() => { way = null; keep({ auto: sendsItself() }); aim(); tellDesk(); });      // also after a soft page change (decision 880)
   arrive(false);
   addEventListener('pageshow', (event) => { if (event.persisted) { arrive(true); aim(); tellDesk(); } });
   api.addEventListener('currententrychange', () => { keep({}); tellDesk(); });
   addEventListener('pagehide', leave);
   addEventListener('scrollend', leave, { passive: true });
   document.addEventListener('click', leave, true);
-  document.addEventListener('click', onClick);
   addEventListener('submit', onSubmit);
 }
 
