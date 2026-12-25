@@ -78,12 +78,13 @@ public sealed class ProcessesPage(ReadProcesses read, HostsTicker ticker) : Page
 
     private Column<ProcessInfo>[] Columns(HostSummary host)
     {
-        var hostId = host.Id;
+        // the panel keeps search, filter, order and form of the list: closing it comes back to them
+        var here = Address();
         var panel = new Func<ProcessInfo, string>(p => ProcessRef.Of(HostIndex(host), p.Pid).ToString());
         var ramTotalMb = Math.Max(1, host.MemTotalGb * 1024);
         return
         [
-            new("proc.col.name", (ref Html h, ProcessInfo p) => h.Text(p.Name)) { SortKey = "name", Width = ColumnWidth.Medium, Link = (ref Html h, ProcessInfo p) => { if (p.State != ProcState.Ended) h.Set(Attr.Href, "/processes?host=" + hostId + "&panel=" + panel(p)); } },
+            new("proc.col.name", (ref Html h, ProcessInfo p) => h.Text(p.Name)) { SortKey = "name", Width = ColumnWidth.Medium, Link = (ref Html h, ProcessInfo p) => { if (p.State != ProcState.Ended) h.Set(Attr.Href, here + "&panel=" + panel(p)); } },
             new("proc.col.state", static (ref Html h, ProcessInfo p) => Tags.Process(ref h, p.State)) { SortKey = "state", State = true },
             new("proc.col.origin", static (ref Html h, ProcessInfo p) => Origin(ref h, p)) { SortKey = "origin", From = ColumnFrom.M, Width = ColumnWidth.Medium },
             new("proc.col.pid", static (ref Html h, ProcessInfo p) => { if (p.State != ProcState.Ended) h.Number(p.Pid); }) { SortKey = "pid", End = true, From = ColumnFrom.M, PhoneHide = true },
@@ -123,7 +124,9 @@ public sealed class ProcessesPage(ReadProcesses read, HostsTicker ticker) : Page
             children = p => map.TryGetValue(p.Pid, out var kids) ? kids : null;
         }
         var sel = Chosen();
-        IComponent empty = host.Online ? new EmptyState(Ic.Search, "proc.none", "proc.none_text") : new EmptyState("power", "host.is_off", "host.is_off_text");
+        // no process at all is not a search that found nothing: there is nothing to change
+        IComponent empty = !host.Online ? new EmptyState("power", "host.is_off", "host.is_off_text")
+            : _list!.Counts.All == 0 ? new EmptyState(Ic.List, "proc.empty", "proc.empty_text") : new EmptyState(Ic.Search, "proc.none", "proc.none_text");
         var open = _list!.Panel;
         var table = new Table<ProcessInfo>(rows, Columns(host), "proc.none")
         {
@@ -134,7 +137,7 @@ public sealed class ProcessesPage(ReadProcesses read, HostsTicker ticker) : Page
             Off = static p => p.State == ProcState.Ended,
             Panel = new TablePanel<ProcessInfo>("/processes/", "/panel", p => ProcessRef.Of(index, p.Pid)) { Has = static p => p.State != ProcState.Ended, IsOpen = p => open is not null && p.Pid == open.Pid },
             RowMenu = new TableMenu<ProcessInfo>(p => p.State == ProcState.Ended ? ProcessRef.Ended(index, p.Pid) : ProcessRef.Of(index, p.Pid),
-                MenuItem.Link("act.details", "/processes?host=" + host.Id + "&panel=" + TableMenu<ProcessInfo>.IdMark, "info").Not("ended"),
+                MenuItem.Link("act.details", Address() + "&panel=" + TableMenu<ProcessInfo>.IdMark, "info").Not("ended"),
                 MenuItem.Link("act.priority_menu", "/soon/priority", "sliders").Not("ended"),
                 MenuItem.Link("act.copy_command", "/soon/copy", "copy").Not("ended"),
                 MenuItem.Separator(),

@@ -146,6 +146,22 @@ public sealed class JulosPagesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_panel_opened_from_a_searched_list_keeps_the_search()
+    {
+        var list = await Page("/processes?host=" + FakeJulos.Heim + "&q=curl");
+        Assert.Matches("href=\"/processes\\?host=" + FakeJulos.Heim + "&amp;q=curl&amp;panel=[0-9a-f-]+\"", list);
+    }
+
+    [Fact]
+    public async Task No_list_at_all_is_not_said_to_be_a_search_without_a_hit()
+    {
+        _julos.SetAgent(FakeJulos.Heim, "/v1/host/processes", 200, """{"processes":[],"count":0,"truncated":false}""");
+        var html = await Page("/processes?host=" + FakeJulos.Heim);
+        Assert.Contains("No processes known", html);
+        Assert.DoesNotContain("Change the search or the filter.", html);
+    }
+
+    [Fact]
     public async Task The_command_line_stands_in_the_panel_of_the_signed_in_person_and_nowhere_in_a_log()
     {
         var list = await Page("/processes?host=" + FakeJulos.Heim);
