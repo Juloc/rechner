@@ -4,6 +4,12 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- An arrow before the heading leads back; in a window of a desk it stands in the title bar. A page of an update shows one way back instead of two (base 2.0.1-dev.119).
+- A process opened from a searched, filtered or sorted list keeps that list when the panel closes.
+- A restarted service says that the restart is ordered. Skipping and showing an update again says so in the list.
+- Fixed: "Skip" on the page of an update changed nothing on the screen.
+- A machine that sent no list of processes or services says so instead of "nothing matches".
+- The key that stops a service shows the stop sign, its restart the restart sign, and "Show it again" an undo arrow.
 - The window of a full disk no longer promises that the machine keeps running: what lies on the disk may stop, on a Proxmox host the machines whose disk lies there.
 - Fixed: opened from the home screen of a phone the app showed the sign-in although the person was signed in (base 2.0.1-dev.106).
 - For development: `?case=kernel` shows the made-up machines with a waiting system kernel.
