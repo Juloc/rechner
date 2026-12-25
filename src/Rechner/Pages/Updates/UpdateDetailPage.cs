@@ -43,12 +43,13 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
         if (form.Get("skip") == "1")
         {
             var put = await c.Run(skip, new SkipInput(id, form.Get("mark") ?? ""));
-            return put.Ok ? PageResult.Redirect("/updates") : UpdatesPage.Answer(put.Error!);
+            // stays here: the key swaps only this page's parts, so a way to the list would change nothing on the screen
+            return put.Ok ? PageResult.Redirect("/updates/" + id, "upd.skip_done") : UpdatesPage.Answer(put.Error!);
         }
         if (form.Get("unskip") == "1")
         {
             var back = await c.Run(unskip, id);
-            return back.Ok ? PageResult.Redirect("/updates/" + id) : UpdatesPage.Answer(back.Error!);
+            return back.Ok ? PageResult.Redirect("/updates/" + id, "upd.unskip_done") : UpdatesPage.Answer(back.Error!);
         }
         if (id.StartsWith("system:", StringComparison.Ordinal))
             return c.Allows(RechnerPermissions.Update) ? PageResult.Redirect(SystemInstallPage.Address(id)) : PageResult.Fail(Error.Forbidden());
@@ -67,8 +68,6 @@ public sealed class UpdateDetailPage(ReadUpdate read, StartUpdate start, SkipUpd
             page.Add(_detail.Problem != HostProblem.None ? ProblemView.For(_detail.Problem, false) : BoardView.SourceNotice(_detail.Source));
             return;
         }
-        // no page head on a wide screen: the head card says it, the way back stands above it; on a phone the bar has both
-        page.Add(new BackLink("/updates", "upd.back") { WideOnly = true });
         if (row.Kind == BoardRow.System) { SystemPackages(page, row); return; }
         page.TitleOf(row.Kind == UpdateStates.Agent ? _words["upd.agent"] : row.Name).HeadInBar();
         Top(page, row);
@@ -352,7 +351,7 @@ internal static class DetailKeys
             keys.Add(new JobKey(Address(row), "upd.search_now") { Id = "det-search", IconName = "search", Kind = ButtonKind.Primary, Parts = Look, Fields = [("search", "1")] });
         if (Main(detail) is { } main) keys.Add(main);
         if (detail.Skipped)
-            keys.Add(new JobKey(Address(row), "upd.show_again") { Id = "det-skip", IconName = "refund", Kind = ButtonKind.Quiet, Parts = Run, Fields = [("unskip", "1")] });
+            keys.Add(new JobKey(Address(row), "upd.show_again") { Id = "det-skip", IconName = Ic.Undo, Kind = ButtonKind.Quiet, Parts = Run, Fields = [("unskip", "1")] });
         // while it runs the skip key stays, locked: a key of the bar cannot go away in place
         else if (SkipRules.CanSkip(row) || running)
             keys.Add(new JobKey(Address(row), "upd.skip")

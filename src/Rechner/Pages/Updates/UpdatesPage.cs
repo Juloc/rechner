@@ -46,12 +46,12 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
         if (form.Get("skip") is { Length: > 0 } put)
         {
             var skipped = await c.Run(skip, new SkipInput(put, form.Get("mark") ?? ""));
-            return skipped.Ok ? Back(form) : Answer(skipped.Error!);
+            return skipped.Ok ? Back(form, "upd.skip_done") : Answer(skipped.Error!);
         }
         if (form.Get("unskip") is { Length: > 0 } back)
         {
             var shown = await c.Run(unskip, back);
-            return shown.Ok ? Back(form) : Answer(shown.Error!);
+            return shown.Ok ? Back(form, "upd.unskip_done") : Answer(shown.Error!);
         }
         if (form.Get("fix") is { Length: > 0 } broken)
         {
@@ -67,11 +67,11 @@ public sealed class UpdatesPage(ReadUpdateBoard read, StartUpdate start, StartAl
     }
 
     // back to the machine the key stands at: without script the page opens there (with script it keeps its exact place)
-    private static PageResult Back(FormData form)
+    private static PageResult Back(FormData form, string? notice = null)
     {
         var at = form.Get("at");
         var known = at is { Length: >= 2 and <= 4 } && at[0] == 'g' && (at[1..] is "a" or "s" || at[1..].All(char.IsAsciiDigit));
-        return PageResult.Redirect(known ? "/updates#" + at : "/updates");
+        return PageResult.Redirect(known ? "/updates#" + at : "/updates", notice);
     }
 
     // a refusal shows above the list; an id that is not theirs or a missing right is the usual answer

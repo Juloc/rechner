@@ -116,6 +116,15 @@ public sealed class SkipPagesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_skip_on_the_page_of_an_update_stays_there_so_its_keys_change()
+    {
+        var mark = Mark(await Page("/updates"), Todo);
+        var answer = await Post("/updates/" + Todo, _token, ("skip", "1"), ("mark", mark));
+        Assert.Equal("/updates/" + Todo, answer.Headers.Location!.OriginalString);
+        Assert.Contains("Show it again", await Page("/updates/" + Todo));
+    }
+
+    [Fact]
     public async Task A_version_that_is_no_longer_the_one_seen_is_not_skipped()
     {
         var answer = await Post("/updates", _token, ("skip", Todo), ("mark", "1.3.0"));
