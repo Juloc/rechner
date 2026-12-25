@@ -62,7 +62,9 @@ public sealed class ServicesPage(ReadServices read, HostsTicker ticker) : Page
     {
         if (_list!.Machines.Failed) return LiveNumbers.Under(_list.Machines, "/services", _act, ProblemView.For(_list.Machines.Problem, _list.Machines.Selected is not null));
         var host = _list.Machines.Selected!;
-        IComponent empty = host.Online ? new EmptyState(Ic.Search, "svc.none", "svc.none_text") : new EmptyState("power", "host.is_off", "host.is_off_text");
+        // no service at all is not a search that found nothing: there is nothing to change
+        IComponent empty = !host.Online ? new EmptyState("power", "host.is_off", "host.is_off_text")
+            : _list.Counts.All == 0 ? new EmptyState(Ic.List, "svc.empty", "svc.empty_text") : new EmptyState(Ic.Search, "svc.none", "svc.none_text");
         var table = new Table<MachineService>(_list!.Rows, Columns, "svc.none")
         {
             LabelKey = "svc.title", Explorer = true, Head = Bar(), Empty = empty,
@@ -71,8 +73,8 @@ public sealed class ServicesPage(ReadServices read, HostsTicker ticker) : Page
                 var running = s.State is ServiceState.Run or ServiceState.Start;
                 // the name in the address also tells the rows apart, so the live region changes the right one
                 var of = "?s=" + Uri.EscapeDataString(s.Name);
-                RowAction.Link(ref h, "/soon/", running ? "stop" : "start", of, running ? "act.stop" : "act.start", running ? "pause" : "play");
-                if (_act) RowAction.Link(ref h, "/machines/", host.Id, "/service?s=" + Uri.EscapeDataString(s.Name) + "&from=services", "act.restart", "refresh", dialog: true);
+                RowAction.Link(ref h, "/soon/", running ? "stop" : "start", of, running ? "act.stop" : "act.start", running ? "stop" : "play");
+                if (_act) RowAction.Link(ref h, "/machines/", host.Id, "/service?s=" + Uri.EscapeDataString(s.Name) + "&from=services", "act.restart", "restart", dialog: true);
                 else RowAction.Gap(ref h);
                 RowAction.Link(ref h, "/soon/", "logs", of, "act.logs", "file");
             },

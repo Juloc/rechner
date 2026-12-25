@@ -161,7 +161,9 @@ public sealed class ServiceRestartPage(ReadOrderQuestion read, RestartService or
         if (form.Get("confirm") != "1") return PageResult.Redirect(Address(id, unit, c.Query("from")));
         var done = await c.Run(order, new UnitRef(id, unit));
         // pressed twice: the first press runs it, the row shows it
-        return done.Ok || done.Error!.Code == "sys.running" ? PageResult.Redirect(PowerQuestion.Back(c.Query("from"), id)) : PageResult.Again(done.Error!);
+        var back = PowerQuestion.Back(c.Query("from"), id);
+        if (done.Ok) return PageResult.Redirect(back, "power.service_sent");
+        return done.Error!.Code == "sys.running" ? PageResult.Redirect(back) : PageResult.Again(done.Error!);
     }
 
     public override void Define(PageBody page)

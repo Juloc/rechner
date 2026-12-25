@@ -91,7 +91,9 @@ public sealed partial class ActTests : IAsyncLifetime
         await Post("/machines/heim/service?s=rsyslog", _admin);
         Assert.Equal(["reboot pve"], Fake.Orders);
         Assert.NotEqual(HttpStatusCode.SeeOther, (await Post("/machines/heim/service?s=no-such-unit", _admin, ("confirm", "1"))).StatusCode);
-        Assert.Equal(HttpStatusCode.SeeOther, (await Post("/machines/heim/service?s=rsyslog", _admin, ("confirm", "1"))).StatusCode);
+        var sent = await Post("/machines/heim/service?s=rsyslog", _admin, ("confirm", "1"));
+        Assert.Equal(HttpStatusCode.SeeOther, sent.StatusCode);
+        Assert.Contains("power.service_sent", string.Join(';', sent.Headers.GetValues("Set-Cookie")));
         for (var i = 0; i < 50 && Fake.Orders.Count < 2; i++) await Task.Delay(100, TestContext.Current.CancellationToken);
         Assert.Equal(["reboot pve", "service heim rsyslog"], Fake.Orders);
         Assert.Equal(["machine.restart", "service.restart"], await _kit.ColumnAsync("select event from account_audit where event like '%restart' order by id"));
