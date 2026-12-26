@@ -50,6 +50,8 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Build and test the code
+        # A dev version (v1.2.3-dev.4) is not tested a second time here: the build run of the same commit on dev tests it at the same time. A release is.
+        if: ${{ !contains(github.ref_name, '-dev.') }}
         run: |
           dotnet build Rechner.slnx
           dotnet test --project tests/Rechner.Tests/Rechner.Tests.csproj --no-build
