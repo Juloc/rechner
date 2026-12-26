@@ -1,25 +1,27 @@
 // Back means back (decision 1061): X, Cancel, the head's Back, Save and Delete lead to the place the person came from, with its filters and its scroll place. The browser knows the history of each tab and frame itself (the
 // Navigation API); this module walks it backwards. Without that API, and without script, every address stays the one the page wrote.
-// The place before is the newest entry that is another page (the same path with another filter does not count), was no form that has been sent, and sends nothing by itself (b-autostart).
+// The place before is the newest entry that is another page (the same path with another filter does not count), was no form that has been sent, sends nothing by itself (b-autostart) and is no step of a window
+// without an address of its own (Step.js, decision 1067).
 // The arrow before the heading on a computer (BackArrow) is one of those links. In a window of a desk (Kit/dock.js) the page says whether it can go back ({can}) and goes back when the desk asks; once the desk says it draws
 // the arrow itself, the page's own is taken out (remembered for the session). No address is ever in such a message.
-// base sends no referrer, so the browser hides the address of an earlier document: each entry keeps its own in its state ({u, y, posted, auto}).
+// base sends no referrer, so the browser hides the address of an earlier document: each entry keeps its own in its state ({u, y, posted, auto, step}).
 // A page that has a way of its own inside one address (the folders of an explorer) says so after each step, from DOMContentLoaded on: document.dispatchEvent(new CustomEvent('base:way', { detail: { up, inside } })). `up` is the address
 // one level up (null: at the top), `inside(at)` says whether the view on screen is further in than `at`, the address of this page the person came to first. Inside, the arrow leads up; else to the place they came from, and up only when
 // there is none. A press for up asks the page first ('base:up', cancelable), so it can take the step in place; the address is followed when it does not.
 // A link with data-back goes to that very entry. A form posts up to five such places in _back; the server takes the first when the post finished something (PageHost, BackPlaces).
 import { onPage } from './dom.js';
+import { leftOpen } from './Step.js';        // Back closes the window over the page first (decision 1067): on every page of the frame
 
 const MOST = 5, ROOM = 3500, FIELD = '_back', SENT = 'base.sent', FAILED = 'base.failed', FRESH = 30000;
 
 export const pathOf = (at) => String(at ?? '').split(/[?#]/)[0];
 
-/** The places before the entry at `index`, newest first, at most `most`, each path once; entries are {at, posted, auto}, `at` the path and query. */
+/** The places before the entry at `index`, newest first, at most `most`, each path once; entries are {at, posted, auto, step}, `at` the path and query. */
 export function walk(entries, index, most = MOST) {
   const found = [], seen = new Set([pathOf(entries[index]?.at)]);
   for (let i = index - 1; i >= 0 && found.length < most; i--) {
     const one = entries[i];
-    if (!one?.at || one.posted || one.auto || seen.has(pathOf(one.at))) continue;
+    if (!one?.at || one.posted || one.auto || one.step || seen.has(pathOf(one.at))) continue;
     seen.add(pathOf(one.at));
     found.push(one);
   }
@@ -61,7 +63,7 @@ const sendsItself = () => !!document.querySelector('b-autostart');
 const framed = () => !!document.querySelector('.shell-main');      // only a page of the frame: a door has a small form of its own
 const kept = (entry) => { const s = entry?.getState?.(); return (s && typeof s === 'object' && s.baseBack) || {}; };
 const local = (url) => { if (!url) return null; const u = new URL(url); return u.origin === location.origin ? u.pathname + u.search : null; };
-const history_ = () => (nav()?.entries() ?? []).map((entry) => { const s = kept(entry); return { key: entry.key, at: s.u ?? local(entry.url), y: s.y ?? 0, posted: !!s.posted, auto: !!s.auto }; });
+const history_ = () => (nav()?.entries() ?? []).map((entry) => { const s = kept(entry); return { key: entry.key, at: s.u ?? local(entry.url), y: s.y ?? 0, posted: !!s.posted, auto: !!s.auto, step: !!s.step }; });
 /** The places before the page on screen, newest first (see {@link walk}). */
 export const before = () => walk(history_(), nav()?.currentEntry?.index ?? -1);
 const read = (key) => { try { return JSON.parse(sessionStorage.getItem(key) ?? 'null'); } catch { return null; } };
@@ -74,6 +76,7 @@ function keep(change) {
   const state = entry.getState();
   if (state !== undefined && state !== null && typeof state !== 'object') return;      // another script's own value: left alone
   const was = state?.baseBack ?? {}, now = { ...was, u: address(), ...change };
+  if (history.state?.baseBare || was.step) now.step = !!history.state?.baseBare;      // a window's step without an address of its own (Step.js)
   if (Object.keys(now).some((k) => now[k] !== was[k])) nav().updateCurrentEntry({ state: { ...state, baseBack: now } });
 }
 
@@ -185,11 +188,21 @@ export const leadsBack = (written, base, desk) => !!written && (desk === null ||
 function ownDesk() {
   try { return document.querySelector('.shell.in-desk') ? window.parent.document.querySelector('b-desk')?.dataset.deskPath ?? null : null; } catch { return null; }
 }
-const wayOut = (a) => leadsBack(a.dataset.written ?? a.getAttribute('href'), location.href, ownDesk());
+/** Whether a written way back is only the list of the settings that stands beside the page already (`list`: the addresses in that list): its address shows the first of them again. An area of the list is a place of its own. */
+export function besideAlready(written, base, list) {
+  const path = (at) => bare(new URL(at, base).pathname), to = written ? path(written) : '';
+  return !!to && list.some((at) => path(at).startsWith(to + '/')) && !list.some((at) => path(at) === to);
+}
+const listBeside = () => [...document.querySelectorAll('nav.nav-settings a[href]')].filter((a) => a.checkVisibility?.() ?? a.offsetParent).map((a) => a.getAttribute('href'));
+const wayOut = (a) => {
+  const written = a.dataset.written ?? a.getAttribute('href');
+  return leadsBack(written, location.href, ownDesk()) && !besideAlready(written, location.href, listBeside());
+};
 
 /** Whether there is somewhere to go back to: an earlier page, or a way back the page wrote. */
 const canBack = () => before().length > 0 || !!wayUp() || [...document.querySelectorAll('a[data-back]')].some(wayOut);
-const tellDesk = () => globalThis.baseDesk?.back?.(canBack());
+let told = null;
+const tellDesk = () => { told = canBack(); globalThis.baseDesk?.back?.(told); };
 
 // the desk's arrow is pressed: what the person would press in the page, so an edit still asks before it is left; a dialog that is open closes first
 function deskBack() {
@@ -209,6 +222,7 @@ function desk() {
   if (!api?.back) return;
   api.on('back', deskBack);
   api.on('backbar', deskBarShown);
+  addEventListener('resize', () => { if (canBack() !== told) tellDesk(); });      // a narrow window hides the list beside the page
 }
 
 // this page came up: a form that was sent is stepped over by the browser's own back, and the page after a post stands where its older entry did
@@ -221,6 +235,7 @@ function arrive(restored) {
   if (!restored && loaded?.responseStatus >= 400) { if (post) write(FAILED, post.key); return; }      // the form came back with its errors
   const traversed = restored || (way ? way.navigationType === 'traverse' : loaded?.type === 'back_forward');
   if (traversed) {
+    if (leftOpen()) stand(kept(entry).y ?? 0);
     if (!kept(entry).posted || read(FAILED) === entry.key) return;
     const onward = way?.from && way.from.index >= 0 && way.from.index < entry.index;
     if (onward && nav().canGoForward) nav().forward();
@@ -228,7 +243,7 @@ function arrive(restored) {
     return;
   }
   if (!post || Date.now() - post.t > FRESH || location.hash || loaded?.type === 'reload') return;
-  const at = address(), older = history_().slice(0, entry.index).findLast((one) => one.at === at && !one.posted);
+  const at = address(), older = history_().slice(0, entry.index).findLast((one) => one.at === at && !one.posted && !one.step);
   const y = older ? older.y : post.at === at ? post.y : 0;
   if (y > 0) stand(y);
 }

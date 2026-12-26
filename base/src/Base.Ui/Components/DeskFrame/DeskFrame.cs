@@ -39,7 +39,7 @@ public sealed class DeskWin(AppEntry app, DeskWindow place, IComponent body) : I
     /// <summary>A fraction of the work area as the step of 5 % a stylesheet class names (0 to 100).</summary>
     private static string Step(string prefix, double fraction) => prefix + ((int)Math.Round(Math.Clamp(fraction, 0, 1) * 20, MidpointRounding.AwayFromZero) * 5).ToString(CultureInfo.InvariantCulture);
 
-    private static readonly Attr DataApp = Attr.Data("app"), DataHref = Attr.Data("href"), DataFrame = Attr.Data("frame"), DataDock = Attr.Data("dock"), DataOwn = Attr.Data("own"), DataAct = Attr.Data("act");
+    private static readonly Attr DataApp = Attr.Data("app"), DataHref = Attr.Data("href"), DataFrame = Attr.Data("frame"), DataOwn = Attr.Data("own"), DataAct = Attr.Data("act");
 
     public void Write(ref Html h) => Write(ref h, false);
 
@@ -79,7 +79,7 @@ public sealed class DeskWin(AppEntry app, DeskWindow place, IComponent body) : I
         var filled = Symbols?.Fill([app])[0] ?? app;
         h.Set(DataApp, app.Id); h.Set(DataHref, place.Href); if (place is { State: "min", Was: { } was } && DeskWindow.States.Contains(was)) h.Set(Attr.Data("was"), was); if (Title is { Length: > 0 } own) h.Set(Attr.Data("title"), own);
         if (Own) { h.Flag(DataFrame); h.Flag(DataOwn); }
-        else if (framed && Live) { h.Flag(DataFrame); if (filled.Dock) h.Flag(DataDock); }      // data-dock: only the window of an app whose manifest opted in (decision 475)
+        else if (framed && Live) { h.Flag(DataFrame); DeskDock.MarkDock(ref h, filled); }      // data-dock: what the app's manifest says, when it is known
         var a = app;
         var room = !Own && framed && Live;
         var title = new Inline((ref Html w) =>

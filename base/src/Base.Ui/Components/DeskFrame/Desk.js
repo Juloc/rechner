@@ -6,7 +6,7 @@
 // policy allows (SEC-02). At most MAX windows (on a phone at most PHONE_MAX: the oldest leaves the recents like on Android). The switcher (Switch.js, decision 395) shows the windows as thumbnails and cards by classes of this element and
 // calls the few public methods below. An app in a window may ask for another window of its own origin or set its title (decision 501, D3) through ONE message listener that takes a message only from that window's own frame and exact origin
 // (DeskOpenFilter.js) and draws text only; a frame that moves in the document is loaded again, so no window is ever moved out of the work area.
-import { acceptOpen, acceptBack, allowOf, placeAllowed } from './DeskOpenFilter.js';
+import { acceptOpen, acceptAsk, acceptBack, allowOf, placeAllowed } from './DeskOpenFilter.js';
 import { FrameKeys } from './FrameKeys.js';
 import { programBar } from './ProgramBar.js';
 import { FrameSessions } from './FrameSessions.js';
@@ -325,12 +325,19 @@ class BDesk extends HTMLElement {
     });
   }
 
+  #read = new WeakMap();      // per window the title read from its page, unlike one the app said itself (baseDesk.title)
+
   // the title of a window follows the title of the page it shows (decision 508): read on every load and when the page's <title> changes; a frame of another origin cannot be read and keeps what baseDesk.title says
   #follow(win, frame) {
     let doc = null;
-    try { doc = frame.contentDocument; } catch { return; }
-    if (!doc) return;
-    const read = () => { const t = (doc.title ?? '').trim(); if (t && t !== win.dataset.title) this.#retitle(win, t); };
+    try { doc = frame.contentDocument; } catch { /* another origin */ }
+    if (!doc) {
+      // the title of a page of our own on the way there (the short sign-in page) is not the app's: the window has its name again
+      if (win.dataset.title && win.dataset.title === this.#read.get(win)) this.#retitle(win, '');
+      this.#read.delete(win);
+      return;
+    }
+    const read = () => { const t = (doc.title ?? '').trim(); if (!t) return; this.#read.set(win, t); if (t !== win.dataset.title) this.#retitle(win, t); };
     read();
     const node = doc.querySelector('title');
     if (node) new MutationObserver(read).observe(node, { childList: true, characterData: true, subtree: true });
@@ -1115,6 +1122,12 @@ class BDesk extends HTMLElement {
 
   #frameOf(win) { return win.querySelector(':scope > .d-wbody > iframe'); }
 
+  // what the server knows of the manifest of the app of <win> (decisions 475 and 1069): true it says Dock, false it does not, null not known yet. The mark is data-dock on the window, a tile or a key (a window made here has none of its own)
+  #docked(win) {
+    const marks = [win, ...document.querySelectorAll(`[data-dock][data-app="${CSS.escape(win.dataset.app ?? '')}"]`)].map((e) => e.getAttribute('data-dock')).filter((m) => m !== null);
+    return marks.some((m) => m !== 'no') ? true : marks.length ? false : null;
+  }
+
   #message = (e) => {
     if (this.#appAsk(e)) return;      // on a phone too
     if (matchMedia(PHONE).matches) return;      // the phone's desk is for a later round
@@ -1123,7 +1136,7 @@ class BDesk extends HTMLElement {
     if (!win) return;
     const back = acceptBack(e, this.#frameOf(win).contentWindow, this.#originOf(win));
     if (back) { this.#backSaid(win, back.can); return; }
-    const ask = acceptOpen(e, this.#frameOf(win).contentWindow, this.#originOf(win));
+    const ask = acceptAsk(e, this.#frameOf(win).contentWindow, this.#originOf(win), this.#docked(win), location.origin);
     if (!ask) return;
     if (ask.kind !== 'open' && ask.kind !== 'title') { this.#fromProgram(win, ask); return; }      // a session, its front window, the bar: these come right after one another, no pause between them
     const now = Date.now();
