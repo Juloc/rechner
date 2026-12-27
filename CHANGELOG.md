@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- The app keeps its bar of places inside JulOS on a phone; wide windows on a computer.
 - The newest shared base (2.0.1-dev.135): when JulOS refuses a permission, the page says why instead of showing the same page again.
 - Fixed: "Check for updates", skipping and showing an update again gave no notice when nothing on the page changed (base 2.0.1-dev.124).
 - An arrow before the heading leads back; in a window of a desk it stands in the title bar. A page of an update shows one way back instead of two (base 2.0.1-dev.119).
