@@ -57,7 +57,8 @@ public sealed class UpdatesKeysTests : IAsyncLifetime
         return await _kit.Client.SendAsync(request);
     }
 
-    static string Key(string html, string id) => Regex.Match(html, "<b-jobkey[^>]* id=\"" + Regex.Escape(id) + "(-top-acts)?\".*?</b-jobkey>", RegexOptions.Singleline).Value;
+    // the key where a phone has it (decision 1091): the main action in the top bar, every other one a line of the "⋮"; else the key in the page itself
+    static string Key(string html, string id) => Regex.Match(html, "<b-jobkey[^>]* id=\"" + Regex.Escape(id) + "(-top-acts|-lines)?\".*?</b-jobkey>", RegexOptions.Singleline).Value;
     static string State(string html, string id) => Regex.Match(Key(html, id), "data-state=\"([a-z]+)\"").Groups[1].Value;
 
     // the app Todo of the made-up list in another state, with the job of the door
@@ -115,7 +116,7 @@ public sealed class UpdatesKeysTests : IAsyncLifetime
     {
         var html = await Page("/updates");
         Assert.Contains("id=\"upd-all-top-acts\" data-job=\"upd-all\"", html);
-        Assert.Contains("id=\"upd-search-top-acts\" data-job=\"upd-search\"", html);
+        Assert.Contains("id=\"upd-search-lines\" data-job=\"upd-search\"", html);
         var ids = Regex.Matches(html, "<b-jobkey[^>]* id=\"([^\"]+)\"").Select(m => m.Groups[1].Value).ToList();
         Assert.Equal(ids.Count, ids.Distinct().Count());
         Assert.DoesNotContain("data-swap=\"upd-head\"", html);

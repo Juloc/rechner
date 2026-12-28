@@ -86,9 +86,9 @@ public sealed class UpdatesPagesTests : IAsyncLifetime
         // the update without a button says so on its own page, in one quiet line
         var bare = await Page("/updates/julos");
         Assert.Contains("This update has no button yet.", bare);
-        // nothing to start there: the pill only skips it, and looking again stands on the list
+        // nothing to start there: the bar only skips it, and looking again stands on the list
         Assert.DoesNotContain("det-go", bare);
-        Assert.Contains("id=\"det-skip-top-acts\"", bare);
+        Assert.Contains("id=\"det-skip-lines\"", bare);      // a line of the phone's "⋮"
         Assert.DoesNotContain("det-search", bare);
     }
 
