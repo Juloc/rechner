@@ -1,0 +1,21 @@
+src/Rechner/Assets/app.css	.cut
+src/Rechner/Assets/app.css	.mbar .chips
+src/Rechner/Assets/app.css	.mbar .grow
+src/Rechner/Assets/app.css	.mbar .mb-name .icon
+src/Rechner/Assets/app.css	.ov-top .meter-label
+src/Rechner/Assets/app.css	.pan-acts .btn
+src/Rechner/Assets/app.css	.pan-sec .spark
+src/Rechner/Assets/app.css	.rk-big
+src/Rechner/Assets/app.css	.rk-core .spark
+src/Rechner/Assets/app.css	.rk-head
+src/Rechner/Assets/app.css	.rk-head .ct
+src/Rechner/Assets/app.css	.rk-tile .rm
+src/Rechner/Assets/app.css	.rk-tile .spark
+src/Rechner/Assets/app.css	.rk-two
+src/Rechner/Assets/app.css	.rm
+src/Rechner/Assets/app.css	.side-panel .facts
+src/Rechner/Assets/app.css	.side-panel .facts dd
+src/Rechner/Assets/app.css	.side-panel .facts dt
+src/Rechner/Assets/app.css	.t-explorer td .meter-row.bare
+src/Rechner/Assets/app.css	.t-explorer td .rm
+src/Rechner/Pages/Hosts/OverviewPage.css	.ov-sec .icon
