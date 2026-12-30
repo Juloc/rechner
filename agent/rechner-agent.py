@@ -42,7 +42,8 @@ if sys.version_info < MIN_PYTHON:
 import argparse, base64, hashlib, hmac, http.client, http.server, ipaddress, json, logging, logging.handlers, os, queue, random, re, shutil, signal, socket, socketserver, ssl, stat, struct, subprocess, tempfile, threading, time
 import urllib.error, urllib.parse, urllib.request
 
-AGENT_VERSION = "0.18.1"     # der Server lehnt aeltere ab (AgentLinks.MinAgentVersion); ab 0.18.0 gibt es --role host|desktop (zwei Agenten je Rechner), --code-stdin und die von Apps gesetzten Wake-on-LAN-Ziele (/v1/host/wol/targets); ab 0.17.0 verlangen die Prozess-Aktionen die Startzeit, der Agent hat keine Optionen --allow-updates/--allow-reboot mehr und ein Update wartet, solange eine Schreib-Aktion laeuft; ab 0.16.0 nennt sysinfo die Netzwerkkarten (nics) und es gibt mit dem Wort wol /v1/host/wol (Wake-on-LAN); ab 0.15.0 gibt es mit dem Wort processes /v1/host/process/end|kill|renice; ab 0.4.0 aktualisiert er sich auf Anweisung selbst; ab 0.5.0 gibt es den Host-Modus; ab 0.6.0 Schreib-Aktionen; ab 0.7.0 beantwortet auch der Desktop-Agent die Host-Anfragen (hello: caps desktop/host); ab 0.8.0 Dateien als root (Wort files-root, /v1/host/files/*); ab 0.9.1 erkennt der Agent eine tote Verbindung in rund 10 s (Ping alle 5 s, Frist 10 s, hello: hb) und verbindet mit zufaellig gestreutem Abstand neu; ab 0.10.0 nennt /v1/apps je Programm die Fensterklasse (wmclass) fuer den Dock; ab 0.11.0 nennt sysinfo die Temperatur echter CPU- und Board-Sensoren (temps); ab 0.12.0 nennt /v1/windows den Arbeitsbereich ohne Panels (workarea), damit JulOS die Leiste aus dem Bild schneidet; ab 0.14.0 gibt es /v1/host/processes und cpuPercent/cpuCores in sysinfo; der Agent heisst jetzt rechner-agent (Pfade /etc/rechner-agent, Dienst rechner-agent; das Link-Protokoll ist unveraendert); ab 0.13.0 nennt /v1/apps je Programm die Kategorien der .desktop-Datei (categories) fuer das Startmenue; ab 0.18.1 zeigt die Update-Liste halb eingerichtete Pakete (gelesen mit dpkg-query statt `dpkg --audit`, das ohne Root nicht laeuft) und sagt mit brokenKnown, ob sie es weiss
+AGENT_VERSION = "0.19.0"     # der Server lehnt aeltere ab (AgentLinks.MinAgentVersion); ab 0.18.0 gibt es --role host|desktop (zwei Agenten je Rechner), --code-stdin und die von Apps gesetzten Wake-on-LAN-Ziele (/v1/host/wol/targets); ab 0.17.0 verlangen die Prozess-Aktionen die Startzeit, der Agent hat keine Optionen --allow-updates/--allow-reboot mehr und ein Update wartet, solange eine Schreib-Aktion laeuft; ab 0.16.0 nennt sysinfo die Netzwerkkarten (nics) und es gibt mit dem Wort wol /v1/host/wol (Wake-on-LAN); ab 0.15.0 gibt es mit dem Wort processes /v1/host/process/end|kill|renice; ab 0.4.0 aktualisiert er sich auf Anweisung selbst; ab 0.5.0 gibt es den Host-Modus; ab 0.6.0 Schreib-Aktionen; ab 0.7.0 beantwortet auch der Desktop-Agent die Host-Anfragen (hello: caps desktop/host); ab 0.8.0 Dateien als root (Wort files-root, /v1/host/files/*); ab 0.9.1 erkennt der Agent eine tote Verbindung in rund 10 s (Ping alle 5 s, Frist 10 s, hello: hb) und verbindet mit zufaellig gestreutem Abstand neu; ab 0.10.0 nennt /v1/apps je Programm die Fensterklasse (wmclass) fuer den Dock; ab 0.11.0 nennt sysinfo die Temperatur echter CPU- und Board-Sensoren (temps); ab 0.12.0 nennt /v1/windows den Arbeitsbereich ohne Panels (workarea), damit JulOS die Leiste aus dem Bild schneidet; ab 0.14.0 gibt es /v1/host/processes und cpuPercent/cpuCores in sysinfo; der Agent heisst jetzt rechner-agent (Pfade /etc/rechner-agent, Dienst rechner-agent; das Link-Protokoll ist unveraendert); ab 0.13.0 nennt /v1/apps je Programm die Kategorien der .desktop-Datei (categories) fuer das Startmenue; ab 0.18.1 zeigt die Update-Liste halb eingerichtete Pakete (gelesen mit dpkg-query statt `dpkg --audit`, das ohne Root nicht laeuft) und sagt mit brokenKnown, ob sie es weiss; from 0.19.0 an update is installed only with a signature made at release time
+AGENT_NAME = "rechner-agent"      # an update must say this name (and a higher AGENT_VERSION) inside the signed file
 API_VERSION = 1
 PLATFORM = "linux-x11"         # im Host-Modus "linux-host" (HOST_PLATFORM)
 HOST_PLATFORM = "linux-host"
@@ -499,12 +500,25 @@ def command_uninstall(yes, keep_config):
 UPDATE_PATH = "/agent-files/rechner-agent.py"      # die Adresse, von der sich der Agent aktualisiert (am Server, mit dem er verbunden ist)
 LEGACY_UPDATE_PATH = "/agent-files/julos-agent.py"  # ein JulOS-Server nennt noch diesen Pfad (Link-Protokoll unveraendert); nur diese zwei sind erlaubt
 MAX_AGENT_FILE = 1024 * 1024
+# An update is installed only with an OpenSSH signature made on GitHub at release time (scripts/sign-agent-files.py); the server holds no private key, so it cannot sign.
+# UPDATE_KEYS are the public keys that count. A list: a later version can name a second key here before the first one is retired.
+UPDATE_KEYS = (
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGuiPPSwDHuBW01kiJcJIQ7qDV+Il3JEWF7fPNlwxx0D",
+)
+UPDATE_SIGNER = "release"                    # the one name in the allowed_signers file written below
+UPDATE_NAMESPACE = "julos-agent-update"      # plus ":<file name>": the signature of one file is none for another
+AGENT_FILE = "rechner-agent.py"
+SIGNATURE_SUFFIX = ".sig"
+MAX_SIGNATURE = 16 * 1024
+SSH_KEYGEN_PATHS = ("/usr/bin/ssh-keygen", "/usr/local/bin/ssh-keygen")          # fixed: never looked up through PATH
+VERIFY_TIMEOUT = 20
 
 
 class UpdateError(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, code=None):
         super().__init__(message)
         self.status = status
+        self.code = code          # fixed word for the server (unsigned, bad_signature, no_ssh_keygen, verify_failed); the page says what to do
 
 
 UPDATE_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+\Z")
@@ -569,9 +583,59 @@ def fetch_verified(url, sha256, dest_dir, opener=None):
         raise
 
 
+def fetch_signature(url, opener=None):
+    """The signature file of an update (at most MAX_SIGNATURE). A server that has none answers 404: the update is refused as unsigned."""
+    opener = opener or urllib.request.build_opener(_NoRedirect)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "rechner-agent/" + AGENT_VERSION})
+        with opener.open(req, timeout=30) as r:
+            if r.status != 200:
+                raise UpdateError(502, "Server antwortet mit HTTP %d" % r.status)
+            data = r.read(MAX_SIGNATURE + 1)
+    except urllib.error.HTTPError as e:
+        e.close()
+        if e.code == 404:
+            raise UpdateError(422, "Keine Signatur: Datei verworfen", "unsigned")
+        raise UpdateError(502, "Server antwortet mit HTTP %d" % e.code)
+    except (urllib.error.URLError, OSError, ssl.SSLError) as e:
+        raise UpdateError(502, "Download fehlgeschlagen: %s" % getattr(e, "reason", e))
+    if not data or len(data) > MAX_SIGNATURE:
+        raise UpdateError(422, "Signatur ungueltig: Datei verworfen", "bad_signature")
+    return data
+
+
+def verify_signature(data, signature, name):
+    """
+    `signature` must come from one of UPDATE_KEYS, over exactly the bytes `data`, made for the file `name`. The system's ssh-keygen checks it (no own cryptography):
+    a fixed program path and argument list, no shell, a time limit, and an allowed_signers file written here into a private folder. Raises UpdateError with a fixed code.
+    """
+    tool = next((p for p in SSH_KEYGEN_PATHS if os.path.isfile(p) and os.access(p, os.X_OK)), None)
+    if tool is None:
+        raise UpdateError(422, "ssh-keygen fehlt (Paket openssh-client): die Signatur ist nicht pruefbar", "no_ssh_keygen")
+    try:
+        with tempfile.TemporaryDirectory(prefix="rechner-agent-verify-") as folder:          # mode 0700
+            allowed, signed, said = (os.path.join(folder, n) for n in ("allowed_signers", "update.sig", "said"))
+            with open(allowed, "w") as f:
+                f.write("".join("%s %s\n" % (UPDATE_SIGNER, key) for key in UPDATE_KEYS))
+            with open(signed, "wb") as f:
+                f.write(signature)
+            with open(said, "w+b") as out:          # a file, not a pipe: nothing can keep the agent waiting after the time limit
+                done = subprocess.run([tool, "-Y", "verify", "-f", allowed, "-I", UPDATE_SIGNER, "-n", UPDATE_NAMESPACE + ":" + name, "-s", signed],
+                                      input=data, stdout=out, stderr=out, timeout=VERIFY_TIMEOUT, env={"LC_ALL": "C"})
+                out.seek(0)
+                answer = out.read(4096)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        raise UpdateError(422, "Die Signatur konnte nicht geprueft werden (%s): Datei verworfen" % type(e).__name__, "verify_failed")
+    if done.returncode == 0:
+        return
+    if re.search(rb"(unknown|illegal) option", answer):          # OpenSSH before 8.1 has no -Y
+        raise UpdateError(422, "ssh-keygen ist zu alt (OpenSSH ab 8.1): die Signatur ist nicht pruefbar", "no_ssh_keygen")
+    raise UpdateError(422, "Signatur stimmt nicht: Datei verworfen", "bad_signature")
+
+
 def apply_update(server, message, script=None, allow_http=False, opener=None, current=None):
     """
-    Aktualisiert die Agent-Datei: laden, Pruefsumme und Inhalt pruefen, dann atomar ersetzen (os.replace). Gibt (Version, ersetzt) zurueck;
+    Aktualisiert die Agent-Datei: laden, Pruefsumme, Signatur (<Adresse>.sig) und Inhalt pruefen, dann atomar ersetzen (os.replace). Gibt (Version, ersetzt) zurueck;
     ersetzt ist False, wenn schon diese oder eine neuere Version laeuft. Wirft UpdateError und laesst die alte Datei unberuehrt.
     `message` ist die Anweisung des Servers: {"path": "/agent-files/rechner-agent.py", "sha256": "<hex>", "version": "x.y.z"}.
     """
@@ -588,6 +652,7 @@ def apply_update(server, message, script=None, allow_http=False, opener=None, cu
         return current, False
     tmp, data = fetch_verified(url, sha256, os.path.dirname(script) or ".", opener)
     try:
+        verify_signature(data, fetch_signature(url + SIGNATURE_SUFFIX, opener), AGENT_FILE)          # first: nothing of an unsigned file is looked at
         try:
             compile(data, "rechner-agent.py", "exec")          # ein kaputtes Skript wuerde den Agenten nicht mehr starten lassen
         except (SyntaxError, ValueError) as e:
@@ -595,6 +660,8 @@ def apply_update(server, message, script=None, allow_http=False, opener=None, cu
         m = re.search(rb'^AGENT_VERSION\s*=\s*"([0-9.]+)"', data, re.M)
         if not m or m.group(1).decode() != version:
             raise UpdateError(422, "Version in der Datei stimmt nicht mit der Anweisung ueberein")
+        if not re.search(rb'^AGENT_NAME\s*=\s*"' + AGENT_NAME.encode() + rb'"', data, re.M):
+            raise UpdateError(422, "Die Datei ist nicht dieser Agent")
         try:
             os.chmod(tmp, stat.S_IMODE(os.stat(script).st_mode))
         except OSError:
@@ -3531,7 +3598,7 @@ class Link:
                 version, replaced = apply_update(self.cfg["server"], m, allow_http=bool(self.cfg.get("allow_http")))
             except UpdateError as e:
                 self.log("Aktualisierung abgelehnt (%d): %s" % (e.status, e))
-                return self.reply(id, e.status, {"error": str(e)})
+                return self.reply(id, e.status, {"error": str(e), "code": e.code} if e.code else {"error": str(e)})
             except OSError as e:
                 self.log("Aktualisierung fehlgeschlagen: %s" % e)
                 return self.reply(id, 500, {"error": "Datei nicht ersetzbar: %s" % (e.strerror or e)})

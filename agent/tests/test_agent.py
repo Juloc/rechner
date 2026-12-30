@@ -16,6 +16,8 @@ import threading
 import unittest
 from unittest import mock
 
+from test_signing import trusted
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 AGENT_FILE = os.path.join(ROOT, "rechner-agent.py")
 
@@ -28,10 +30,11 @@ def load_agent():
 
 
 agent = load_agent()
+signed = trusted(agent)          # a throwaway release key: the servers of these tests sign what they hand out (the refusals are in test_signing.py)
 
 
 def script_text(version, extra=""):
-    return ('#!/usr/bin/env python3\nAGENT_VERSION = "%s"\n%sprint("neu")\n' % (version, extra)).encode()
+    return ('#!/usr/bin/env python3\nAGENT_VERSION = "%s"\nAGENT_NAME = "rechner-agent"\n%sprint("neu")\n' % (version, extra)).encode()
 
 
 class Origin:
@@ -54,10 +57,11 @@ class Origin:
                     self.send_header("Location", outer.redirect_to)
                     self.end_headers()
                     return
+                body = signed(outer.body) if self.path.endswith(".sig") else outer.body
                 self.send_response(200)
-                self.send_header("Content-Length", str(len(outer.body)))
+                self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(outer.body)
+                self.wfile.write(body)
 
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = "http://127.0.0.1:%d" % self.httpd.server_address[1]
@@ -105,7 +109,7 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.current(), new)
         self.assertEqual(stat.S_IMODE(os.stat(self.script).st_mode), 0o750)
         self.assertEqual(self.leftovers(), [])
-        self.assertEqual(o.requests, [agent.UPDATE_PATH])
+        self.assertEqual(o.requests, [agent.UPDATE_PATH, agent.UPDATE_PATH + ".sig"])
 
     def test_replacement_goes_through_os_replace_from_a_temp_file_in_the_same_folder(self):
         new = script_text("0.9.0")

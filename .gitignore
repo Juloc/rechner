@@ -18,3 +18,5 @@ install.json
 !store/install.json
 shots/
 core.[0-9]*
+# signatures of the agent files are made at release time only
+agent/*.sig

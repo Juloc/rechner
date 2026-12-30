@@ -19,8 +19,23 @@ Without `--role` the agent behaves as before (one agent for both), so a self-upd
 The installer: a machine with a graphical session and the desktop stack gets both (system service first) when the service can get a token (a code, one it has, or the old agent's), others only the service. Without a token only the desktop agent is set up or updated. `--desktop` / `--host` install only one. Two codes, `--code-host` and `--code-desktop` (`--code` for a run with one agent); each goes to the agent through stdin (`--code-stdin`). An existing single desktop agent is switched to the role `desktop` and keeps its token; the service is added. The permission words belong to the service; `--user` names the person of the session agent (with `--host` the service account). Without root only the desktop agent is set up.
 
 The link protocol is unchanged from JulOS (hello, welcome, req/res, put/pull, update; enrolment `POST /api/agent-link/enroll`), so a JulOS server accepts this agent as before. Two names stay on the wire on purpose:
-the self-update accepts the path `/agent-files/rechner-agent.py` and, because a JulOS server still names it, `/agent-files/julos-agent.py` (the URL is always built from the agent's own server address; version and SHA-256 are checked; never a downgrade);
+the self-update accepts the path `/agent-files/rechner-agent.py` and, because a JulOS server still names it, `/agent-files/julos-agent.py` (the URL is always built from the agent's own server address; version, SHA-256 and release signature are checked, see [Signed updates](#signed-updates-agent-0190); never a downgrade);
 the shared folder `~/julos-uploads` (socket and clipboard exchange with a server on the same machine) keeps its name.
+
+## Signed updates (agent 0.19.0)
+
+An agent installs an update only when the new file carries a signature made on GitHub when the version was released. The server holds no private key, so it cannot make one.
+
+- **Signing:** the release workflow signs every file of `agent/` with `ssh-keygen -Y sign` (OpenSSH signatures, no own cryptography) through `scripts/sign-agent-files.py`, with the private key from the repository secret `AGENT_SIGNING_KEY`.
+  The namespace names the file (`julos-agent-update:<file name>`), so the signature of one file is none for another. `FILE.sig` goes into the image beside the file. A build without the secret (a fork, a local `docker build`) has no signatures.
+- **Checking:** the agent fetches the file, compares the SHA-256, fetches `<address>.sig` and runs `ssh-keygen -Y verify` (`/usr/bin/ssh-keygen` or `/usr/local/bin/ssh-keygen`, fixed arguments, 20 s limit) against the public keys built into it (`UPDATE_KEYS`).
+  The checked bytes are the bytes written. The name (`AGENT_NAME`) and the version inside the file must fit, and the version must be higher than the running one.
+- **Refused:** the file is not replaced, the running agent goes on and tells the server one fixed word: `unsigned` (the server has no signature), `bad_signature`, `no_ssh_keygen` (none, or older than OpenSSH 8.1: install `openssh-client`) or `verify_failed`.
+- **The first hop:** an agent older than 0.19.0 does not know signatures and takes this one version without one. Every version after it must be signed.
+- **The installer** checks the signature of what it downloads when `ssh-keygen` is there, and says so when it cannot (no `ssh-keygen`, or a server without signatures); a signature that does not fit ends it. A first install still trusts your server: the installer itself comes from it.
+- **A new key:** release a version whose `UPDATE_KEYS` names the old and the new public key (and the same list in `install-agent.sh`), let every machine take it, then change the secret; a later version drops the old key.
+
+The rechner image carries the agent files and their signatures in `/app/agent-files`; the app does not serve them. A JulOS server that serves this agent has to sign it the same way (file name `rechner-agent.py`).
 
 ## Permission words
 `/etc/rechner-agent/permissions`, owned by root, one word per line, empty by default (the agent can only read). The agent cannot change it. Words: `updates reboot services docker logs disks files-root processes wol wol-any`.

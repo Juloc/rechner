@@ -16,6 +16,9 @@ COPY ${APP_DIR} ${APP_DIR}
 # The commit comes from the caller (CI); it only shows in "About". The version stands in Directory.Build.props.
 ARG COMMIT=
 RUN dotnet publish ${APP_DIR}/Rechner.csproj -c Release -o /app -p:SourceRevisionId=${COMMIT}
+# The machine agent beside the app, with the signatures the release workflow made (a build without them has none). The app does not serve them.
+COPY agent agent
+RUN mkdir /app/agent-files && cp agent/*.py agent/*.sh /app/agent-files/ && if ls agent/*.sig >/dev/null 2>&1; then cp agent/*.sig /app/agent-files/; fi
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app

@@ -5,7 +5,7 @@ Version 0.2.0-dev.23 (`Directory.Build.props`).
 ## What works
 
 - Overview ("Now", "Soon"), performance with history, processes, services, updates (apps, agents, system packages) with skip; restart, shut down and restarting a failed service.
-- Agent 0.18.1 in `agent/`.
+- Agent 0.19.0 in `agent/`; it updates itself only to a signed release ([AGENT.md](AGENT.md#signed-updates-agent-0190)).
 
 ## Open
 

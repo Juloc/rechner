@@ -53,8 +53,23 @@ jobs:
         # A dev version (v1.2.3-dev.4) is not tested a second time here: the build run of the same commit on dev tests it at the same time. A release is.
         if: ${{ !contains(github.ref_name, '-dev.') }}
         run: |
+          python3 -I -m unittest discover -s agent/tests -t agent/tests
           dotnet build Rechner.slnx
           dotnet test --project tests/Rechner.Tests/Rechner.Tests.csproj --no-build
+
+      # Every agent file gets a signature (FILE.sig beside it, both go into the image) with the release key, which lies only in GitHub's secrets; an agent installs an update only
+      # with it. The script checks each signature with the agent's own built-in key. Without the secret (a fork) the image is built without signatures.
+      - name: Sign the agent files
+        env:
+          AGENT_SIGNING_KEY: ${{ secrets.AGENT_SIGNING_KEY }}
+        run: |
+          if [ -z "$AGENT_SIGNING_KEY" ]; then echo "::warning::No signing key: this image carries no signatures, agents will not update themselves from it."; exit 0; fi
+          (umask 077; printf '%s\n' "$AGENT_SIGNING_KEY" > "$RUNNER_TEMP/agent-signing-key")
+          python3 -I scripts/sign-agent-files.py --key "$RUNNER_TEMP/agent-signing-key"
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/agent-signing-key"
 
       - name: Build the image
         run: docker build -t "$APP_IMAGE:$VERSION" --build-arg COMMIT="$GITHUB_SHA" .
