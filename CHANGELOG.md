@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- Whoever loses access loses it here at once: devices, keys, links and what runs in the background
 - A person whose access ends has no machines asked for any more
 - The agent installs an update only when it is signed for a released version (agent 0.19.0); older agents take this one version as before, and a machine without OpenSSH keeps its agent
 - Several accounts on one computer: switch between them from the desk; every app shows only the person at the desk
