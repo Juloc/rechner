@@ -19,7 +19,7 @@ public sealed class HubPeople(NpgsqlDataSource db, TimeProvider time) : IHubPers
     {
         if (_known.TryGetValue(userId, out var last) && time.GetUtcNow() - last.At < Keep) return last.Sub;
         // in the request's own scope (its reads share one connection, PERF-02), by the id of the signed-in person
-        var found = (await sql.QueryAsync("select hub_sub from users where id = $1 and hub_sub is not null and state = 'active'", r => r.GetString(0), ct, userId)).FirstOrDefault();
+        var found = (await sql.QueryAsync("select hub_sub from users where id = $1 and hub_sub is not null and state = 'active' and hub_ended_at is null", r => r.GetString(0), ct, userId)).FirstOrDefault();
         _known[userId] = (time.GetUtcNow(), found);
         return found;
     }
@@ -27,7 +27,7 @@ public sealed class HubPeople(NpgsqlDataSource db, TimeProvider time) : IHubPers
     public async ValueTask<string?> SubOwn(Guid userId, CancellationToken ct = default)
     {
         if (_known.TryGetValue(userId, out var last) && time.GetUtcNow() - last.At < Keep) return last.Sub;
-        await using var cmd = db.CreateCommand("select hub_sub from users where id = $1 and hub_sub is not null and state = 'active'");
+        await using var cmd = db.CreateCommand("select hub_sub from users where id = $1 and hub_sub is not null and state = 'active' and hub_ended_at is null");
         cmd.Parameters.Add(new NpgsqlParameter { Value = userId });
         var found = await cmd.ExecuteScalarAsync(ct) as string;
         _known[userId] = (time.GetUtcNow(), found);
@@ -41,7 +41,7 @@ public sealed class HubPeople(NpgsqlDataSource db, TimeProvider time) : IHubPers
     public async ValueTask<IReadOnlyList<(Guid User, string Sub)>> Users(CancellationToken ct = default)
     {
         if (_all is { } kept && time.GetUtcNow() - kept.At < Keep) return kept.Users;
-        await using var cmd = db.CreateCommand("select id, hub_sub from users where hub_sub is not null and state = 'active' order by created_at, id");
+        await using var cmd = db.CreateCommand("select id, hub_sub from users where hub_sub is not null and state = 'active' and hub_ended_at is null order by created_at, id");
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         var users = new List<(Guid, string)>();
         while (await reader.ReadAsync(ct)) users.Add((reader.GetGuid(0), reader.GetString(1)));
