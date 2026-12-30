@@ -2,9 +2,9 @@
 
 All of a person's machines in one place: load, processes, services, waiting updates and what needs attention, with actions on them.
 
-Built on the shared framework. base version: **2.0.1-dev.186** (the copy in `base/`, never edited here).
+Built on the shared framework.
 
-**Read first:** [base/START.md](base/START.md) (how an app is built; until this copy has it, [base/RULES-INDEX.md](base/RULES-INDEX.md)), then [docs/STATE.md](docs/STATE.md) (what runs, what is open).
+`base/` is a copy and is never edited here; a fault or a missing part is mended in the base repository. How an app is built: [base/START.md](base/START.md). What runs and what is open: [docs/STATE.md](docs/STATE.md).
 
 ## Special here
 
@@ -33,3 +33,10 @@ Built on the shared framework. base version: **2.0.1-dev.186** (the copy in `bas
 - [docs/DESIGN.md](docs/DESIGN.md): design and slices
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): build and test
 - [docs/DECISIONS.md](docs/DECISIONS.md): why things are as they are
+
+## Run and check
+
+- Run: `docker compose up -d --build`; without Docker see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+- Test what you changed: `devq nice -n 10 dotnet test --project tests/Rechner.Tests/Rechner.Tests.csproj -- --filter-class "*<Name>*"` with `BASE_TEST_DB` set. All checks run on GitHub on every push to `dev`.
+- Agent tests, from `agent/`: `python3 -I -m unittest discover -s tests -t tests`.
+- Quick to the dev server, tests run beside it on GitHub; only what touches data, database, sign-in or rights, and a release, waits for green.
