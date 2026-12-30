@@ -29,7 +29,7 @@ class Roles(unittest.TestCase):
         self.agent.api = lambda method, path, body: (200, {"desktop": path})
 
     def test_the_version_is_the_one_that_knows_roles(self):
-        self.assertEqual("0.18.1", self.agent.AGENT_VERSION)
+        self.assertEqual("0.19.0", self.agent.AGENT_VERSION)
 
     def test_desktop_role_answers_403_on_every_host_path_and_never_reaches_the_host_part(self):
         self.agent.ROLE = "desktop"

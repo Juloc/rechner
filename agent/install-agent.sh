@@ -10,7 +10,7 @@
 #            An old single agent (0.7 to 0.13, one agent for both) is switched to the role desktop (its start line gets --role desktop) and the system service is added.
 #   host     no desktop (Docker VM, Proxmox host, server): only the system service (role host).
 # In every case the same rules apply (details in the documentation):
-#   - rechner-agent.py (and for a desktop rechner-clip.py) come from YOUR server only (/agent-files/, SHA-256 checked against /agent-files/SHA256SUMS, no redirects, size limit),
+#   - rechner-agent.py (and for a desktop rechner-clip.py) come from YOUR server only (/agent-files/, SHA-256 checked against /agent-files/SHA256SUMS, signature checked when ssh-keygen is there, no redirects, size limit),
 #   - /etc/rechner-agent/permissions is owned by root (the agent cannot change what it may do) and EMPTY unless you name words with --allow. The words belong to the system service only,
 #   - the small root helper (rechner-agent-helper.py, from your server, checksum checked) is installed ONLY when a word that needs root is allowed (updates, reboot, services, logs, disks, files-root, processes):
 #     a socket-activated systemd service, socket reachable only by the system service's user. The desktop agent never gets sudo or root and never reaches the helper.
@@ -610,6 +610,26 @@ fetch() {  # url dest
   esac
 }
 
+# >>> signature check
+# The same public keys as UPDATE_KEYS in rechner-agent.py, one per line. The check protects a download made with a script you already trust: on a first install this script comes from
+# your server too, so there the server is still trusted.
+UPDATE_KEYS="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGuiPPSwDHuBW01kiJcJIQ7qDV+Il3JEWF7fPNlwxx0D"
+SIGNATURE_KEYGEN="/usr/bin/ssh-keygen /usr/local/bin/ssh-keygen"
+# check_signature NAME DIR: DIR/NAME against NAME.sig from the server. A signature that does not fit ends the run; without ssh-keygen, or from a server built without signatures, it
+# says so and goes on.
+check_signature() {
+  keygen=""
+  for k in $SIGNATURE_KEYGEN; do if [ -x "$k" ]; then keygen=$k; break; fi; done
+  if [ -z "$keygen" ]; then warn "no ssh-keygen: the signature of $1 is not checked (apt install openssh-client)"; return 0; fi
+  if ! fetch "$SERVER/agent-files/$1.sig" "$2/$1.sig" 2>/dev/null; then warn "the server has no signature for $1: not checked"; return 0; fi
+  printf '%s\n' "$UPDATE_KEYS" | sed 's/^/release /' > "$2/allowed_signers"
+  limit=""; if have timeout; then limit="timeout 20"; fi
+  if said=$($limit "$keygen" -Y verify -f "$2/allowed_signers" -I release -n "julos-agent-update:$1" -s "$2/$1.sig" < "$2/$1" 2>&1); then say "  signature ok: $1"; return 0; fi
+  case "$said" in *"unknown option"*|*"illegal option"*) warn "this ssh-keygen cannot check signatures (OpenSSH 8.1 or newer): $1 is not checked"; return 0 ;; esac
+  die "the signature of $1 does not fit: nothing installed"
+}
+# <<< signature check
+
 # fetch_checked NAME DIR: NAME from /agent-files/ into DIR, compared with SHA256SUMS and checked as Python; prints the checksum
 SUMS_DIR=""
 fetch_checked() {
@@ -623,6 +643,7 @@ fetch_checked() {
   [ -n "$want" ] || die "SHA256SUMS does not list $name"
   got=$(sha256_of "$dest/$name")
   [ "$want" = "$got" ] || die "checksum mismatch for $name (server says $want, download is $got): nothing installed"
+  check_signature "$name" "$dest"
   "$PYTHON" -c 'import sys; compile(open(sys.argv[1], "rb").read(), sys.argv[2], "exec")' "$dest/$name" "$name" || die "the download of $name is not valid Python"
   say "  checksum ok: $name $got"
 }

@@ -15,6 +15,7 @@ from unittest import mock
 
 from test_actions import JOB, AgentActionBase
 from test_host import MiniServer, agent
+from test_signing import trusted
 
 
 def desktop_link(server, **kw):
@@ -154,15 +155,19 @@ class SelfUpdateTests(unittest.TestCase):
         self.perm = os.path.join(self.tmp.name, "permissions")
 
     def serve(self, body):
+        self.addCleanup(setattr, agent, "UPDATE_KEYS", agent.UPDATE_KEYS)          # the module is shared with other test files
+        signature = trusted(agent)(body)
+
         class H(http.server.BaseHTTPRequestHandler):
             def log_message(self, *a):
                 pass
 
             def do_GET(self):
+                answer = signature if self.path.endswith(".sig") else body
                 self.send_response(200)
-                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Length", str(len(answer)))
                 self.end_headers()
-                self.wfile.write(body)
+                self.wfile.write(answer)
         httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         self.addCleanup(httpd.server_close)
@@ -196,7 +201,7 @@ class SelfUpdateTests(unittest.TestCase):
             self.assertNotIn("permissions", inspect.getsource(fn))
 
     def test_the_shipped_version_is_the_one_the_server_expects(self):
-        self.assertEqual(agent.version_tuple(agent.AGENT_VERSION), (0, 18, 1))
+        self.assertEqual(agent.version_tuple(agent.AGENT_VERSION), (0, 19, 0))
         self.assertTrue(agent.version_tuple(agent.AGENT_VERSION) > agent.version_tuple("0.6.0"))
 
 
