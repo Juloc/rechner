@@ -1,5 +1,7 @@
 # Rechner: design (V1)
 
+Written before the build: the actions of V1.1 are built by now; what is open stands in [STATE.md](STATE.md). The mockups it names are not in this repository.
+
 Rechner shows how the person's machines are doing: load, processes, services and system updates. Docker apps stay in the Docker app.
 The owner's decisions for the look are in the project file `design/rechner-v2/entscheidungen.md` (10 Dec 2026, 9 points); the agreed mockup is `design/rechner-v2/entwurf/` with pictures in `design/bilder/rechner-v2/`. Build with the base's components; a missing part is a stopgap in `Components/` marked `// stopgap: belongs in base (CODE-07)`.
 

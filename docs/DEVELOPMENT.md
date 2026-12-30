@@ -1,12 +1,12 @@
 # Working on Rechner
 
-One container plus PostgreSQL, built on the shared base (version 2.0.0-dev.27, a copy in `base/`). The pages are built on the server from C# components; there is no build step for the browser.
+One container plus PostgreSQL, built on the shared base (a copy in `base/`). The pages are built on the server from C# components; there is no build step for the browser.
 
 - Rules: [CLAUDE.md](../CLAUDE.md) and [base/RULES.md](../base/RULES.md). How to build a page, a service, a component and the texts: [base/GUIDE.md](../base/GUIDE.md).
 - The app's own code is in `src/Rechner/`: its definition and the four calls in `RechnerHost.cs`, the pages and services beside it, the texts in `Texts/de.txt` and `en.txt`, the SQL in `Migrations/`. `base/` is a copy of the base and is not edited here.
 - The parts of the interface with their code: `http://localhost:8080/base/catalog` (when the app runs).
 - Run without Docker: a PostgreSQL, then `BASE_DB="Host=...;Database=...;Username=...;Password=..." dotnet run --project src/Rechner`.
-- Before every push: `base/tools/check.sh` (the build, the file rules, the tests with the page budgets, the walkthrough; `--quick` leaves the walkthrough out). Its last line is `check: green` or `check: red (...)`.
+- The full check, which also runs on GitHub on every push to `dev`: `base/tools/check.sh` (the build, the file rules, the tests with the page budgets, the walkthrough; `--quick` leaves the walkthrough out). Its last line is `check: green` or `check: red (...)`.
 - The page budgets (`tests/Rechner.Tests/PageBudgetTests.cs`): every page with a fixed address is asked once with 10 000 made-up rows (`budget-seed.sql`) behind it; its service calls, trips to the database and HTML size are compared with its budget (default 3 calls, 3 trips, 100 kB; a page that needs more says why with `[Budget]`). Put the rows of each new list into `budget-seed.sql`.
 - The made-up machines stand in only in development: run the walkthrough (and `check.sh`) with `WALK_APP_ARGS="--environment Development"`, else every page says "Kein JulOS verbunden". Locally without JulOS add `--environment Development` to `dotnet run`.
 - The updates pages with amounts as on a real home server (16 apps, 120 system packages, 5 machines, one off, one silent, one with old lists): add `--Fake:Set=big` (or the environment variable `Fake__Set=big`) to a development start. It only changes what the made-up sources show on those pages.
