@@ -4,6 +4,7 @@ Versions follow SemVer. The version stands in `Directory.Build.props`.
 
 ## Unreleased
 
+- The icon of the app is the family's picture everywhere, and the bar over its window has the page's colour (base 2.0.1-dev.192)
 - Whoever loses access loses it here at once: devices, keys, links and what runs in the background
 - A person whose access ends has no machines asked for any more
 - The agent installs an update only when it is signed for a released version (agent 0.19.0); older agents take this one version as before, and a machine without OpenSSH keeps its agent
